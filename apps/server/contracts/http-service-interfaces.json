@@ -1,0 +1,211 @@
+{
+  "artifactClassification": "SOURCE-DERIVED DISCOVERY INVENTORY — NOT AN AUTHORIZATION POLICY",
+  "authorizationPolicyStatus": "NOT_A_RUNTIME_ALLOWLIST_REQUIRES_EXPLICIT_SL3_SL4_ALLOWLIST",
+  "warningBanner": "DO NOT USE AS A RUNTIME ALLOWLIST. Inferred discovery metadata must be replaced by explicit server-side route schemas, role guards, and verified column/row allowlists during SL3 and SL4.",
+  "replacementGuidance": "All /api/auth/*, /api/storage/*, and /functions/* HTTP calls are InsForge-era discovery inventory pending SL3/SL4/SL5 explicit routes.",
+  "endpoints": [
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/examMedia.ts",
+      "line": 733,
+      "endpoint": "/functions/exam-media-guard",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/examMedia.ts",
+      "line": 863,
+      "endpoint": "/functions/exam-media-guard",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/examMedia.ts",
+      "line": 1318,
+      "endpoint": "/functions/exam-media-guard",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/insforge.ts",
+      "line": 136,
+      "endpoint": "/api/auth/refresh",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/insforge.ts",
+      "line": 149,
+      "endpoint": "/functions/auth-resolve-login",
+      "replacementTargetStage": "SL4_APPLICATION_API_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/insforge.ts",
+      "line": 860,
+      "endpoint": "/functions/auth-resolve-login",
+      "replacementTargetStage": "SL4_APPLICATION_API_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/insforge.ts",
+      "line": 924,
+      "endpoint": "/api/auth/public-config",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/insforge.ts",
+      "line": 1030,
+      "endpoint": "/functions/auth-resolve-login",
+      "replacementTargetStage": "SL4_APPLICATION_API_ROUTES"
+    },
+    {
+      "source": "frontend",
+      "file": "apps/web/src/lib/insforge.ts",
+      "line": 1216,
+      "endpoint": "/functions/auth-resolve-login",
+      "replacementTargetStage": "SL4_APPLICATION_API_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 4,
+      "endpoint": "/api/auth/users",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 4,
+      "endpoint": "/api/auth/sessions",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 5,
+      "endpoint": "/api/auth/sessions/current",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 414,
+      "endpoint": "/api/auth/users",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 420,
+      "endpoint": "/api/auth/users",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 461,
+      "endpoint": "/api/auth/users",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 667,
+      "endpoint": "/api/auth/sessions",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 688,
+      "endpoint": "/api/auth/sessions",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 1038,
+      "endpoint": "/api/auth/sessions/current",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 1050,
+      "endpoint": "/api/auth/sessions",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 1083,
+      "endpoint": "/api/auth/email/send-reset-password",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 1126,
+      "endpoint": "/api/auth/sessions",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/auth-resolve-login/index.ts",
+      "line": 1185,
+      "endpoint": "/api/auth/refresh",
+      "replacementTargetStage": "SL3_CUSTOM_AUTH_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/exam-media-guard/core.mjs",
+      "line": 329,
+      "endpoint": "/api/storage/buckets/${EXAM_MEDIA_BUCKET}/objects/${encodeURIComponent",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/exam-media-guard/index.ts",
+      "line": 335,
+      "endpoint": "/api/storage/buckets/${EXAM_MEDIA_BUCKET}/objects/${encoded}",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/exam-media-guard/index.ts",
+      "line": 341,
+      "endpoint": "/api/storage/buckets/${EXAM_MEDIA_BUCKET}/objects/${encoded}/download-strategy",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/exam-media-guard/index.ts",
+      "line": 628,
+      "endpoint": "/api/storage/buckets/${EXAM_MEDIA_BUCKET}/upload-strategy",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/exam-media-guard/index.ts",
+      "line": 672,
+      "endpoint": "/api/storage/buckets/${EXAM_MEDIA_BUCKET}/objects/${encodeURIComponent",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/exam-media-guard/index.ts",
+      "line": 706,
+      "endpoint": "/api/storage/buckets/${EXAM_MEDIA_BUCKET}/objects/${encodeURIComponent",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    },
+    {
+      "source": "edge_function",
+      "file": "functions/exam-media-guard/index.ts",
+      "line": 800,
+      "endpoint": "/api/storage/buckets/${EXAM_MEDIA_BUCKET}/objects/${encodeURIComponent",
+      "replacementTargetStage": "SL5_PRIVATE_MEDIA_ROUTES"
+    }
+  ]
+}

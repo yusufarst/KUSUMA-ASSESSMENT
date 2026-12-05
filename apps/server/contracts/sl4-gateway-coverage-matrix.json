@@ -1,0 +1,2350 @@
+{
+  "schemaVersion": "sl4-coverage-matrix-v1",
+  "generatedAt": "2026-11-29T10:20:34.624Z",
+  "authorizationPolicyStatus": "EXPLICIT_SERVER_SIDE_ALLOWLIST_ENFORCED_AT_RUNTIME",
+  "summary": {
+    "totalPublicTablesCovered": 31,
+    "allowlistedRestTables": 27,
+    "deniedInternalTables": 4,
+    "totalContractTablesFromInventory": 27,
+    "totalAppRpcInventoryCount": 43,
+    "allowlistedRpcsCount": 37,
+    "explicitlyDeniedOrDelegatedRpcsCount": 21,
+    "dedicatedExamAndSimulationDomainRoutesCount": 6,
+    "secretColumnExposureCount": 0
+  },
+  "tables": [
+    {
+      "tableName": "activity_logs",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 16,
+        "GURU": 0,
+        "PENGAWAS": 12,
+        "SISWA": 6
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "auth_rate_limits",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "denyReason": "Tabel pembatasan laju autentikasi bersifat internal (SL3/SL4 fail-closed).",
+      "allowedMethodsByRole": {
+        "ADMIN": [],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 0,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 0,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "realtime_event_outbox",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "denyReason": "Gunakan RPC `rpc_fetch_realtime_events` yang terotorisasi sebagai pengganti akses langsung ke outbox.",
+      "allowedMethodsByRole": {
+        "ADMIN": [],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 0,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 0,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "operational_action_idempotency",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "denyReason": "Buku besar idempotensi transaksi ACX bersifat internal server dan dilarang diakses langsung.",
+      "allowedMethodsByRole": {
+        "ADMIN": [],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 0,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 0,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_recovery_grants",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "denyReason": "Tabel grant pemulihan continuity ujian bersifat internal server; kelola melalui rpc_authorize_exam_recovery_grant.",
+      "allowedMethodsByRole": {
+        "ADMIN": [],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 0,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 0,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_answers",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 9,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 8
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_attempts",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 17,
+        "GURU": 5,
+        "PENGAWAS": 17,
+        "SISWA": 17
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_media_assets",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 10,
+        "GURU": 9,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_participants",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 14,
+        "GURU": 0,
+        "PENGAWAS": 9,
+        "SISWA": 9
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 9
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 500
+    },
+    {
+      "tableName": "exam_periods",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 13,
+        "GURU": 9,
+        "PENGAWAS": 9,
+        "SISWA": 9
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 500,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_results",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 23,
+        "GURU": 15,
+        "PENGAWAS": 19,
+        "SISWA": 15
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_sessions",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 17,
+        "GURU": 9,
+        "PENGAWAS": 11,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 12
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 200
+    },
+    {
+      "tableName": "expected_exam_requirements",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 19,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "expected_package_requirements",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 15,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "physical_rooms",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 14,
+        "GURU": 0,
+        "PENGAWAS": 10,
+        "SISWA": 4
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 500,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "practice_package_assignments",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 9,
+        "GURU": 4,
+        "PENGAWAS": 4,
+        "SISWA": 4
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 4
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 500
+    },
+    {
+      "tableName": "practice_proctor_assignments",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 10,
+        "GURU": 5,
+        "PENGAWAS": 5,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 5
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 250
+    },
+    {
+      "tableName": "proctor_session_assignments",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 11,
+        "GURU": 0,
+        "PENGAWAS": 6,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 6
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 250
+    },
+    {
+      "tableName": "proctors",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "PATCH"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 15,
+        "GURU": 6,
+        "PENGAWAS": 5,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 7
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "question_packages",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH"
+        ],
+        "GURU": [
+          "GET",
+          "POST",
+          "PATCH"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 20,
+        "GURU": 18,
+        "PENGAWAS": 7,
+        "SISWA": 9
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 15,
+        "GURU": 15
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 100
+    },
+    {
+      "tableName": "questions",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "GURU": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 19,
+        "GURU": 17,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 15,
+        "GURU": 15
+      },
+      "neverReadColumnsExcluded": [
+        "kunci_jawaban"
+      ],
+      "upsertConflictColumns": [
+        "paket_id",
+        "id_soal"
+      ],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 100
+    },
+    {
+      "tableName": "room_session_allocations",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 12,
+        "GURU": 0,
+        "PENGAWAS": 6,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "rooms",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH",
+          "DELETE"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 19,
+        "GURU": 5,
+        "PENGAWAS": 8,
+        "SISWA": 5
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 14
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 200
+    },
+    {
+      "tableName": "school_settings",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "POST",
+          "PATCH"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 5,
+        "GURU": 3,
+        "PENGAWAS": 3,
+        "SISWA": 2
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 3
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [
+        "key"
+      ],
+      "maxLimit": 200,
+      "maxBatchInsertRows": 50
+    },
+    {
+      "tableName": "staff_identity_reconciliation_queue",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "PATCH"
+        ],
+        "GURU": [],
+        "PENGAWAS": [],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 13,
+        "GURU": 0,
+        "PENGAWAS": 0,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 5
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 500,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "students",
+      "disposition": "ALLOWLISTED_CRUD",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET",
+          "PATCH"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 14,
+        "GURU": 4,
+        "PENGAWAS": 7,
+        "SISWA": 9
+      },
+      "writeColumnsCountByRole": {
+        "ADMIN": 8
+      },
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "user_roles",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 7,
+        "GURU": 5,
+        "PENGAWAS": 5,
+        "SISWA": 5
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "violation_logs",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 18,
+        "GURU": 0,
+        "PENGAWAS": 16,
+        "SISWA": 9
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "violation_states",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 16,
+        "GURU": 0,
+        "PENGAWAS": 14,
+        "SISWA": 10
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 1000,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "exam_integrity_events",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": [
+          "GET"
+        ]
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 17,
+        "GURU": 0,
+        "PENGAWAS": 12,
+        "SISWA": 8
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 500,
+      "maxBatchInsertRows": 0
+    },
+    {
+      "tableName": "operational_action_audit",
+      "disposition": "ALLOWLISTED_READONLY",
+      "denyReason": null,
+      "allowedMethodsByRole": {
+        "ADMIN": [
+          "GET"
+        ],
+        "GURU": [
+          "GET"
+        ],
+        "PENGAWAS": [
+          "GET"
+        ],
+        "SISWA": []
+      },
+      "readColumnsCountByRole": {
+        "ADMIN": 14,
+        "GURU": 8,
+        "PENGAWAS": 8,
+        "SISWA": 0
+      },
+      "writeColumnsCountByRole": {},
+      "neverReadColumnsExcluded": [],
+      "upsertConflictColumns": [],
+      "maxLimit": 500,
+      "maxBatchInsertRows": 0
+    }
+  ],
+  "allowlistedRpcs": [
+    {
+      "rpcName": "rpc_get_my_auth_context",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "GURU",
+        "PENGAWAS",
+        "SISWA"
+      ],
+      "allowMustChangePassword": true,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [],
+      "acxSamplePolicy": {
+        "actionName": "RPC_GET_MY_AUTH_CONTEXT",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_get_server_time",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "GURU",
+        "PENGAWAS",
+        "SISWA"
+      ],
+      "allowMustChangePassword": true,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [],
+      "acxSamplePolicy": {
+        "actionName": "RPC_GET_SERVER_TIME",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_switch_my_staff_role",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "GURU",
+        "PENGAWAS"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_target_role",
+          "pgCast": "text",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "SWITCH_STAFF_ROLE",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_get_student_official_schedule",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [],
+      "acxSamplePolicy": {
+        "actionName": "RPC_GET_STUDENT_OFFICIAL_SCHEDULE",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_resolve_student_session_token",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_session_token",
+          "pgCast": "text",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_RESOLVE_STUDENT_SESSION_TOKEN",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_start_official_exam",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_sesi_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_paket_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_session_token",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_continuity_nonce",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_START_OFFICIAL_EXAM",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_start_practice_exam",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_paket_id",
+          "pgCast": "text",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_START_PRACTICE_EXAM",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_get_attempt_questions",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA",
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_GET_ATTEMPT_QUESTIONS",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_get_attempt_state",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA",
+        "PENGAWAS",
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_GET_ATTEMPT_STATE",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_save_answer_batch",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_answers",
+          "pgCast": "jsonb",
+          "hasDefault": false
+        },
+        {
+          "name": "p_heartbeat",
+          "pgCast": "boolean",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_SAVE_ANSWER_BATCH",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_report_violation_pending",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_reason",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_grace_seconds",
+          "pgCast": "int",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_REPORT_VIOLATION_PENDING",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_release_violation_grace",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_RELEASE_VIOLATION_GRACE",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_finalize_violation_grace",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA",
+        "PENGAWAS",
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_reason",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_final_answers",
+          "pgCast": "jsonb",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "FINALIZE_VIOLATION_GRACE",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_redeem_proctor_token",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_token_code",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_new_continuity_nonce",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_REDEEM_PROCTOR_TOKEN",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_submit_exam_attempt",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA",
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_final_answers",
+          "pgCast": "jsonb",
+          "hasDefault": true
+        },
+        {
+          "name": "p_status",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "SUBMIT_EXAM_ATTEMPT",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_fetch_realtime_events",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "PENGAWAS",
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_channel_name",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_after_id",
+          "pgCast": "bigint",
+          "hasDefault": true
+        },
+        {
+          "name": "p_limit",
+          "pgCast": "int",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_FETCH_REALTIME_EVENTS",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_get_proctor_room_snapshot",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "PENGAWAS"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_sesi_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_ruang_id",
+          "pgCast": "text",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_GET_PROCTOR_ROOM_SNAPSHOT",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_issue_proctor_token",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "PENGAWAS"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_purpose",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_ttl_minutes",
+          "pgCast": "int",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ISSUE_PROCTOR_TOKEN",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_reset_participant_attempt",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "PENGAWAS"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_reason",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_allow_reset_completed",
+          "pgCast": "boolean",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RESET_PARTICIPANT_ATTEMPT",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_stop_participant_attempt",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "PENGAWAS"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_reason",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "STOP_PARTICIPANT_ATTEMPT",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_exam_readiness",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_period_id",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_ADMIN_EXAM_READINESS",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_list_participants",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_sesi_id",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_physical_room_id",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_ruang_id",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_kelas",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_search",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_page",
+          "pgCast": "int",
+          "hasDefault": true
+        },
+        {
+          "name": "p_page_size",
+          "pgCast": "int",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_ADMIN_LIST_PARTICIPANTS",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_list_questions",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "GURU"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "rows",
+      "params": [
+        {
+          "name": "p_paket_id",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_ADMIN_LIST_QUESTIONS",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_package_attempt_summary",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "GURU"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "rows",
+      "params": [
+        {
+          "name": "p_paket_ids",
+          "pgCast": "text[]",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_PACKAGE_ATTEMPT_SUMMARY",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_move_student_stable_placement",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_student_ids",
+          "pgCast": "text[]",
+          "hasDefault": false
+        },
+        {
+          "name": "p_target_ruang_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_only_future_sessions",
+          "pgCast": "boolean",
+          "hasDefault": true
+        },
+        {
+          "name": "p_allow_overcapacity",
+          "pgCast": "boolean",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_MOVE_STUDENT_STABLE_PLACEMENT",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_set_admin_account_status",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_target_user_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_active",
+          "pgCast": "boolean",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_SET_ADMIN_ACCOUNT_STATUS",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": true,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_set_staff_capabilities",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_id_pengawas",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_is_teacher",
+          "pgCast": "boolean",
+          "hasDefault": false
+        },
+        {
+          "name": "p_is_proctor",
+          "pgCast": "boolean",
+          "hasDefault": false
+        },
+        {
+          "name": "p_assigned_mapel",
+          "pgCast": "text[]",
+          "hasDefault": true
+        },
+        {
+          "name": "p_staff_nip",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_SET_STAFF_CAPABILITIES",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": true,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_update_exam_participant",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_peserta_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_target_sesi_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_target_ruang_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_target_paket_id",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_target_status",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_reason",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_expected_updated_at",
+          "pgCast": "timestamptz",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_UPDATE_EXAM_PARTICIPANT",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_update_physical_room",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_physical_room_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_nama_ruang_fisik",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_kapasitas_fisik",
+          "pgCast": "int",
+          "hasDefault": true
+        },
+        {
+          "name": "p_kapasitas_status",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_status",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_notes",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_UPDATE_PHYSICAL_ROOM",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_set_physical_room_session_allocation",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_sesi_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_physical_room_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_allocated_seats",
+          "pgCast": "int",
+          "hasDefault": true
+        },
+        {
+          "name": "p_mode",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_notes",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_SET_PHYSICAL_ROOM_ALLOCATION",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_set_room_session_allocation",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_sesi_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_ruang_id",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_allocated_seats",
+          "pgCast": "int",
+          "hasDefault": true
+        },
+        {
+          "name": "p_mode",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_notes",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_SET_ROOM_ALLOCATION",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_admin_archive_operational_exam_data",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_reason",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_ARCHIVE_OPERATIONAL_EXAM_DATA",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": true,
+        "blockedDuringActiveExam": true
+      }
+    },
+    {
+      "rpcName": "rpc_admin_restore_archived_exam_item",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_entity",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_entity_id",
+          "pgCast": "text",
+          "hasDefault": false
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "ADMIN_RESTORE_ARCHIVED_EXAM_ITEM",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": true,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_record_exam_integrity_event",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA",
+        "PENGAWAS",
+        "ADMIN"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_event_uuid",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_event_category",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_signal_code",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_client_type",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_device_id",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_signals",
+          "pgCast": "jsonb",
+          "hasDefault": true
+        },
+        {
+          "name": "p_grace_seconds",
+          "pgCast": "int",
+          "hasDefault": true
+        },
+        {
+          "name": "p_final_answers",
+          "pgCast": "jsonb",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RECORD_EXAM_INTEGRITY_EVENT",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_reconcile_supervised_answers",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "SISWA"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_answers",
+          "pgCast": "jsonb",
+          "hasDefault": false
+        },
+        {
+          "name": "p_continuity_nonce",
+          "pgCast": "text",
+          "hasDefault": true
+        },
+        {
+          "name": "p_expected_answer_reset_at",
+          "pgCast": "timestamptz",
+          "hasDefault": true
+        },
+        {
+          "name": "p_expected_reset_count",
+          "pgCast": "int",
+          "hasDefault": true
+        },
+        {
+          "name": "p_recovery_grant_id",
+          "pgCast": "uuid",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RECONCILE_SUPERVISED_ANSWERS",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_authorize_exam_recovery_grant",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "PENGAWAS"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": true,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_attempt_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_transfer_id",
+          "pgCast": "uuid",
+          "hasDefault": false
+        },
+        {
+          "name": "p_reason",
+          "pgCast": "text",
+          "hasDefault": false
+        },
+        {
+          "name": "p_ttl_minutes",
+          "pgCast": "int",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "AUTHORIZE_EXAM_RECOVERY_GRANT",
+        "requiresConfirmationForStaff": true,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    },
+    {
+      "rpcName": "rpc_get_exam_continuity_status",
+      "disposition": "ALLOWLISTED_RPC",
+      "allowedRoles": [
+        "ADMIN",
+        "PENGAWAS",
+        "GURU"
+      ],
+      "allowMustChangePassword": false,
+      "isMutation": false,
+      "returnMode": "jsonb",
+      "params": [
+        {
+          "name": "p_period_id",
+          "pgCast": "text",
+          "hasDefault": true
+        }
+      ],
+      "acxSamplePolicy": {
+        "actionName": "RPC_GET_EXAM_CONTINUITY_STATUS",
+        "requiresConfirmationForStaff": false,
+        "requiresReauth": false,
+        "blockedDuringActiveExam": false
+      }
+    }
+  ],
+  "deniedOrDelegatedRpcs": [
+    {
+      "rpcName": "can_read_exam_media_object",
+      "disposition": "DEFERRED_SL5_MEDIA_GATE",
+      "category": "SL5_MEDIA_ONLY",
+      "reason": "Dialihkan ke pengawal media privat SL5 (`/functions/exam-media-guard`), dilarang lewat RPC gateway."
+    },
+    {
+      "rpcName": "can_write_exam_media_object",
+      "disposition": "DEFERRED_SL5_MEDIA_GATE",
+      "category": "SL5_MEDIA_ONLY",
+      "reason": "Dialihkan ke layanan media privat SL5, dilarang lewat RPC gateway."
+    },
+    {
+      "rpcName": "is_exam_media_storage_enabled",
+      "disposition": "DEFERRED_SL5_MEDIA_GATE",
+      "category": "SL5_MEDIA_ONLY",
+      "reason": "Konfigurasi internal penyimpanan media SL5 tidak diekspos sebagai RPC publik."
+    },
+    {
+      "rpcName": "rpc_authorize_exam_media_read",
+      "disposition": "DEFERRED_SL5_MEDIA_GATE",
+      "category": "SL5_MEDIA_ONLY",
+      "reason": "Khusus pengawal internal Nginx X-Accel-Redirect pada SL5."
+    },
+    {
+      "rpcName": "rpc_admin_link_provisioned_account",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Provisioning akun dikelola layanan `/api/auth/*` SL3 yang memverifikasi sesi dan Argon2id."
+    },
+    {
+      "rpcName": "rpc_admin_record_credential_reset",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Reset kredensial wajib lewat layanan `/api/auth/*` SL3 agar tidak mem-bypass hashing."
+    },
+    {
+      "rpcName": "rpc_check_and_record_login_attempt",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Rate limiting login dikelola internal oleh `/api/auth/login`."
+    },
+    {
+      "rpcName": "rpc_prepare_login_attempt",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Pra-pemeriksaan login dikelola internal oleh `/api/auth/login`."
+    },
+    {
+      "rpcName": "rpc_resolve_login_identifier",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Resolusi identitas dikelola `/api/auth/resolve-login` (CF-04)."
+    },
+    {
+      "rpcName": "rpc_service_bootstrap_first_admin",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Bootstrap Admin pertama hanya lewat `/api/auth/bootstrap-first-admin`."
+    },
+    {
+      "rpcName": "rpc_service_complete_password_change",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Perubahan kata sandi hanya lewat `/api/auth/password/change`."
+    },
+    {
+      "rpcName": "rpc_verify_admin_caller",
+      "disposition": "HANDLED_BY_SL3_AUTH_OR_INTERNAL_SERVICE",
+      "category": "EDGE_FUNCTION_ONLY",
+      "reason": "Helper internal verifikasi Admin."
+    },
+    {
+      "rpcName": "rpc_verify_realtime_rls_status",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Diagnostik internal infrastruktur DB."
+    },
+    {
+      "rpcName": "rpc_admin_prune_realtime_outbox",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Pemeliharaan outbox dijadwalkan secara internal di server."
+    },
+    {
+      "rpcName": "rpc_check_operational_action_idempotency",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Dipanggil eksklusif oleh middleware ACX server."
+    },
+    {
+      "rpcName": "rpc_claim_operational_action_idempotency",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Klaim idempotensi atomik hanya dipanggil oleh transaksi server ACX."
+    },
+    {
+      "rpcName": "rpc_finalize_operational_action_idempotency",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Finalisasi idempotensi ACX hanya dipanggil oleh transaksi server ACX."
+    },
+    {
+      "rpcName": "rpc_record_operational_action_audit",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Jejak audit ACX wajib ditulis atomik oleh server, dilarang dipalsukan klien."
+    },
+    {
+      "rpcName": "assert_official_jwt_env",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Guard isolasi internal SQL."
+    },
+    {
+      "rpcName": "_merge_answer_payload",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Helper internal SECURITY DEFINER yang direvoke dari seluruh role klien."
+    },
+    {
+      "rpcName": "_merge_answer_payload_detailed",
+      "disposition": "DENIED_INTERNAL_ONLY",
+      "category": "INTERNAL_ONLY",
+      "reason": "Helper internal deteksi konflik revisi jawaban yang direvoke dari seluruh role klien."
+    }
+  ],
+  "dedicatedDomainEndpoints": [
+    {
+      "method": "POST",
+      "path": "/api/exam/integrity/events",
+      "roles": [
+        "SISWA",
+        "PENGAWAS",
+        "ADMIN"
+      ],
+      "capabilities": [
+        "AC-01..05",
+        "DI-01..04",
+        "EC",
+        "AC-03/DI-02 invasive block",
+        "AC-04 0-penalty separation",
+        "F15 blocked/deadline/reset/equal-revision conflict guards"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/exam/continuity/reconcile-answers",
+      "roles": [
+        "SISWA"
+      ],
+      "capabilities": [
+        "EC",
+        "SAS transfer/offline drain",
+        "answer_reset_at & reset_count fence",
+        "public.exam_recovery_grants single-use supervised recovery grant (no generic transfer fallback)",
+        "monotonic revision merge & EQUAL_REVISION_CONFLICT rejection"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/exam/continuity/status",
+      "roles": [
+        "ADMIN",
+        "PENGAWAS",
+        "GURU"
+      ],
+      "capabilities": [
+        "EC-01..04 ACTIVE/INACTIVE/UNKNOWN",
+        "UNKNOWN != INACTIVE fail-closed"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/exam/proctor-token/redeem",
+      "roles": [
+        "SISWA"
+      ],
+      "capabilities": [
+        "AC-01..05 5-attempt atomic commit",
+        "HTTP 403/429 post-commit mapping"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/simulation/isolation-status",
+      "roles": [
+        "ADMIN",
+        "GURU",
+        "PENGAWAS",
+        "SISWA"
+      ],
+      "capabilities": [
+        "DS-01..04 read-only isolation status"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/simulation/sandbox/preview",
+      "roles": [
+        "ADMIN",
+        "GURU",
+        "PENGAWAS"
+      ],
+      "capabilities": [
+        "DS-01..04 zero official write sandbox guard"
+      ]
+    }
+  ]
+}

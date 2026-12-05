@@ -1,0 +1,264 @@
+import type { FastifyReply } from 'fastify';
+import { AuthServiceError } from '../auth/types.js';
+import {
+  DbCommitAmbiguousError,
+  DbContextValidationError,
+  DbTransactionRolledBackError,
+} from '../db/context.js';
+
+export interface GatewayErrorDetails {
+  [key: string]: unknown;
+}
+
+export class GatewayError extends Error {
+  readonly code: string;
+  readonly statusCode: number;
+  readonly details?: GatewayErrorDetails;
+  readonly extraHeaders?: Record<string, string>;
+
+  constructor(
+    code: string,
+    statusCode: number,
+    message: string,
+    options?: {
+      details?: GatewayErrorDetails;
+      extraHeaders?: Record<string, string>;
+    }
+  ) {
+    super(message);
+    this.name = 'GatewayError';
+    this.code = code;
+    this.statusCode = statusCode;
+    if (options?.details !== undefined) {
+      this.details = options.details;
+    }
+    if (options?.extraHeaders !== undefined) {
+      this.extraHeaders = options.extraHeaders;
+    }
+  }
+}
+
+function getPgStringField(err: unknown, key: 'code' | 'message' | 'constraint'): string {
+  if (!err || typeof err !== 'object') return '';
+  const val = (err as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
+
+function sanitizeSafePgMessage(pgMessage: string, fallbackMessage: string): string {
+  const clean = pgMessage.trim();
+  if (!clean) return fallbackMessage;
+  if (
+    /permission denied for (table|schema|column|function|sequence|relation)/i.test(clean) ||
+    /violates row-level security policy/i.test(clean)
+  ) {
+    return fallbackMessage;
+  }
+  if (/\b(SELECT|INSERT|UPDATE|DELETE|FROM|JOIN|pg_catalog|pg_)\b/.test(clean)) {
+    return fallbackMessage;
+  }
+  return clean.slice(0, 400);
+}
+
+export function mapPgErrorToGatewayReply(
+  err: unknown,
+  reply: FastifyReply,
+  requestId: string
+): FastifyReply {
+  if (err instanceof GatewayError) {
+    if (err.extraHeaders) {
+      for (const [k, v] of Object.entries(err.extraHeaders)) {
+        reply.header(k, v);
+      }
+    }
+    return reply.code(err.statusCode).send({
+      error: err.code,
+      code: err.code,
+      message: err.message,
+      ...(err.details ?? {}),
+      requestId,
+    });
+  }
+
+  if (err instanceof AuthServiceError) {
+    if (err.extraHeaders) {
+      for (const [k, v] of Object.entries(err.extraHeaders)) {
+        reply.header(k, v);
+      }
+    }
+    return reply.code(err.statusCode).send({
+      error: err.code,
+      code: err.code,
+      message: err.message,
+      ...(err.details ?? {}),
+      requestId,
+    });
+  }
+
+  if (err instanceof DbContextValidationError) {
+    return reply.code(400).send({
+      error: err.code,
+      code: err.code,
+      message: err.message,
+      requestId,
+    });
+  }
+
+  if (err instanceof DbTransactionRolledBackError) {
+    return reply.code(409).send({
+      error: err.code,
+      code: err.code,
+      confirmedRollback: true,
+      commitOutcomeAmbiguous: false,
+      message: err.message,
+      requestId,
+    });
+  }
+
+  if (err instanceof DbCommitAmbiguousError) {
+    return reply.code(503).send({
+      error: err.code,
+      code: err.code,
+      confirmedRollback: false,
+      commitOutcomeAmbiguous: true,
+      message: err.message,
+      requestId,
+    });
+  }
+
+  const pgCode = getPgStringField(err, 'code');
+  const pgMsg = getPgStringField(err, 'message');
+
+  if (pgCode === '42501') {
+    return reply.code(403).send({
+      error: 'FORBIDDEN',
+      code: '42501',
+      message: sanitizeSafePgMessage(
+        pgMsg,
+        'Akses ditolak oleh kebijakan keamanan atau di luar kewenangan akun Anda.'
+      ),
+      requestId,
+    });
+  }
+
+  if (pgCode === 'P0002') {
+    return reply.code(404).send({
+      error: 'NOT_FOUND',
+      code: 'P0002',
+      message: sanitizeSafePgMessage(pgMsg, 'Data atau sasaran yang diminta tidak ditemukan.'),
+      requestId,
+    });
+  }
+
+  if (pgCode === '23505') {
+    return reply.code(409).send({
+      error: 'DUPLICATE_CONFLICT',
+      code: '23505',
+      message: sanitizeSafePgMessage(
+        pgMsg,
+        'Data konflik atau duplikat sudah terdaftar.'
+      ),
+      requestId,
+    });
+  }
+
+  if (pgCode === '23503') {
+    return reply.code(409).send({
+      error: 'FOREIGN_KEY_CONFLICT',
+      code: '23503',
+      message: sanitizeSafePgMessage(
+        pgMsg,
+        'Data masih terkait dengan entitas induk atau riwayat ujian yang lain.'
+      ),
+      requestId,
+    });
+  }
+
+  if (pgCode === '23514' || pgCode === '23502') {
+    return reply.code(400).send({
+      error: 'CHECK_CONSTRAINT_VIOLATION',
+      code: pgCode,
+      message: sanitizeSafePgMessage(
+        pgMsg,
+        'Isian data tidak memenuhi aturan validasi atau kolom wajib server.'
+      ),
+      requestId,
+    });
+  }
+
+  if (pgCode === '22023' || pgCode === '22P02' || pgCode === '22001' || pgCode === '22007') {
+    return reply.code(400).send({
+      error: 'INPUT_INVALID',
+      code: pgCode,
+      message: sanitizeSafePgMessage(pgMsg, 'Format parameter masukan tidak valid.'),
+      requestId,
+    });
+  }
+
+  if (pgCode === '57014') {
+    return reply.code(504).send({
+      error: 'QUERY_TIMEOUT',
+      code: '57014',
+      message: 'Permintaan database melebihi batas waktu eksekusi aman. Silakan ulangi dengan filter yang lebih spesifik.',
+      requestId,
+    });
+  }
+
+  if (pgCode === '55P03' || pgCode === '40P01' || pgCode === '40001') {
+    return reply.code(409).send({
+      error: 'CONCURRENCY_CONFLICT',
+      code: pgCode,
+      message: 'Data sedang diperbarui oleh proses lain secara bersamaan. Silakan muat ulang dan coba lagi.',
+      requestId,
+    });
+  }
+
+  throw err;
+}
+
+const EXAM_ENGINE_FORBIDDEN_CODES = new Set([
+  'ATTEMPT_BLOCKED',
+  'FORBIDDEN_STAFF_ANSWER_MUTATION',
+  'CROSS_ATTEMPT_GRANT_FORBIDDEN',
+  'GENERIC_TRANSFER_FORBIDDEN',
+  'TRANSFER_TARGET_MISMATCH',
+]);
+
+const EXAM_ENGINE_NOT_FOUND_CODES = new Set([
+  'RECOVERY_TRANSFER_NOT_FOUND',
+]);
+
+const EXAM_ENGINE_BAD_REQUEST_CODES = new Set([
+  'INVALID_CONTINUITY_NONCE',
+  'INPUT_INVALID',
+]);
+
+export function resolveExamRejectionHttpStatus(errorCode: string): number {
+  const norm = errorCode.trim().toUpperCase();
+  if (norm === 'TOKEN_ATTEMPTS_EXHAUSTED') return 429;
+  if (norm === 'TOKEN_INVALID' || norm === 'TOKEN_EXPIRED' || norm === 'NO_ACTIVE_TOKEN') return 403;
+  if (EXAM_ENGINE_FORBIDDEN_CODES.has(norm)) return 403;
+  if (EXAM_ENGINE_NOT_FOUND_CODES.has(norm)) return 404;
+  if (EXAM_ENGINE_BAD_REQUEST_CODES.has(norm)) return 400;
+  return 409;
+}
+
+export function throwIfExamPayloadRejected(payload: unknown, fallbackMessage: string): void {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return;
+  }
+  const obj = payload as Record<string, unknown>;
+  const rejected = obj.reconciled === false || obj.recorded === false || obj.granted === false;
+  const rawCode = typeof obj.error_code === 'string' && obj.error_code.trim().length > 0
+    ? obj.error_code.trim()
+    : undefined;
+  if (!rejected || !rawCode) {
+    return;
+  }
+  const statusCode = resolveExamRejectionHttpStatus(rawCode);
+  const message =
+    typeof obj.message === 'string' && obj.message.trim().length > 0
+      ? obj.message.trim()
+      : fallbackMessage;
+  throw new GatewayError(rawCode, statusCode, message, { details: obj });
+}
+

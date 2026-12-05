@@ -1,0 +1,343 @@
+[
+  {
+    "id": "PERF-01",
+    "aspek": "Kerangka konten dan skeleton",
+    "status": "PASS",
+    "implementasi": "Kerangka staf persisten, skeleton konten dan pesan kegagalan modul",
+    "verifikasi": "Kerangka yang sama tetap terlihat ketika modul kesehatan ditunda 1 detik. Ini penerimaan skenario tersebut.",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-02",
+    "aspek": "Status otoritatif",
+    "status": "PASS",
+    "implementasi": "Validasi pengakuan hasil dan identitas percobaan sebelum tanda terima",
+    "verifikasi": "Tidak ada indikator jawaban tersimpan sebelum jawaban ada. Satu tanda terima sesudah satu pengakuan untuk percobaan yang sama.",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-03",
+    "aspek": "Render ulang",
+    "status": "FAIL",
+    "implementasi": "Hilangkan pemuatan bundle akibat perubahan objek sesi",
+    "verifikasi": "Waktu hingga judul/form tersedia meningkat pada sampel. Profil render dan uji benchmark terkendali belum lengkap.",
+    "metrikSebelum": {
+      "p50Ms": 184,
+      "p95Ms": 325
+    },
+    "metrikSesudah": {
+      "p50Ms": 243,
+      "p95Ms": 388
+    }
+  },
+  {
+    "id": "PERF-04",
+    "aspek": "Streaming AI",
+    "status": "NOT APPLICABLE",
+    "implementasi": "Di luar keputusan fungsi yang disetujui",
+    "verifikasi": "Tidak berlaku",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-05",
+    "aspek": "Pencarian",
+    "status": "NOT VERIFIED",
+    "implementasi": "Filter bank soal lokal; beberapa alur impor dan ekspor dapat dibatalkan",
+    "verifikasi": "Ukur pencarian pada paket besar sebelum migrasi ke jaringan",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-06",
+    "aspek": "Daftar besar",
+    "status": "NOT VERIFIED",
+    "implementasi": "Paginasi dan tampilan responsif sudah dipakai. Beberapa daftar besar masih memuat semua baris paket.",
+    "verifikasi": "Uji data besar dan keyboard masih perlu",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-07",
+    "aspek": "Format gambar",
+    "status": "NOT VERIFIED",
+    "implementasi": "Pengoptimal ukuran PNG/JPEG/WebP dan batas unggahan telah tersedia",
+    "verifikasi": "Uji keterbacaan acuan masih perlu",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-08",
+    "aspek": "Media responsif",
+    "status": "NOT VERIFIED",
+    "implementasi": "Pola gambar dan renderer rumus/tabel lokal telah tersedia",
+    "verifikasi": "Uji perangkat nyata dan zoom masih perlu",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-09",
+    "aspek": "Gambar nonkritis",
+    "status": "NOT VERIFIED",
+    "implementasi": "Dukungan pemuatan malas pada media nonkritis",
+    "verifikasi": "Profil jaringan media masih perlu",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-10",
+    "aspek": "Gambar soal aktif",
+    "status": "NOT VERIFIED",
+    "implementasi": "Prioritas soal saat ini, pemuatan awal terbatas dua soal berikutnya",
+    "verifikasi": "Uji media berversi dan pemutakhiran masih perlu",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-11",
+    "aspek": "Aset lokal",
+    "status": "NOT VERIFIED",
+    "implementasi": "Pengiriman oleh server sekolah dan nama aset berhash",
+    "verifikasi": "Validasi header di staging",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-12",
+    "aspek": "SSR/prerender",
+    "status": "NOT APPLICABLE",
+    "implementasi": "Aplikasi terautentikasi berbasis klien. Belum ada pengukuran yang membenarkan perubahan arsitektur.",
+    "verifikasi": "Tidak berlaku",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-13",
+    "aspek": "Pembagian modul",
+    "status": "PASS",
+    "implementasi": "Modul staf dimuat saat dibuka dengan kerangka tetap",
+    "verifikasi": "Kerangka yang sama tetap terlihat ketika modul kesehatan ditunda 1 detik. Ini penerimaan skenario tersebut.",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-14",
+    "aspek": "Cache aplikasi",
+    "status": "PASS",
+    "implementasi": "Aset saja, aktivasi menunggu dokumen lama, bersihkan hanya namespace aplikasi",
+    "verifikasi": "Service worker berjalan di Edge, namespace lain terjaga, tanpa respons API di cache aset. Pembaruan lintas versi dan PWA terpasang belum diterima.",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-15",
+    "aspek": "Skrip pihak ketiga",
+    "status": "PASS",
+    "implementasi": "Hapus inisialisasi SDK tanpa pemanggil dari entri",
+    "verifikasi": "Bandingkan ukuran entri",
+    "metrikSebelum": {
+      "bundelAwalKB": 903.79,
+      "gzipKB": 258.49
+    },
+    "metrikSesudah": {
+      "bundelAwalKB": 711.69,
+      "gzipKB": 209.47
+    }
+  },
+  {
+    "id": "PERF-16",
+    "aspek": "Font lokal",
+    "status": "NOT VERIFIED",
+    "implementasi": "Inter lokal dan jalur font multiscript yang ada",
+    "verifikasi": "Cek visual, belum ada audit tiap aksara",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-17",
+    "aspek": "Dependensi",
+    "status": "PASS",
+    "implementasi": "Provider React Query tanpa pemanggil dan inisialisasi SDK dipangkas dari entri",
+    "verifikasi": "Build dan regresi frontend",
+    "metrikSebelum": {
+      "bundelAwalKB": 903.79,
+      "gzipKB": 258.49
+    },
+    "metrikSesudah": {
+      "bundelAwalKB": 711.69,
+      "gzipKB": 209.47
+    }
+  },
+  {
+    "id": "PERF-18",
+    "aspek": "Kompresi",
+    "status": "NOT VERIFIED",
+    "implementasi": "SSE terpisah dari cache aset, laporan gzip frontend tersedia",
+    "verifikasi": "Kompresi Nginx aktual perlu pengukuran",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-19",
+    "aspek": "Panggilan dan rotasi",
+    "status": "PASS",
+    "implementasi": "Deduplikasi scoped, Web Locks, respons usang terjaga dan retry rotasi perangkat yang terbatas",
+    "verifikasi": "Regresi F44 dan skenario dua tab sintetis",
+    "metrikSebelum": {
+      "permintaanBerandaSiswa": 23
+    },
+    "metrikSesudah": {
+      "permintaanBerandaSiswa": 12,
+      "rotasi2Tab": 1
+    }
+  },
+  {
+    "id": "PERF-20",
+    "aspek": "Paginasi server",
+    "status": "NOT VERIFIED",
+    "implementasi": "Batas parameter sudah ada, log audit memakai keyset",
+    "verifikasi": "Uji muatan dan ruang lingkup daftar",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-21",
+    "aspek": "Penyeimbangan beban",
+    "status": "NOT APPLICABLE",
+    "implementasi": "Topologi saat ini dipertahankan",
+    "verifikasi": "Tidak berlaku tanpa bukti kebutuhan",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-22",
+    "aspek": "Konkurensi",
+    "status": "NOT VERIFIED",
+    "implementasi": "Pool terbatas, penggabungan pembacaan kesehatan, pembatasan rekonsiliasi",
+    "verifikasi": "Regresi unit server, uji pool PG16 tertunda",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-23",
+    "aspek": "Batas waktu",
+    "status": "NOT VERIFIED",
+    "implementasi": "Batas waktu rotasi, pembacaan dan panggilan utama",
+    "verifikasi": "Regresi alur ujian. Audit seluruh jalur transport masih perlu.",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-24",
+    "aspek": "Pekerjaan latar",
+    "status": "NOT VERIFIED",
+    "implementasi": "Rekonsiliasi yang ada dibatasi, sapuan staging tidak dipanggil dari UI",
+    "verifikasi": "Uji unit media. Pekerjaan host masih memerlukan penerimaan.",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-25",
+    "aspek": "Topologi lokal",
+    "status": "NOT VERIFIED",
+    "implementasi": "Node, PostgreSQL dan Nginx lokal",
+    "verifikasi": "Penerimaan jaringan sekolah tertunda",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-26",
+    "aspek": "Perjalanan basis data",
+    "status": "NOT VERIFIED",
+    "implementasi": "Optimasi snapshot yang terpin, pembacaan kesehatan terbagi deduplikasi",
+    "verifikasi": "PG16 dan pengukuran p95/p99 tertunda",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-27",
+    "aspek": "Rencana kueri",
+    "status": "NOT VERIFIED",
+    "implementasi": "Indeks baseline terpin. Tidak ada indeks baru.",
+    "verifikasi": "EXPLAIN staging tertunda",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-28",
+    "aspek": "Kebutuhan kolom",
+    "status": "NOT VERIFIED",
+    "implementasi": "Kolom terizin per peran dan daftar terbatas",
+    "verifikasi": "Regresi kontrak role dan uji hasil staging",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-29",
+    "aspek": "Pool PostgreSQL",
+    "status": "NOT VERIFIED",
+    "implementasi": "Anggaran koneksi serta timeout sudah ada",
+    "verifikasi": "Staging untuk beban terukur",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-30",
+    "aspek": "Redis dan replika",
+    "status": "NOT APPLICABLE",
+    "implementasi": "Tidak diperlukan menurut keputusan pemilik dan bukti saat ini",
+    "verifikasi": "Tidak berlaku",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-31",
+    "aspek": "Hop backend",
+    "status": "NOT VERIFIED",
+    "implementasi": "Backend dan PostgreSQL lokal",
+    "verifikasi": "Uji jangkauan LAN oleh pemilik",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-32",
+    "aspek": "Tracing",
+    "status": "NOT VERIFIED",
+    "implementasi": "Runner mengukur durasi dan kapasitas, pembacaan kesehatan berbatas",
+    "verifikasi": "Belum ada tracing per operasi produksi",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-33",
+    "aspek": "RUM privat",
+    "status": "NOT VERIFIED",
+    "implementasi": "Belum ada kolektor agregat RUM lokal dengan anggaran retensi yang diverifikasi",
+    "verifikasi": "Belum diuji",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  },
+  {
+    "id": "PERF-34",
+    "aspek": "Core Web Vitals",
+    "status": "NOT VERIFIED",
+    "implementasi": "Observasi LCP dan pergeseran tata letak laboratorium",
+    "verifikasi": "INP dan p75 lapangan belum tersedia",
+    "metrikSebelum": null,
+    "metrikSesudah": {
+      "lcpP75LabMs": 316,
+      "clsP75Lab": 0.03670805340885953
+    }
+  },
+  {
+    "id": "PERF-35",
+    "aspek": "Profil perangkat",
+    "status": "NOT VERIFIED",
+    "implementasi": "Baseline sintetis Edge, 390 dan 1440, tiga per peran/ukuran",
+    "verifikasi": "Edge dengan CPU 4× lebih lambat, latensi 150 ms, unduh 200.000 B/det, unggah 95.000 B/det. Enam pembukaan per versi. Perangkat dan jaringan fisik belum diuji.",
+    "metrikSebelum": null,
+    "metrikSesudah": null
+  }
+]

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "sl6-final-enhancement-contract-v1",
+  "migration": {
+    "seqNo": 31,
+    "migrationName": "0011_sl6_unlock_qr_revision_history_publication_and_period.sql",
+    "sourceCategory": "STANDALONE_POST_HARDENING",
+    "executionRole": "mas_migrator",
+    "acceptedPrefixSteps": 30,
+    "acceptedPrefixDigestSql": "615b41c47f93961f3456c9e044961eeea48c0b9dd229e75aad1a20d42fcfa729",
+    "acceptedPrefixDigestPsql": "b2b8c7695996c3c631dde86676879dbb468e1c235938d3ce0744405292f54f7a"
+  },
+  "unlockAuthorization": {
+    "model": "ONE_SINGLE_USE_AUTHORIZATION_TWO_CREDENTIALS",
+    "credentials": ["MANUAL_6_DIGIT_TOKEN", "QR_HIGH_ENTROPY_SECRET"],
+    "qrPayloadPattern": "^MGU1\\.([0-9]{6})\\.([0-9A-F]{32})$",
+    "qrContainsPersonalData": false,
+    "secretStorage": "SHA256_HASH_ONLY",
+    "ttlSecondsMin": 30,
+    "ttlSecondsDefault": 90,
+    "ttlSecondsMax": 300,
+    "maxFailedAttemptsShared": 5,
+    "binding": ["ATTEMPT", "STUDENT_OWNER", "LOCK_INCIDENT", "ISSUER_AUTHORITY_RECHECKED_AT_REDEMPTION", "EXPIRY", "UNUSED"],
+    "sessionBinding": "ENFORCED_BY_SINGLE_ACTIVE_SESSION_AT_REDEMPTION",
+    "invalidatedBy": ["CONSUMPTION_BY_EITHER_CREDENTIAL", "REPLACEMENT", "CANCELLATION", "EXPIRY", "INCIDENT_CHANGE", "ISSUER_AUTHORITY_LOST", "ATTEMPTS_EXHAUSTED"],
+    "ownershipCheckedBeforeAnyWrite": true,
+    "neverRecordedIn": ["operational_action_audit", "operational_action_idempotency", "activity_logs", "application_logs", "url_query", "error_reports"],
+    "masterUnlockCode": false,
+    "studentErrorCodes": ["QR_FORMAT_INVALID", "QR_NOT_ISSUED", "QR_INVALID", "NO_ACTIVE_TOKEN", "TOKEN_INVALID", "TOKEN_EXPIRED", "TOKEN_ATTEMPTS_EXHAUSTED", "UNLOCK_INCIDENT_CHANGED", "UNLOCK_ISSUER_NOT_AUTHORIZED"]
+  },
+  "rpcs": [
+    { "name": "rpc_sl6_issue_exam_unlock", "roles": ["ADMIN", "PENGAWAS"], "mutation": true, "acxAction": "ISSUE_EXAM_UNLOCK_AUTHORIZATION", "confirmation": true },
+    { "name": "rpc_sl6_cancel_exam_unlock", "roles": ["ADMIN", "PENGAWAS"], "mutation": true, "acxAction": "CANCEL_EXAM_UNLOCK_AUTHORIZATION", "confirmation": true },
+    { "name": "rpc_sl6_exam_unlock_status", "roles": ["ADMIN", "PENGAWAS"], "mutation": false },
+    { "name": "rpc_sl6_redeem_exam_unlock_qr", "roles": ["SISWA"], "mutation": true },
+    { "name": "rpc_sl6_attempt_recovery_context", "roles": ["ADMIN", "PENGAWAS"], "mutation": false },
+    { "name": "rpc_sl6_package_publication_check", "roles": ["ADMIN", "GURU"], "mutation": false },
+    { "name": "rpc_sl6_admin_duplicate_exam_period", "roles": ["ADMIN"], "mutation": true, "acxAction": "DUPLICATE_EXAM_PERIOD", "confirmation": "ONLY_WHEN_p_dry_run_IS_FALSE" },
+    { "name": "rpc_sl6_admin_preview_exam_period_duplicate", "roles": ["ADMIN"], "mutation": false },
+    { "name": "rpc_sl6_lcr_list_revisions", "roles": ["ADMIN", "GURU", "PENGAWAS"], "mutation": false }
+  ],
+  "publicationGate": {
+    "trigger": "trg_sl6_package_publication_gate",
+    "firesOn": "UPDATE OF status -> AKTIF (transition only)",
+    "sqlState": "23514",
+    "issueCodes": ["STEM_EMPTY", "TYPE_INVALID", "POINTS_INVALID", "OPTIONS_INCOMPLETE", "KEY_INVALID", "KEY_OPTION_EMPTY", "STATEMENT_KEY_MISMATCH", "NO_ACTIVE_QUESTIONS"],
+    "complements": "trg_guard_questions (write-time key validation since phase 5B2A) and trg_guard_question_packages (client callers cannot INSERT/UPDATE a package as AKTIF with 0 active questions)"
+  },
+  "periodDuplication": {
+    "defaultMode": "PREVIEW_DRY_RUN",
+    "previewEntryPoint": "rpc_sl6_admin_preview_exam_period_duplicate (read-only, forces dry run)",
+    "createsStatus": "DRAFT",
+    "setsCurrent": false,
+    "copies": ["PERIOD_CONFIGURATION", "SESSIONS_AS_DRAFT_WITH_DAY_OFFSET", "FRESH_ENTRANCE_TOKENS"],
+    "neverCopies": ["PARTICIPANTS", "PROCTOR_ASSIGNMENTS", "ATTEMPTS", "ANSWERS", "RESULTS", "QUESTION_PACKAGES", "INCIDENTS"]
+  },
+  "revisionHistory": {
+    "pagination": "KEYSET (created_at DESC, id DESC) via p_before + p_before_id",
+    "limitMin": 1,
+    "limitDefault": 20,
+    "limitMax": 50,
+    "neverReturns": ["previous_snapshot", "new_snapshot", "reason", "kunci_jawaban"]
+  }
+}

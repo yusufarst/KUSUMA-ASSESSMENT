@@ -1,0 +1,102 @@
+{
+  "contract": "MAS-V4-F33-MEDIA-STORAGE-PROXY-CONFIGURATION",
+  "version": 1,
+  "status": "PREPARED_IN_SL5_NOT_INSTALLED",
+  "installationStage": "SL9",
+  "installationPerformedInSl5": false,
+  "hostChangesInSl5": "NONE (no directories, permissions, Nginx, firewall or service changes)",
+  "capacityValuesGuessed": false,
+  "environments": {
+    "SYNTHETIC_TEST": {
+      "mediaRoot": "run-owned mkdtemp under os.tmpdir() (PrivateTmp on the host runner), removed after the suite",
+      "officialDataAllowed": false
+    },
+    "OFFICIAL": {
+      "mediaRoot": "SL9_INPUT_REQUIRED: absolute path on a dedicated, backed-up volume (reference artifact uses /var/lib/mas-v4-media)",
+      "officialDataAllowed": true,
+      "officialMediaReconstructionStage": "SL7 (927 historical objects, never modified in SL5)"
+    }
+  },
+  "environmentVariables": {
+    "MAS_MEDIA_ROOT": { "required": true, "rule": "absolute path, no '..', not filesystem root; without it the media guard fails closed with 503" },
+    "MAS_MEDIA_DELIVERY": { "values": ["x-accel-redirect", "node-stream"], "productionRequired": "x-accel-redirect" },
+    "MAS_MEDIA_XACCEL_PREFIX": { "default": "/_mas_internal_media/exam-media/", "rule": "internal location '/_<name>/.../' ending with '/'" },
+    "MAS_MEDIA_MIN_FREE_MB": { "default": 512, "min": 64, "max": 1048576, "purpose": "disk guard: uploads rejected (507 MEDIA_STORAGE_FULL) below this free space" },
+    "MAS_MEDIA_MAX_CONCURRENT_UPLOADS": { "default": 2, "min": 1, "max": 16 },
+    "MAS_MEDIA_MAX_INFLIGHT_READS": { "default": 48, "min": 1, "max": 512 },
+    "MAS_MEDIA_RECONCILE_GRACE_SECONDS": { "default": 600, "min": 60, "max": 86400 },
+    "MAS_REALTIME_MAX_STREAMS": { "default": 700, "min": 1, "max": 5000 }
+  },
+  "mediaRootLayout": {
+    "live": "objects/exam-media/<key>",
+    "staging": "staging/",
+    "journal": "journal/",
+    "quarantine": "quarantine/<intentId>/",
+    "retired": "retired/exam-media/<key>"
+  },
+  "permissions": {
+    "owner": "SL9_INPUT_REQUIRED: dedicated service account running the backend (never root)",
+    "directoryMode": "0750",
+    "fileMode": "0640",
+    "nginxReadAccess": "read-only to objects/exam-media via group membership; no write access",
+    "symlinksAndJunctions": "rejected (root realpath check; Nginx disable_symlinks on)"
+  },
+  "retention": {
+    "deletion": "NEVER on uncertainty; retirement and quarantine MOVE bytes and keep them",
+    "quarantineRetention": "SL9_INPUT_REQUIRED (owner-approved period before any manual disposal)",
+    "retiredRetention": "SL9_INPUT_REQUIRED (owner-approved; referenced, historical and backup-protected objects never removed)"
+  },
+  "backupAndRestore": {
+    "backupScope": ["database logical backup", "MAS_MEDIA_ROOT objects/ and retired/ (journal/ and quarantine/ included for forensics)"],
+    "consistency": "database backup first, then media (media is append-mostly; registry rows without bytes return 404, never 403/500)",
+    "logicalRestoreRealtimeCursor": "after a logical restore realtime cursors not issued by the restored cluster are reset (cursor_reset) and clients reload the snapshot; outbox normalisation is part of the SL7/SC restore procedure",
+    "restoreAcceptanceStage": "SL8"
+  },
+  "nginx": {
+    "referenceArtifact": "apps/server/deploy/nginx/mas-v4-sl5-media-and-realtime.conf.example",
+    "artifactPackagedInStagingSource": true,
+    "packagedAs": "REFERENCE_SOURCE_ONLY (F34: packed so the host contract test reads the exact repository bytes; Stage 06 never installs, links or activates it)",
+    "installed": false,
+    "syntaxCheckedAgainstRealBinary": false,
+    "internalMediaLocation": "/_mas_internal_media/exam-media/",
+    "requiredDirectives": [
+      "internal;",
+      "alias /var/lib/mas-v4-media/objects/exam-media/;",
+      "disable_symlinks on;",
+      "autoindex off;",
+      "proxy_buffering off;",
+      "gzip off;",
+      "client_max_body_size 4m;"
+    ],
+    "sse": { "path": "/api/realtime/stream", "proxyBuffering": "off", "readTimeoutSeconds": "SL9_INPUT_REQUIRED (> keepalive 15 s)", "responseHeaders": ["X-Accel-Buffering: no", "Cache-Control: no-store"] },
+    "upstream": "127.0.0.1:3310 (backend loopback; unchanged staging contract)"
+  },
+  "limits": {
+    "maxImageBytes": 512000,
+    "standardImageBytes": 307200,
+    "historicalStoredObjectMaxBytes": 2097152,
+    "uploadBodyLimitBytes": 700000,
+    "maxImageDimensionPx": 8192,
+    "maxDecodedPixels": 16777216,
+    "allowedMimeTypes": ["image/png", "image/jpeg", "image/webp"],
+    "serverSideTranscoding": false,
+    "clientSideOptimizationStage": "SL6 IMPLEMENTED (adaptive resize/re-encode toward 50-150 KiB; ordinary <= 300 KiB = 307,200 bytes; exceptional justified ADMIN/GURU <= 500 KiB = 512,000 bytes; enforced server-side)",
+    "perUserUploadQuota": "SL9_INPUT_REQUIRED",
+    "totalMediaQuota": "SL9_INPUT_REQUIRED (from actual host disk evidence)",
+    "maxConcurrentConnections": "SL9_INPUT_REQUIRED (validated under SL10 load: 500 students + 23 staff)"
+  },
+  "healthDiagnostics": {
+    "mediaGuardFailClosed": "503 MEDIA_STORAGE_DISABLED_FAIL_CLOSED when storage is disabled or the root is unavailable",
+    "storageFull": "507 MEDIA_STORAGE_FULL",
+    "realtimeStatusPath": "/api/realtime/status",
+    "actualNginxPassClaimed": false
+  },
+  "sl9Inputs": [
+    "official MAS_MEDIA_ROOT path and volume",
+    "service account and group for backend and Nginx",
+    "disk quota and free-space floor from real host evidence",
+    "quarantine/retired retention periods (owner approval)",
+    "Nginx installation, HTTPS certificates, SSE timeouts",
+    "connection limits validated by SL10 capacity tests"
+  ]
+}

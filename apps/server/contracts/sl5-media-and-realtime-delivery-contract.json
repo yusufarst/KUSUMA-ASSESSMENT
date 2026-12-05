@@ -1,0 +1,270 @@
+{
+  "contract": "MAS-V4-SL5-MEDIA-REALTIME-LCR-DELIVERY",
+  "version": 2,
+  "status": "IMPLEMENTED_PENDING_ACTUAL_HOST_ACCEPTANCE",
+  "nginxInstalledInSl5": false,
+  "nginxReferenceArtifact": "apps/server/deploy/nginx/mas-v4-sl5-media-and-realtime.conf.example",
+  "media": {
+    "guardPath": "/functions/exam-media-guard",
+    "bucket": "exam-media",
+    "objectKeyPattern": "packages/<paket_id>/<id_soal>/<uuid>-<stem>.<png|jpg|jpeg|webp>",
+    "xAccelInternalPrefixDefault": "/_mas_internal_media/exam-media/",
+    "productionDelivery": "x-accel-redirect",
+    "positiveAuthorizationCacheSeconds": 0,
+    "allowedMimeTypes": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "maxImageBytes": 512000,
+    "standardImageBytes": 307200,
+    "historicalStoredObjectMaxBytes": 2097152,
+    "uploadEncoding": "application/json (base64)",
+    "uploadBodyLimitBytes": 700000,
+    "serverSideTranscoding": false,
+    "rootLayout": {
+      "live": "objects/exam-media/<key>",
+      "staging": "staging/",
+      "journal": "journal/",
+      "quarantine": "quarantine/<intentId>/",
+      "retired": "retired/exam-media/<key>"
+    },
+    "mutationPolicy": {
+      "ADMIN": "ALL_SUBJECTS_OFFICIAL_ENVIRONMENT",
+      "GURU": "OFFICIALLY_ASSIGNED_SUBJECTS_ONLY (exact proctors.assigned_mapel match; '*' wildcard and package ownership do not grant mutations)",
+      "PENGAWAS": "NONE",
+      "SISWA": "NONE",
+      "dualGuruPengawas": "SUBJECT_SCOPED_GURU_RIGHTS_PRESERVED",
+      "bankSoalRestAlignedInStep30": true
+    },
+    "acx": {
+      "upload": [
+        "X-Action-Confirmed: true",
+        "Idempotency-Key"
+      ],
+      "retire": [
+        "X-Action-Confirmed: true",
+        "Idempotency-Key",
+        "X-Reauth-Password"
+      ],
+      "retireBlockedDuringActiveExam": true,
+      "reconcile": [
+        "X-Action-Confirmed: true",
+        "Idempotency-Key"
+      ]
+    },
+    "cf05": {
+      "ambiguousCommitErrorCode": "MEDIA_COMMIT_OUTCOME_UNKNOWN",
+      "neverDeleteOnUnknownOutcome": true,
+      "definitiveRollbackDisposition": "QUARANTINE_MOVE_NEVER_DELETE",
+      "retirementDisposition": "RETAINED_ON_DISK"
+    },
+    "imageHeaderLimits": {
+      "maxDimensionPx": 8192,
+      "maxDecodedPixels": 16777216,
+      "unreadableHeaderErrorCode": "IMAGE_DIMENSIONS_UNREADABLE",
+      "exceededErrorCode": "IMAGE_DIMENSIONS_EXCEEDED"
+    },
+    "metadataPolicy": "DETECTED_AND_REPORTED_NEVER_REWRITTEN_SERVER_SIDE (EXIF orientation safety); SL6 client re-encoding strips metadata",
+    "uploadResponseExtraFields": [
+      "image_width",
+      "image_height",
+      "metadata_detected"
+    ]
+  },
+  "realtime": {
+    "ssePath": "/api/realtime/stream",
+    "statusPath": "/api/realtime/status",
+    "authorization": "Authorization: Bearer only (never tokens in URLs); per-fetch SAS re-validation",
+    "resume": "Last-Event-ID",
+    "cursorFormat": "<tx_xid8>:<id>",
+    "notifyChannel": "mas_v4_realtime_outbox",
+    "responseHeaders": {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "X-Accel-Buffering": "no",
+      "Cache-Control": "no-store"
+    },
+    "retryMs": 3000,
+    "keepaliveMs": 15000,
+    "maxStreams": 700,
+    "maxStreamsPerSession": 2,
+    "studentRevalidateMs": 30000,
+    "staffRevalidateMs": 10000,
+    "horizonRepollMs": {
+      "initial": 100,
+      "max": 2000
+    },
+    "terminalEvents": [
+      "session_revoked",
+      "forbidden",
+      "retry"
+    ],
+    "controlEvents": [
+      "ready",
+      "resync"
+    ],
+    "redisRequired": false
+  },
+  "lcr": {
+    "statePath": "/api/lcr/questions/state",
+    "previewPath": "/api/lcr/questions/preview",
+    "revisePath": "/api/lcr/questions/revise",
+    "reviseRequires": [
+      "X-Action-Confirmed: true",
+      "Idempotency-Key",
+      "X-Reauth-Password"
+    ],
+    "studentEvent": "question_revised",
+    "staffEvent": "question_revised_staff",
+    "answersRemappedOrDeleted": false,
+    "timersOrAttemptsModified": false,
+    "finalizedResultsModified": false,
+    "reassessmentStatusWhenFinalizedAnswersAffected": {
+      "optionMeaningChangedOrRemoved": "OWNER_POLICY_DECISION_REQUIRED",
+      "answerKeyCorrectedOnly": "REVIEWED_REASSESSMENT_AVAILABLE"
+    },
+    "directRestEditsDuringActiveExam": "BLOCKED_BY_HISTORICAL_BANK_SOAL_LOCK_403_42501",
+    "answerKeyOnlyRevisionsNotifyNeutrally": true,
+    "revisionKindDisclosedToStudents": false,
+    "studentVisibleUpdatedAtChangedByLcr": false,
+    "contentSafetyErrorCode": "LCR_CONTENT_UNSAFE"
+  },
+  "nginxRequiredDirectives": [
+    "location /_mas_internal_media/exam-media/ {",
+    "internal;",
+    "alias /var/lib/mas-v4-media/objects/exam-media/;",
+    "disable_symlinks on;",
+    "autoindex off;",
+    "location = /api/realtime/stream {",
+    "proxy_buffering off;",
+    "gzip off;",
+    "client_max_body_size 4m;"
+  ],
+  "revision": "SL5 F30-F33 consolidated corrections (append-only migration step 30)",
+  "notices": {
+    "title": "Pembaruan soal",
+    "bodyTemplate": "Terdapat pembaruan pada soal nomor {display_number}. Jawaban Anda tetap tersimpan.",
+    "listPath": "/api/lcr/attempts/:attemptId/notices",
+    "resolvePath": "/api/lcr/attempts/:attemptId/notices/resolve",
+    "acknowledgePath": "/api/lcr/notices/:noticeId/acknowledge",
+    "resolutions": [
+      "ACKNOWLEDGED",
+      "DISMISSED"
+    ],
+    "staffStates": [
+      "CREATED",
+      "RETRIEVED",
+      "ACKNOWLEDGED",
+      "DISMISSED"
+    ],
+    "resolutionIdempotency": "FIRST_RESOLUTION_WINS_BY_NOTICE_ID",
+    "offlineReplayChannel": "OFFLINE_QUEUE",
+    "maxItemsPerResolveCall": 100,
+    "queueOrdering": "UNRESOLVED_NEVER_DROPPED (unresolved first within 500, chronological output)",
+    "studentPayloadFields": [
+      "notice_id",
+      "id_soal",
+      "display_number",
+      "title",
+      "body",
+      "created_at",
+      "state",
+      "resolved",
+      "acknowledged",
+      "acknowledged_at",
+      "dismissed_at",
+      "answers_preserved"
+    ],
+    "studentPayloadForbiddenFields": [
+      "change_kind",
+      "changed_parts",
+      "answer_key_changed",
+      "visible_parts_changed",
+      "option_changes",
+      "reason",
+      "content_sha256",
+      "kunci_jawaban",
+      "revision_no"
+    ],
+    "sl6ToastRequirements": {
+      "placement": "compact top-right, mobile safe-area aware, never covering timer, answers or navigation",
+      "closeControls": [
+        "plain X (= DISMISSED)",
+        "\"Baik, saya mengerti\" (= ACKNOWLEDGED)"
+      ],
+      "automaticTimeout": false,
+      "forbidden": [
+        "emoji",
+        "decorative icon",
+        "exaggerated symbols",
+        "sound",
+        "distracting colors",
+        "flashing or bouncing animation",
+        "modal or blocking overlay",
+        "focus stealing",
+        "anti-cheat penalty"
+      ],
+      "accessibility": [
+        "keyboard operable",
+        "screen-reader announced (polite)",
+        "reduced motion respected"
+      ],
+      "persistence": "resolved state persists across refresh/reconnect; offline resolutions queued and replayed idempotently",
+      "examImpact": "no effect on autosave, timer, navigation or completion",
+      "visualSystem": "Nordic Navy — Pure White Edition (docs/school-local/21)"
+    }
+  },
+  "scoring": {
+    "previewPath": "/api/scoring/reassessment/preview",
+    "executePath": "/api/scoring/reassessment/execute",
+    "runPath": "/api/scoring/reassessment/runs/:runId",
+    "resumePath": "/api/scoring/reassessment/runs/:runId/resume",
+    "bonusPreviewPath": "/api/scoring/bonus/preview",
+    "bonusCommitPath": "/api/scoring/bonus/commit",
+    "historyPath": "/api/scoring/history",
+    "resultVersionsPath": "/api/scoring/results/:resultId/versions",
+    "authorizationGapsPath": "/api/scoring/authorization-gaps",
+    "executeRequires": [
+      "X-Action-Confirmed: true",
+      "Idempotency-Key",
+      "X-Reauth-Password"
+    ],
+    "authoritativeScorer": "public._sl5_score_item (shared by _grade_and_finalize_attempt, reassessment and bonus)",
+    "itemScoring": "ALL_OR_NOTHING_EXACT_MATCH_PER_ITEM (PG/PGK/BS), weight = questions.poin, nilai = round(earned/total*100, 2)",
+    "denominator": "ORIGINAL_ITEM_WEIGHTS_FROM_GRADING_EVIDENCE",
+    "bonusPolicyDefault": "FULL_ITEM_CREDIT_ALL_ASSIGNED",
+    "bonusCountsStayTruthful": true,
+    "failClosedClassifications": [
+      "EXCLUDED_PUBLISHED_SCORE_POLICY_REQUIRED",
+      "EXCLUDED_NO_ITEM_EVIDENCE",
+      "EXCLUDED_BASELINE_MISMATCH",
+      "AMBIGUOUS_OPTION_SEMANTICS_CHANGED",
+      "AMBIGUOUS_QUESTION_TYPE_CHANGED",
+      "AMBIGUOUS_QUESTION_MISSING"
+    ],
+    "staleErrorCode": "REASSESSMENT_PREVIEW_STALE",
+    "runStatuses": [
+      "PARTIAL",
+      "COMPLETED",
+      "STALE_ABORTED"
+    ],
+    "maxItemsPerBatch": 500,
+    "defaultItemsPerBatch": 200,
+    "studentNoticesForBonus": 0,
+    "sl6Labels": [
+      "Jadikan Soal Bonus",
+      "Pilih Soal",
+      "Simulasi Nilai",
+      "Nilai Sebelum/Sesudah",
+      "Selisih Nilai",
+      "Alasan Pemberian Bonus",
+      "Konfirmasi Penilaian Ulang",
+      "Riwayat Penilaian"
+    ]
+  },
+  "audit": {
+    "continuityStateRecorded": "VERIFIED_ACTIVE_OR_INACTIVE_ELSE_UNKNOWN",
+    "defaultInactiveAssumed": false,
+    "disruptiveOperationsOnUnknown": "BLOCKED"
+  }
+}

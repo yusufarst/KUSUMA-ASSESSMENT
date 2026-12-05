@@ -1,0 +1,734 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * MlatiGrade - Nordic Navy, Pure White Edition (MAS-V4-DESIGN-SYSTEM-021).
+ * Single token source. Light only: there is no dark or system theme.
+ * Core palette (binding): Nordic Navy #344D67, Soft Steel #DFE8F1, Pure White #FFFFFF.
+ * Project token names (--brand-*, --bg-*, --fg-*, --status-*) are kept as stable aliases
+ * of the shadcn-standard semantic tokens below.
+ */
+:root {
+  color-scheme: light;
+
+  /* shadcn-standard semantic tokens (owner contract, section 3) */
+  --primary: #344d67;
+  --primary-foreground: #ffffff;
+  --primary-hover: #293e53;
+  --secondary: #dfe8f1;
+  --secondary-foreground: #344d67;
+  --background: #ffffff;
+  --foreground: #1e293b;
+  --card: #ffffff;
+  --card-foreground: #1e293b;
+  --popover: #ffffff;
+  --popover-foreground: #1e293b;
+  --muted: #dfe8f1;
+  --muted-foreground: #64748b;
+  --accent: #dfe8f1;
+  --accent-foreground: #344d67;
+  --border: #dce3ea;
+  --input: #dce3ea;
+  --ring: #344d67;
+
+  --success: #28784f;
+  --success-surface: #eaf5ee;
+  --warning: #986715;
+  --warning-surface: #fff5e3;
+  --destructive: #b33d42;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #fbebec;
+  --disabled-surface: #f1f3f5;
+
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1e293b;
+  --sidebar-primary: #344d67;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #dfe8f1;
+  --sidebar-accent-foreground: #344d67;
+  --sidebar-border: #dce3ea;
+  --sidebar-ring: #344d67;
+
+  /* Accessibility support variants (section 5) */
+  --text-secondary: #64748b; /* 4.76:1 on white only */
+  --text-secondary-on-tint: #556275; /* 5.00:1 on Soft Steel, 5.57:1 on #F1F3F5 */
+  --border-control: #7a8a9c; /* 3.53:1 on white: essential control borders */
+
+  /* Project aliases (stable names used across the app) */
+  --bg-canvas: var(--background);
+  --bg-surface: var(--card);
+  --bg-reading: #ffffff;
+  --bg-subtle: var(--disabled-surface);
+  --bg-surface-muted: var(--disabled-surface);
+  --bg-table-head: var(--secondary);
+
+  --fg-primary: var(--foreground);
+  --fg-secondary: #475569;
+  --fg-muted: var(--text-secondary-on-tint);
+
+  --border-subtle: var(--border);
+  --ring-focus: var(--ring);
+
+  --brand-primary: var(--primary);
+  --brand-primary-hover: var(--primary-hover);
+  --brand-primary-fg: var(--primary-foreground);
+  --brand-tint: var(--secondary);
+  --brand-tint-border: var(--primary);
+
+  --status-success: var(--success);
+  --status-success-bg: var(--success-surface);
+  --status-success-border: #8cc3a5;
+  --status-warning: var(--warning);
+  --status-warning-bg: var(--warning-surface);
+  --status-warning-border: #d9b16a;
+  --status-danger: var(--destructive);
+  --status-danger-fill: var(--destructive);
+  --status-danger-fg: var(--destructive-foreground);
+  --status-danger-bg: var(--destructive-surface);
+  --status-danger-border: #d98c90;
+  --status-info: var(--primary);
+  --status-info-bg: var(--secondary);
+  --status-info-border: #8fa6bd;
+  --status-neutral: var(--text-secondary-on-tint);
+  --status-neutral-bg: var(--disabled-surface);
+  --status-neutral-border: #c3cdd8;
+
+  /* Minimal shadows, no gradients, no glass effects */
+  --shadow-xs: 0 1px 1px 0 rgba(30, 41, 59, 0.04);
+  --shadow-sm: 0 1px 2px 0 rgba(30, 41, 59, 0.06);
+  --shadow-lg: 0 4px 12px -2px rgba(30, 41, 59, 0.1);
+  --shadow-modal: 0 8px 24px -8px rgba(30, 41, 59, 0.18);
+
+  /* Standard radius: 8px */
+  --radius: 0.5rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.5rem;
+  --content-max-width: 80rem;
+
+  --scrollbar-track: #f1f3f5;
+  --scrollbar-thumb: #94a3b8;
+
+  --exam-font-size: 1rem;
+  --exam-line-height: 1.68;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    font-family:
+      'Inter Variable',
+      'Inter',
+      'Plus Jakarta Sans',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      system-ui,
+      sans-serif;
+    overflow-x: clip;
+    scroll-padding-top: 3.5rem;
+    scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  body {
+    margin: 0;
+    min-block-size: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+
+  /* Ensure touch-safe 16px+ inputs on mobile zoom-free typing & strong focus outlines */
+  input,
+  select,
+  textarea {
+    font: inherit;
+    font-size: max(1rem, 1em);
+  }
+
+  :where(a[href], button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid var(--ring-focus);
+    outline-offset: 2px;
+  }
+
+  /* Never mark pristine fields invalid before interaction (`forms` guide) */
+  input:user-invalid,
+  select:user-invalid,
+  textarea:user-invalid {
+    border-color: var(--status-danger);
+  }
+}
+
+/* Native <dialog> modal scroll containment (`dialog` & `prevent-page-scroll-under-modal-dialog` guides) */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-inline-size: min(94vw, 38rem);
+  max-block-size: 88dvh;
+  background-color: var(--bg-surface);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-modal);
+  padding: 0;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(30, 41, 59, 0.48);
+}
+
+dialog.mas-drawer:modal {
+  margin-block: 0;
+  max-block-size: 100dvh;
+}
+
+dialog.mas-dialog-wide:modal {
+  max-inline-size: min(96vw, 56rem);
+}
+
+dialog.mas-dialog-xl:modal {
+  max-inline-size: min(96vw, 72rem);
+}
+
+/* Rich-text editor canvas table & list clarity */
+.mas-rte-canvas table,
+.exam-reading-surface table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  margin-block: 0.5rem;
+}
+
+.mas-rte-canvas th,
+.mas-rte-canvas td,
+.exam-reading-surface th,
+.exam-reading-surface td {
+  border: 1px solid var(--border-control);
+  padding: 0.375rem 0.625rem;
+  text-align: start;
+}
+
+.mas-rte-canvas ul,
+.exam-reading-surface ul {
+  list-style-type: disc;
+  padding-inline-start: 1.5rem;
+  margin-block: 0.375rem;
+}
+
+.mas-rte-canvas ol,
+.exam-reading-surface ol {
+  list-style-type: decimal;
+  padding-inline-start: 1.5rem;
+  margin-block: 0.375rem;
+}
+
+/* Standardized scrollbar colors & WebKit fallback (never transition scrollbar-color) */
+@supports (scrollbar-color: auto) {
+  html,
+  .mas-scroller {
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+@supports (scrollbar-width: auto) {
+  .mas-scroller {
+    scrollbar-width: auto;
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  :root::-webkit-scrollbar,
+  .mas-scroller::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  :root::-webkit-scrollbar-thumb,
+  .mas-scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+  :root::-webkit-scrollbar-track,
+  .mas-scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Accessible visually hidden helper respecting focusable skip links (`accessibility` guide) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Numeric stability for countdown timers, tabular counts & scores */
+.tabular-nums-strict {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* Reading surface & mixed script typography stability (`visually-stable-mixed-fonts` guide) */
+.exam-reading-surface {
+  font-size: var(--exam-font-size);
+  line-height: var(--exam-line-height);
+  inline-size: 100%;
+  overflow-wrap: break-word;
+}
+
+.exam-reading-surface p,
+.exam-reading-surface li {
+  max-inline-size: 74ch;
+  text-align: start;
+}
+
+.exam-reading-surface p {
+  margin-block: 0.75rem;
+}
+
+.exam-reading-surface p:first-child {
+  margin-block-start: 0;
+}
+
+.exam-reading-surface p:last-child {
+  margin-block-end: 0;
+}
+
+.mas-exam-table-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+@supports (font-size-adjust: from-font) {
+  .exam-reading-surface {
+    font-size-adjust: from-font;
+  }
+}
+
+@supports not (font-size-adjust: from-font) {
+  .exam-reading-surface {
+    line-height: 1.72;
+  }
+}
+
+.exam-reading-surface[data-script='jawa-noto'] {
+  font-family: 'Noto Sans Javanese', 'Javanese Text', sans-serif;
+  line-height: 2.1;
+}
+
+.exam-reading-surface[data-script='jawa-text'] {
+  font-family: 'Javanese Text', 'Noto Sans Javanese', serif;
+  line-height: 2.15;
+}
+
+.exam-reading-surface[data-script='jawa-ngayogyan'] {
+  font-family: 'Nyk Ngayogyan', 'Noto Sans Javanese', serif;
+  line-height: 2.15;
+}
+
+.exam-reading-surface[data-script='arab'] {
+  font-family: 'Noto Naskh Arabic', 'Amiri', 'Traditional Arabic', serif;
+  line-height: 2;
+}
+
+.mixed-script-isolated {
+  unicode-bidi: plaintext;
+}
+
+.exam-reading-surface math:not(.katex-mathml math) {
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.exam-reading-surface .katex-display {
+  max-inline-size: 100%;
+  padding-block: 0.25rem;
+}
+
+.exam-reading-surface .katex {
+  font-size: 1.05em;
+}
+
+/* Container-aware Responsive Table (`responsive-table` & `size-aware-styling` guides) */
+.table-region-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background-color: var(--bg-surface);
+}
+
+.mas-responsive-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: start;
+}
+
+.mas-responsive-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background-color: var(--bg-table-head);
+  color: var(--brand-primary);
+}
+
+.mas-responsive-table th,
+.mas-responsive-table td {
+  padding: 0.4375rem 0.625rem;
+  border-block-end: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.mas-responsive-table thead th {
+  padding-block: 0.4375rem;
+}
+
+.mas-responsive-table tbody tr:last-child th,
+.mas-responsive-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.mas-responsive-table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.mas-responsive-table tbody tr:hover {
+  background-color: var(--bg-subtle);
+}
+
+.mas-responsive-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background-color: var(--bg-surface);
+  font-weight: 600;
+  text-align: start;
+}
+
+.mas-responsive-table tbody tr:hover th {
+  background-color: var(--bg-subtle);
+}
+
+@container (width < 640px) {
+  .mas-responsive-table,
+  .mas-responsive-table thead,
+  .mas-responsive-table tbody,
+  .mas-responsive-table tr,
+  .mas-responsive-table th,
+  .mas-responsive-table td {
+    display: block;
+    inline-size: 100%;
+  }
+
+  .mas-responsive-table thead {
+    display: none;
+  }
+
+  .mas-responsive-table tr {
+    display: flex;
+    flex-direction: column;
+    margin-block-end: 0.625rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    background-color: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .mas-responsive-table tbody th {
+    order: -1;
+    position: static;
+    background-color: var(--bg-subtle);
+    border-block-end: 1px solid var(--border-subtle);
+  }
+
+  .mas-responsive-table td[data-label='No.'] {
+    display: none;
+  }
+
+  .mas-responsive-table td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .mas-responsive-table td[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--fg-muted);
+  }
+
+  .mas-responsive-table td[data-label='Aksi'] {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    background-color: var(--bg-subtle);
+    border-block-start: 1px solid var(--border-subtle);
+    padding: 0.5rem 0.75rem;
+  }
+
+  .mas-responsive-table td[data-label='Aksi']::before {
+    display: none;
+  }
+
+  .mas-responsive-table td[data-label='Aksi']:empty {
+    display: none;
+  }
+}
+
+/* Single-row horizontal tab strip & coarse touch target comfort (`tabs` & `form-factor-adaptation`) */
+@supports (scrollbar-width: none) {
+  .mas-tablist-scroll {
+    scrollbar-width: none;
+  }
+}
+@supports not (scrollbar-width: none) {
+  .mas-tablist-scroll::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.mas-popover-menu {
+  margin: 0;
+  padding: 0.375rem;
+  min-inline-size: 12.5rem;
+  max-inline-size: calc(100vw - 1rem);
+  max-block-size: calc(100dvh - 1rem);
+  overflow-y: auto;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--fg-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+@supports (position-area: block-end) {
+  .mas-popover-menu[data-anchored='true'] {
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, block-start span-inline-start;
+    margin-block-start: 0.25rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .mas-touch-target,
+  [role='tablist'] > [role='tab'],
+  [role='toolbar'] button {
+    min-block-size: 44px;
+  }
+}
+
+/* Reduced motion & Forced Colors Mode support (`accessibility` & `color` guides) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :where(a[href], button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  dialog:modal {
+    border: 2px solid CanvasText;
+  }
+
+  .badge-semantic {
+    border: 1px solid CanvasText;
+  }
+}
+
+  /* Styled native <progress> (`progress` guide) */
+  progress.mas-progress {
+    -webkit-appearance: none;
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    inline-size: 100%;
+    block-size: 0.5rem;
+    border-radius: 9999px;
+    background-color: var(--border-subtle);
+  }
+
+  progress.mas-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.mas-progress::-webkit-progress-value {
+    background-color: var(--brand-primary);
+    border-radius: 9999px;
+    transition: inline-size 180ms ease;
+  }
+
+  progress.mas-progress::-moz-progress-bar {
+    background-color: var(--brand-primary);
+    border-radius: 9999px;
+    transition: inline-size 180ms ease;
+  }
+
+  /* On-screen A4 document preview stage & print isolation */
+  .a4-preview-stage {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    padding: 1rem;
+    overflow-x: auto;
+  }
+
+  .a4-page {
+    width: 100%;
+    max-width: 210mm;
+    min-height: 280mm;
+    margin-inline: auto;
+    margin-block-end: 1.25rem;
+    padding: 10mm;
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.375rem;
+    box-shadow: var(--shadow-sm);
+    box-sizing: border-box;
+    font-size: 11px;
+    line-height: 1.45;
+  }
+
+  .a4-page:last-child {
+    margin-block-end: 0;
+  }
+
+  .a4-card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5mm;
+    align-content: start;
+  }
+
+  .a4-exam-card {
+    border: 1.2px solid #1e293b;
+    border-radius: 2.5mm;
+    padding: 3.5mm;
+    background-color: #ffffff;
+    color: #0f172a;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    overflow: hidden;
+  }
+
+  .a4-official-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 10px;
+  }
+
+  .a4-official-table th,
+  .a4-official-table td {
+    border: 1px solid #334155;
+    padding: 4px 6px;
+    vertical-align: top;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .a4-official-table th {
+    background-color: #f1f5f9;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 11px !important;
+    min-block-size: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  main#main-content {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .a4-preview-stage {
+    background: transparent !important;
+    border: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .a4-page {
+    max-width: none !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    page-break-after: always;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .a4-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .a4-exam-card,
+  .a4-official-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+/* Workstream D: Responsive Sticky Desktop Sidebar & Compact Header */
+:root {
+  --mas-sidebar-expanded-width: 13.75rem;
+  --mas-sidebar-collapsed-width: 4rem;
+}
+
+.mas-sidebar-scroll {
+  overscroll-behavior: contain;
+}
+
+@supports (scrollbar-gutter: stable) {
+  .mas-sidebar-scroll {
+    scrollbar-gutter: stable;
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "artifactClassification": "SOURCE-DERIVED DISCOVERY INVENTORY — NOT AN AUTHORIZATION POLICY",
+  "authorizationPolicyStatus": "NOT_A_RUNTIME_ALLOWLIST_REQUIRES_EXPLICIT_SL3_SL4_ALLOWLIST",
+  "warningBanner": "DO NOT USE AS A RUNTIME ALLOWLIST. Inferred discovery metadata must be replaced by explicit server-side route schemas, role guards, and verified column/row allowlists during SL3 and SL4.",
+  "generatedBy": "scripts/ops/school-local/extract-sl2-contracts.mjs",
+  "sourceTruthScope": "migrations/*.sql (20 executed + 1 explicitly excluded InsForge-specific) + apps/server/db/standalone-migrations/*.sql (0001..0003) + live PostgreSQL 16 catalog + apps/web/src (non-test) + functions/",
+  "migrationFilesInventory": {
+    "historicalFilesOnDisk": 21,
+    "executedHistoricalFiles": 20,
+    "excludedHistoricalFiles": [
+      {
+        "file": "20261127060000_gate-a6-storage-rls-and-rooms-recursion-fix.sql",
+        "relativePath": "migrations/20261127060000_gate-a6-storage-rls-and-rooms-recursion-fix.sql",
+        "bytes": 4016,
+        "sha256": "c8b8e155c32edd56f08b62bc112310c0bb77755a495cb59827eb275a6cff76c5",
+        "executionStatusInSl2": "EXCLUDED_INSFORGE_SPECIFIC_ON_DISK_ONLY"
+      }
+    ],
+    "standaloneMigrationsCount": 3,
+    "totalExecutedStandaloneSteps": 23
+  },
+  "livePostgres16Reconciliation": {
+    "verified": true,
+    "databaseName": "mas_v4_sl2_dev",
+    "postgresVersion": "PostgreSQL 16.15 (Debian 16.15-1.pgdg13+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+    "appliedLedgerCount": 23,
+    "livePublicNonExtensionFunctionsCount": 92,
+    "sourceActivePublicFunctionsCount": 92,
+    "missingInLiveCatalogCount": 0,
+    "missingInLiveCatalogNames": [],
+    "livePublicTablesCount": 27,
+    "sourcePublicTablesCount": 27,
+    "defaultAclEntriesCount": 1
+  },
+  "sqlFunctions": {
+    "historicalCreateDeclarationsCount": 173,
+    "droppedOverloadsCount": 1,
+    "droppedOverloads": [
+      {
+        "file": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+        "line": 981,
+        "qualifiedName": "public.rpc_admin_link_provisioned_account",
+        "signature": "public.rpc_admin_link_provisioned_account(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, BOOLEAN)"
+      }
+    ],
+    "uniqueActiveFunctionNamesCount": 92,
+    "remainingOverloadsCount": 0,
+    "countsByClassification": {
+      "INTERNAL_PRIVATE_FUNCTION": 3,
+      "RLS_OR_SQL_HELPER_FUNCTION": 26,
+      "EDGE_FUNCTION_ONLY_RPC": 12,
+      "TRIGGER_FUNCTION": 16,
+      "ADMIN_MAINTENANCE_OR_DIAGNOSTIC_RPC": 4,
+      "FRONTEND_ONLY_RPC": 30,
+      "SHARED_FRONTEND_AND_EDGE_RPC": 1
+    }
+  },
+  "applicationRpcs": {
+    "frontendCalledCount": 31,
+    "edgeCalledCount": 13,
+    "sharedFrontendAndEdgeCount": 1,
+    "unionApplicationCalledCount": 43,
+    "unresolvedAppRpcCallSitesCount": 0,
+    "unresolvedAppRpcNames": [],
+    "nonWrapperDynamicRpcCallCount": 0
+  },
+  "reconciliationNotes": {
+    "frontend26vs31": "Baseline Fase 4/5 memuat 26 RPC frontend; Migrasi 17, 19, dan 20 menambahkan 5 RPC frontend baru sehingga total aktual menjadi 31 RPC frontend.",
+    "sql52vs92": "Audit awal Fase 1-3 mencatat 52 fungsi SQL; across 20 migrasi historis yang dieksekusi terdapat 173 deklarasi CREATE FUNCTION dengan 1 DROP FUNCTION overload, menghasilkan tepat 92 fungsi SQL aktif unik di skema public.",
+    "migration21ExclusionNote": "Migration 21 (20261127060000_gate-a6-storage-rls-and-rooms-recursion-fix.sql) TIDAK dieksekusi langsung dan berstatus EXCLUDED_INSFORGE_SPECIFIC; hanya Bagian 1 (rooms RLS recursion fix) yang diadopsi dalam 0002_standalone_rooms_rls_and_privilege_hardening.sql."
+  },
+  "restTables": {
+    "totalPublicTablesDefined": 27,
+    "accessedByFrontendCount": 22,
+    "accessedByAppUnionCount": 23
+  },
+  "httpInterfacesCount": 29,
+  "sl3Sl4AllowlistRequirements": [
+    {
+      "targetStage": "SL3",
+      "surface": "Authentication, Password Verification & Session Management",
+      "replacesLegacyPaths": [
+        "/functions/auth-resolve-login",
+        "/api/auth/refresh",
+        "/api/auth/public-config",
+        "/api/auth/*"
+      ],
+      "mandatoryControls": [
+        "Replace heuristic hints with explicit unauthenticated allowlist (login/refresh/public-config only)",
+        "CGNAT-safe login rate limiting via public.rpc_check_and_record_login_attempt",
+        "Deterministic SHA-256 refresh token rotation + lost-response recovery (CF-02) + effective access-token revocation (CF-03)"
+      ]
+    },
+    {
+      "targetStage": "SL4",
+      "surface": "Explicit Backend API Gateway for 43 Application RPCs & 23 REST Tables",
+      "replacesLegacyPaths": [
+        "/api/database/rpc/*",
+        "/api/database/records/*",
+        "/functions/exam-media-guard"
+      ],
+      "mandatoryControls": [
+        "Explicit Fastify Zod schema + route-level role guard for every allowed RPC and table operation (NEVER auto-expose raw 43 RPCs or 23 tables blindly)",
+        "Explicit response column allowlist stripping sensitive columns (questions.kunci_jawaban, violation_states.active_token_hash, auth_rate_limits)",
+        "Transaction-scoped withDbContext(pool, validatedJwtIdentity, ...) with real PostgreSQL RLS verification per actor"
+      ]
+    },
+    {
+      "targetStage": "SL5",
+      "surface": "Private Media Delivery & Nginx X-Accel-Redirect",
+      "replacesLegacyPaths": [
+        "/functions/exam-media-guard",
+        "/api/storage/*"
+      ],
+      "mandatoryControls": [
+        "Enforce public.rpc_authorize_exam_media_read + private no-store + Vary: Authorization before internal Nginx accel header"
+      ]
+    }
+  ]
+}

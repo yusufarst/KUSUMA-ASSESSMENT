@@ -1,0 +1,4631 @@
+{
+  "artifactClassification": "SOURCE-DERIVED DISCOVERY INVENTORY — NOT AN AUTHORIZATION POLICY",
+  "authorizationPolicyStatus": "NOT_A_RUNTIME_ALLOWLIST_REQUIRES_EXPLICIT_SL3_SL4_ALLOWLIST",
+  "warningBanner": "DO NOT USE AS A RUNTIME ALLOWLIST. Inferred discovery metadata must be replaced by explicit server-side route schemas, role guards, and verified column/row allowlists during SL3 and SL4.",
+  "unionCount": 43,
+  "nonWrapperDynamicCallSites": [],
+  "unresolvedAppRpcNames": [],
+  "sl3Sl4AllowlistRequirements": [
+    {
+      "targetStage": "SL3",
+      "surface": "Authentication, Password Verification & Session Management",
+      "replacesLegacyPaths": [
+        "/functions/auth-resolve-login",
+        "/api/auth/refresh",
+        "/api/auth/public-config",
+        "/api/auth/*"
+      ],
+      "mandatoryControls": [
+        "Replace heuristic hints with explicit unauthenticated allowlist (login/refresh/public-config only)",
+        "CGNAT-safe login rate limiting via public.rpc_check_and_record_login_attempt",
+        "Deterministic SHA-256 refresh token rotation + lost-response recovery (CF-02) + effective access-token revocation (CF-03)"
+      ]
+    },
+    {
+      "targetStage": "SL4",
+      "surface": "Explicit Backend API Gateway for 43 Application RPCs & 23 REST Tables",
+      "replacesLegacyPaths": [
+        "/api/database/rpc/*",
+        "/api/database/records/*",
+        "/functions/exam-media-guard"
+      ],
+      "mandatoryControls": [
+        "Explicit Fastify Zod schema + route-level role guard for every allowed RPC and table operation (NEVER auto-expose raw 43 RPCs or 23 tables blindly)",
+        "Explicit response column allowlist stripping sensitive columns (questions.kunci_jawaban, violation_states.active_token_hash, auth_rate_limits)",
+        "Transaction-scoped withDbContext(pool, validatedJwtIdentity, ...) with real PostgreSQL RLS verification per actor"
+      ]
+    },
+    {
+      "targetStage": "SL5",
+      "surface": "Private Media Delivery & Nginx X-Accel-Redirect",
+      "replacesLegacyPaths": [
+        "/functions/exam-media-guard",
+        "/api/storage/*"
+      ],
+      "mandatoryControls": [
+        "Enforce public.rpc_authorize_exam_media_read + private no-store + Vary: Authorization before internal Nginx accel header"
+      ]
+    }
+  ],
+  "rpcs": [
+    {
+      "qualifiedName": "public.can_read_exam_media_object",
+      "schema": "public",
+      "name": "can_read_exam_media_object",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.can_read_exam_media_object(TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_bucket",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_key",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "BOOLEAN",
+      "language": "sql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.can_read_exam_media_object(p_bucket text, p_key text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "definitionCount": 8,
+      "historicalSignatures": [
+        "public.can_read_exam_media_object(TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 2,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/exam-media-guard/core.mjs",
+          "functions/exam-media-guard/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.can_write_exam_media_object",
+      "schema": "public",
+      "name": "can_write_exam_media_object",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.can_write_exam_media_object(TEXT, TEXT, TEXT, INT)",
+      "parameters": [
+        {
+          "name": "p_bucket",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_key",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_mime_type",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_size",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "BOOLEAN",
+      "language": "sql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY INVOKER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "GURU",
+          "PENGAWAS",
+          "AUTHENTICATED_ACTIVE_ROLE"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY INVOKER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.can_write_exam_media_object(p_bucket text, p_key text, p_mime_type text, p_size integer)",
+        "liveSecurityType": "SECURITY INVOKER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261124220000_advisor-remediation-and-rls-single-pass-hardening.sql",
+      "definitionCount": 3,
+      "historicalSignatures": [
+        "public.can_write_exam_media_object(TEXT, TEXT, TEXT, INT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/exam-media-guard/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.is_exam_media_storage_enabled",
+      "schema": "public",
+      "name": "is_exam_media_storage_enabled",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.is_exam_media_storage_enabled()",
+      "parameters": [],
+      "returnType": "BOOLEAN",
+      "language": "sql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.is_exam_media_storage_enabled()",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261122210000_phase6-advisor-security-and-performance-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.is_exam_media_storage_enabled()"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 3,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/exam-media-guard/core.mjs",
+          "functions/exam-media-guard/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_exam_readiness",
+      "schema": "public",
+      "name": "rpc_admin_exam_readiness",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_exam_readiness(TEXT)",
+      "parameters": [
+        {
+          "name": "p_period_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_exam_readiness(p_period_id text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261125040150_phase4-exam-periods-grade-metadata-and-readiness.sql",
+      "lastDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "definitionCount": 4,
+      "historicalSignatures": [
+        "public.rpc_admin_exam_readiness(TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_link_provisioned_account",
+      "schema": "public",
+      "name": "rpc_admin_link_provisioned_account",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_link_provisioned_account(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, TEXT[], TEXT)",
+      "parameters": [
+        {
+          "name": "p_auth_user_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_role",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_entity_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_nama",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_username",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_kelas",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_nis",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_must_change_password",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "TRUE"
+        },
+        {
+          "name": "p_mark_pin_printed",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "FALSE"
+        },
+        {
+          "name": "p_is_teacher",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_is_proctor",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_assigned_mapel",
+          "mode": "IN",
+          "type": "TEXT[]",
+          "rawType": "TEXT[]",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_staff_nip",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_link_provisioned_account(p_auth_user_id uuid, p_role text, p_entity_id text, p_nama text, p_username text, p_kelas text, p_nis text, p_must_change_password boolean, p_mark_pin_printed boolean, p_is_teacher boolean, p_is_proctor boolean, p_assigned_mapel text[], p_staff_nip text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "definitionCount": 3,
+      "historicalSignatures": [
+        "public.rpc_admin_link_provisioned_account(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, BOOLEAN)",
+        "public.rpc_admin_link_provisioned_account(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, TEXT[], TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_list_participants",
+      "schema": "public",
+      "name": "rpc_admin_list_participants",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_list_participants(TEXT, TEXT, TEXT, TEXT, TEXT, INT, INT)",
+      "parameters": [
+        {
+          "name": "p_sesi_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'ALL'"
+        },
+        {
+          "name": "p_physical_room_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'ALL'"
+        },
+        {
+          "name": "p_ruang_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'ALL'"
+        },
+        {
+          "name": "p_kelas",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'ALL'"
+        },
+        {
+          "name": "p_search",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "''"
+        },
+        {
+          "name": "p_page",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INTEGER",
+          "hasDefault": true,
+          "defaultExpr": "1"
+        },
+        {
+          "name": "p_page_size",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INTEGER",
+          "hasDefault": true,
+          "defaultExpr": "20"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_list_participants(p_sesi_id text, p_physical_room_id text, p_ruang_id text, p_kelas text, p_search text, p_page integer, p_page_size integer)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "lastDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_admin_list_participants(TEXT, TEXT, TEXT, TEXT, TEXT, INT, INT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_list_questions",
+      "schema": "public",
+      "name": "rpc_admin_list_questions",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_list_questions(TEXT)",
+      "parameters": [
+        {
+          "name": "p_paket_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "SETOF public.questions",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "GURU",
+          "SERVICE_CONTEXT_ALLOWED"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_list_questions(p_paket_id text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261124180000_non-destructive-archival-and-capability-enforcement.sql",
+      "definitionCount": 3,
+      "historicalSignatures": [
+        "public.rpc_admin_list_questions(TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 2,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts",
+          "apps/web/src/lib/adminExcelExport.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_move_student_stable_placement",
+      "schema": "public",
+      "name": "rpc_admin_move_student_stable_placement",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_move_student_stable_placement(TEXT[], TEXT, BOOLEAN, BOOLEAN)",
+      "parameters": [
+        {
+          "name": "p_student_ids",
+          "mode": "IN",
+          "type": "TEXT[]",
+          "rawType": "TEXT[]",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_target_ruang_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_only_future_sessions",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "TRUE"
+        },
+        {
+          "name": "p_allow_overcapacity",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "FALSE"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_move_student_stable_placement(p_student_ids text[], p_target_ruang_id text, p_only_future_sessions boolean, p_allow_overcapacity boolean)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "lastDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_admin_move_student_stable_placement(TEXT[], TEXT, BOOLEAN, BOOLEAN)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_record_credential_reset",
+      "schema": "public",
+      "name": "rpc_admin_record_credential_reset",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_record_credential_reset(TEXT, TEXT, UUID, BOOLEAN, BOOLEAN)",
+      "parameters": [
+        {
+          "name": "p_target_role",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_entity_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_new_auth_user_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_mark_pin_printed",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "FALSE"
+        },
+        {
+          "name": "p_unlock",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "TRUE"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_record_credential_reset(p_target_role text, p_entity_id text, p_new_auth_user_id uuid, p_mark_pin_printed boolean, p_unlock boolean)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "definitionCount": 3,
+      "historicalSignatures": [
+        "public.rpc_admin_record_credential_reset(TEXT, TEXT, UUID, BOOLEAN, BOOLEAN)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_set_admin_account_status",
+      "schema": "public",
+      "name": "rpc_admin_set_admin_account_status",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_set_admin_account_status(UUID, BOOLEAN)",
+      "parameters": [
+        {
+          "name": "p_target_user_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_active",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_set_admin_account_status(p_target_user_id uuid, p_active boolean)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "lastDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_admin_set_admin_account_status(UUID, BOOLEAN)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_set_physical_room_session_allocation",
+      "schema": "public",
+      "name": "rpc_admin_set_physical_room_session_allocation",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_set_physical_room_session_allocation(TEXT, TEXT, INT, TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_sesi_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_physical_room_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_allocated_seats",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INTEGER",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_mode",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'MANUAL'"
+        },
+        {
+          "name": "p_notes",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_set_physical_room_session_allocation(p_sesi_id text, p_physical_room_id text, p_allocated_seats integer, p_mode text, p_notes text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "lastDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_admin_set_physical_room_session_allocation(TEXT, TEXT, INT, TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_set_room_session_allocation",
+      "schema": "public",
+      "name": "rpc_admin_set_room_session_allocation",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_set_room_session_allocation(TEXT, TEXT, INT, TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_sesi_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_ruang_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_allocated_seats",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INTEGER",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_mode",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'MANUAL'"
+        },
+        {
+          "name": "p_notes",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_set_room_session_allocation(p_sesi_id text, p_ruang_id text, p_allocated_seats integer, p_mode text, p_notes text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261125050000_phase4b-dynamic-room-capacity-and-readiness.sql",
+      "lastDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_admin_set_room_session_allocation(TEXT, TEXT, INT, TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_set_staff_capabilities",
+      "schema": "public",
+      "name": "rpc_admin_set_staff_capabilities",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_set_staff_capabilities(TEXT, BOOLEAN, BOOLEAN, TEXT[], TEXT)",
+      "parameters": [
+        {
+          "name": "p_id_pengawas",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_is_teacher",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_is_proctor",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_assigned_mapel",
+          "mode": "IN",
+          "type": "TEXT[]",
+          "rawType": "TEXT[]",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_staff_nip",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_set_staff_capabilities(p_id_pengawas text, p_is_teacher boolean, p_is_proctor boolean, p_assigned_mapel text[], p_staff_nip text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "lastDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_admin_set_staff_capabilities(TEXT, BOOLEAN, BOOLEAN, TEXT[], TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_update_exam_participant",
+      "schema": "public",
+      "name": "rpc_admin_update_exam_participant",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_update_exam_participant(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ)",
+      "parameters": [
+        {
+          "name": "p_peserta_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_target_sesi_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_target_ruang_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_target_paket_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_target_status",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'AKTIF'"
+        },
+        {
+          "name": "p_reason",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_expected_updated_at",
+          "mode": "IN",
+          "type": "TIMESTAMPTZ",
+          "rawType": "TIMESTAMPTZ",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_update_exam_participant(p_peserta_id text, p_target_sesi_id text, p_target_ruang_id text, p_target_paket_id text, p_target_status text, p_reason text, p_expected_updated_at timestamp with time zone)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "lastDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_admin_update_exam_participant(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_admin_update_physical_room",
+      "schema": "public",
+      "name": "rpc_admin_update_physical_room",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_admin_update_physical_room(TEXT, TEXT, INT, TEXT, TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_physical_room_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_nama_ruang_fisik",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_kapasitas_fisik",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INTEGER",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_kapasitas_status",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'ADMIN_VERIFIED'"
+        },
+        {
+          "name": "p_status",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'AKTIF'"
+        },
+        {
+          "name": "p_notes",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_admin_update_physical_room(p_physical_room_id text, p_nama_ruang_fisik text, p_kapasitas_fisik integer, p_kapasitas_status text, p_status text, p_notes text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "lastDefinedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_admin_update_physical_room(TEXT, TEXT, INT, TEXT, TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_authorize_exam_media_read",
+      "schema": "public",
+      "name": "rpc_authorize_exam_media_read",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_authorize_exam_media_read(TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_bucket",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_key",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "INHERITED_RLS_OR_PUBLIC_CHECK"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_authorize_exam_media_read(p_bucket text, p_key text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "lastDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_authorize_exam_media_read(TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/exam-media-guard/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_check_and_record_login_attempt",
+      "schema": "public",
+      "name": "rpc_check_and_record_login_attempt",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_check_and_record_login_attempt(TEXT, TEXT, TEXT, INT, INT, INT, INT)",
+      "parameters": [
+        {
+          "name": "p_ident_key",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_ip_key",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_op",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_ident_max_failures",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "5"
+        },
+        {
+          "name": "p_ip_max_failures",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "15"
+        },
+        {
+          "name": "p_window_seconds",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "60"
+        },
+        {
+          "name": "p_cooldown_seconds",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "300"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "authenticated",
+          "public"
+        ],
+        "grantedTo": []
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SERVICE_CONTEXT_ALLOWED"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "authenticated",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": false
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_authenticated_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_check_and_record_login_attempt(p_ident_key text, p_ip_key text, p_op text, p_ident_max_failures integer, p_ip_max_failures integer, p_window_seconds integer, p_cooldown_seconds integer)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": false,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_check_and_record_login_attempt(TEXT, TEXT, TEXT, INT, INT, INT, INT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_fetch_realtime_events",
+      "schema": "public",
+      "name": "rpc_fetch_realtime_events",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_fetch_realtime_events(TEXT, BIGINT, INT)",
+      "parameters": [
+        {
+          "name": "p_channel_name",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_after_id",
+          "mode": "IN",
+          "type": "BIGINT",
+          "rawType": "BIGINT",
+          "hasDefault": true,
+          "defaultExpr": "0"
+        },
+        {
+          "name": "p_limit",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "50"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "AUTHENTICATED_ACTIVE_ROLE"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_fetch_realtime_events(p_channel_name text, p_after_id bigint, p_limit integer)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_fetch_realtime_events(TEXT, BIGINT, INT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_finalize_violation_grace",
+      "schema": "public",
+      "name": "rpc_finalize_violation_grace",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_finalize_violation_grace(UUID, TEXT, JSONB)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_reason",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_final_answers",
+          "mode": "IN",
+          "type": "JSONB",
+          "rawType": "JSONB",
+          "hasDefault": true,
+          "defaultExpr": "'[]'::jsonb"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "PENGAWAS",
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_finalize_violation_grace(p_attempt_id uuid, p_reason text, p_final_answers jsonb)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261125171500_phase6b1b-backend-advisor-security-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_finalize_violation_grace(UUID, TEXT, JSONB)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_get_attempt_questions",
+      "schema": "public",
+      "name": "rpc_get_attempt_questions",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_get_attempt_questions(UUID)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_get_attempt_questions(p_attempt_id uuid)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "definitionCount": 4,
+      "historicalSignatures": [
+        "public.rpc_get_attempt_questions(UUID)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_get_attempt_state",
+      "schema": "public",
+      "name": "rpc_get_attempt_state",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_get_attempt_state(UUID)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "PENGAWAS",
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_get_attempt_state(p_attempt_id uuid)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261125171500_phase6b1b-backend-advisor-security-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_get_attempt_state(UUID)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_get_my_auth_context",
+      "schema": "public",
+      "name": "rpc_get_my_auth_context",
+      "classification": "SHARED_FRONTEND_AND_EDGE_RPC",
+      "effectiveSignature": "public.rpc_get_my_auth_context()",
+      "parameters": [],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "INHERITED_RLS_OR_PUBLIC_CHECK"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_get_my_auth_context()",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261124180000_non-destructive-archival-and-capability-enforcement.sql",
+      "definitionCount": 3,
+      "historicalSignatures": [
+        "public.rpc_get_my_auth_context()"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 2,
+        "frontendFiles": [
+          "apps/web/src/lib/insforge.ts"
+        ],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_get_proctor_room_snapshot",
+      "schema": "public",
+      "name": "rpc_get_proctor_room_snapshot",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_get_proctor_room_snapshot(TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_sesi_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_ruang_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "PENGAWAS"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_get_proctor_room_snapshot(p_sesi_id text, p_ruang_id text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "lastDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_get_proctor_room_snapshot(TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/proctorApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_get_server_time",
+      "schema": "public",
+      "name": "rpc_get_server_time",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_get_server_time()",
+      "parameters": [],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY INVOKER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "GURU",
+          "PENGAWAS",
+          "AUTHENTICATED_ACTIVE_ROLE"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY INVOKER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_get_server_time()",
+        "liveSecurityType": "SECURITY INVOKER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261124220000_advisor-remediation-and-rls-single-pass-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_get_server_time()"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_get_student_official_schedule",
+      "schema": "public",
+      "name": "rpc_get_student_official_schedule",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_get_student_official_schedule()",
+      "parameters": [],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_get_student_official_schedule()",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "lastDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_get_student_official_schedule()"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_issue_proctor_token",
+      "schema": "public",
+      "name": "rpc_issue_proctor_token",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_issue_proctor_token(UUID, TEXT, INT)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_purpose",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_ttl_minutes",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "10"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "PENGAWAS"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_issue_proctor_token(p_attempt_id uuid, p_purpose text, p_ttl_minutes integer)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_issue_proctor_token(UUID, TEXT, INT)"
+      ],
+      "callSites": {
+        "frontendCount": 2,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminOperationsApi.ts",
+          "apps/web/src/lib/proctorApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_package_attempt_summary",
+      "schema": "public",
+      "name": "rpc_package_attempt_summary",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_package_attempt_summary(TEXT[])",
+      "parameters": [
+        {
+          "name": "p_paket_ids",
+          "mode": "IN",
+          "type": "TEXT[]",
+          "rawType": "TEXT[]",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "TABLE(paket_id TEXT, active_attempt_count INT, total_attempt_count INT)",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "GURU",
+          "SERVICE_CONTEXT_ALLOWED"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_package_attempt_summary(p_paket_ids text[])",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "lastDefinedIn": "20261124180000_non-destructive-archival-and-capability-enforcement.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_package_attempt_summary(TEXT[])"
+      ],
+      "callSites": {
+        "frontendCount": 4,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_prepare_login_attempt",
+      "schema": "public",
+      "name": "rpc_prepare_login_attempt",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_prepare_login_attempt(TEXT, TEXT, TEXT, TEXT, INT, INT)",
+      "parameters": [
+        {
+          "name": "p_identifier",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_role_hint",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_ident_key",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_ip_key",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        },
+        {
+          "name": "p_ident_max_failures",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "5"
+        },
+        {
+          "name": "p_ip_max_failures",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "200"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "authenticated",
+          "public"
+        ],
+        "grantedTo": []
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "PENGAWAS",
+          "SERVICE_CONTEXT_ALLOWED"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "authenticated",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": false
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_authenticated_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_prepare_login_attempt(p_identifier text, p_role_hint text, p_ident_key text, p_ip_key text, p_ident_max_failures integer, p_ip_max_failures integer)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": false,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "lastDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_prepare_login_attempt(TEXT, TEXT, TEXT, TEXT, INT, INT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_redeem_proctor_token",
+      "schema": "public",
+      "name": "rpc_redeem_proctor_token",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_redeem_proctor_token(UUID, TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_token_code",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_new_continuity_nonce",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_redeem_proctor_token(p_attempt_id uuid, p_token_code text, p_new_continuity_nonce text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261125171500_phase6b1b-backend-advisor-security-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_redeem_proctor_token(UUID, TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_release_violation_grace",
+      "schema": "public",
+      "name": "rpc_release_violation_grace",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_release_violation_grace(UUID)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "PENGAWAS",
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_release_violation_grace(p_attempt_id uuid)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261125171500_phase6b1b-backend-advisor-security-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_release_violation_grace(UUID)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_report_violation_pending",
+      "schema": "public",
+      "name": "rpc_report_violation_pending",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_report_violation_pending(UUID, TEXT, INT)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_reason",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_grace_seconds",
+          "mode": "IN",
+          "type": "INT",
+          "rawType": "INT",
+          "hasDefault": true,
+          "defaultExpr": "25"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_report_violation_pending(p_attempt_id uuid, p_reason text, p_grace_seconds integer)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261125171500_phase6b1b-backend-advisor-security-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_report_violation_pending(UUID, TEXT, INT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_reset_participant_attempt",
+      "schema": "public",
+      "name": "rpc_reset_participant_attempt",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_reset_participant_attempt(UUID, TEXT, BOOLEAN)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_reason",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'RESET_PENGAWAS'"
+        },
+        {
+          "name": "p_allow_reset_completed",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "FALSE"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "PENGAWAS"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_reset_participant_attempt(p_attempt_id uuid, p_reason text, p_allow_reset_completed boolean)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_reset_participant_attempt(UUID, TEXT, BOOLEAN)"
+      ],
+      "callSites": {
+        "frontendCount": 2,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminOperationsApi.ts",
+          "apps/web/src/lib/proctorApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_resolve_login_identifier",
+      "schema": "public",
+      "name": "rpc_resolve_login_identifier",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_resolve_login_identifier(TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_identifier",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_role_hint",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "authenticated",
+          "public"
+        ],
+        "grantedTo": []
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SERVICE_CONTEXT_ALLOWED"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "authenticated",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": false
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_authenticated_execute",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_resolve_login_identifier(p_identifier text, p_role_hint text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": false,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_resolve_login_identifier(TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_resolve_student_session_token",
+      "schema": "public",
+      "name": "rpc_resolve_student_session_token",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_resolve_student_session_token(TEXT)",
+      "parameters": [
+        {
+          "name": "p_session_token",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_resolve_student_session_token(p_session_token text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "lastDefinedIn": "20261126010000_emergency-session-resolution-timing-and-participant-editor.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_resolve_student_session_token(TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_save_answer_batch",
+      "schema": "public",
+      "name": "rpc_save_answer_batch",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_save_answer_batch(UUID, JSONB, BOOLEAN)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_answers",
+          "mode": "IN",
+          "type": "JSONB",
+          "rawType": "JSONB",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_heartbeat",
+          "mode": "IN",
+          "type": "BOOLEAN",
+          "rawType": "BOOLEAN",
+          "hasDefault": true,
+          "defaultExpr": "TRUE"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_save_answer_batch(p_attempt_id uuid, p_answers jsonb, p_heartbeat boolean)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261125171500_phase6b1b-backend-advisor-security-hardening.sql",
+      "definitionCount": 3,
+      "historicalSignatures": [
+        "public.rpc_save_answer_batch(UUID, JSONB, BOOLEAN)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_service_bootstrap_first_admin",
+      "schema": "public",
+      "name": "rpc_service_bootstrap_first_admin",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_service_bootstrap_first_admin(UUID, TEXT, TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_auth_user_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_entity_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_nama",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_username",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "authenticated",
+          "public"
+        ],
+        "grantedTo": []
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "SERVICE_CONTEXT_ALLOWED"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "authenticated",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": false
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_authenticated_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_service_bootstrap_first_admin(p_auth_user_id uuid, p_entity_id text, p_nama text, p_username text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": false,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_service_bootstrap_first_admin(UUID, TEXT, TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_service_complete_password_change",
+      "schema": "public",
+      "name": "rpc_service_complete_password_change",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_service_complete_password_change(UUID, UUID)",
+      "parameters": [
+        {
+          "name": "p_old_auth_user_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_new_auth_user_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "authenticated",
+          "public"
+        ],
+        "grantedTo": []
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SERVICE_CONTEXT_ALLOWED"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "authenticated",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": false
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_authenticated_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_service_complete_password_change(p_old_auth_user_id uuid, p_new_auth_user_id uuid)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": false,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_service_complete_password_change(UUID, UUID)"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 1,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts"
+        ]
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_start_official_exam",
+      "schema": "public",
+      "name": "rpc_start_official_exam",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_start_official_exam(TEXT, TEXT, TEXT, TEXT)",
+      "parameters": [
+        {
+          "name": "p_sesi_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_paket_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_session_token",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_continuity_nonce",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "NULL"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_start_official_exam(p_sesi_id text, p_paket_id text, p_session_token text, p_continuity_nonce text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261127010000_gate-a0-p0-optimizations.sql",
+      "definitionCount": 4,
+      "historicalSignatures": [
+        "public.rpc_start_official_exam(TEXT, TEXT, TEXT, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_start_practice_exam",
+      "schema": "public",
+      "name": "rpc_start_practice_exam",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_start_practice_exam(TEXT)",
+      "parameters": [
+        {
+          "name": "p_paket_id",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_start_practice_exam(p_paket_id text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261124180000_non-destructive-archival-and-capability-enforcement.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_start_practice_exam(TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_stop_participant_attempt",
+      "schema": "public",
+      "name": "rpc_stop_participant_attempt",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_stop_participant_attempt(UUID, TEXT)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_reason",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'DIHENTIKAN_PENGAWAS'"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "PENGAWAS",
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_stop_participant_attempt(p_attempt_id uuid, p_reason text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_stop_participant_attempt(UUID, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 2,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/adminOperationsApi.ts",
+          "apps/web/src/lib/proctorApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_submit_exam_attempt",
+      "schema": "public",
+      "name": "rpc_submit_exam_attempt",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_submit_exam_attempt(UUID, JSONB, TEXT)",
+      "parameters": [
+        {
+          "name": "p_attempt_id",
+          "mode": "IN",
+          "type": "UUID",
+          "rawType": "UUID",
+          "hasDefault": false,
+          "defaultExpr": null
+        },
+        {
+          "name": "p_final_answers",
+          "mode": "IN",
+          "type": "JSONB",
+          "rawType": "JSONB",
+          "hasDefault": true,
+          "defaultExpr": "'[]'::jsonb"
+        },
+        {
+          "name": "p_status",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": true,
+          "defaultExpr": "'SELESAI'"
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "SISWA"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_submit_exam_attempt(p_attempt_id uuid, p_final_answers jsonb, p_status text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261118182012_transactional-exam-rpcs.sql",
+      "lastDefinedIn": "20261125171500_phase6b1b-backend-advisor-security-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_submit_exam_attempt(UUID, JSONB, TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/examApi.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_switch_my_staff_role",
+      "schema": "public",
+      "name": "rpc_switch_my_staff_role",
+      "classification": "FRONTEND_ONLY_RPC",
+      "effectiveSignature": "public.rpc_switch_my_staff_role(TEXT)",
+      "parameters": [
+        {
+          "name": "p_target_role",
+          "mode": "IN",
+          "type": "TEXT",
+          "rawType": "TEXT",
+          "hasDefault": false,
+          "defaultExpr": null
+        }
+      ],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "VOLATILE",
+      "securityType": "SECURITY DEFINER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "INHERITED_RLS_OR_PUBLIC_CHECK"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY DEFINER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "rowLevelLocking": "FOR_UPDATE_SERIALIZED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "concurrent_row_lock_consistency",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_switch_my_staff_role(p_target_role text)",
+        "liveSecurityType": "SECURITY DEFINER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "lastDefinedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "definitionCount": 1,
+      "historicalSignatures": [
+        "public.rpc_switch_my_staff_role(TEXT)"
+      ],
+      "callSites": {
+        "frontendCount": 1,
+        "edgeCount": 0,
+        "frontendFiles": [
+          "apps/web/src/lib/insforge.ts"
+        ],
+        "edgeFiles": []
+      }
+    },
+    {
+      "qualifiedName": "public.rpc_verify_admin_caller",
+      "schema": "public",
+      "name": "rpc_verify_admin_caller",
+      "classification": "EDGE_FUNCTION_ONLY_RPC",
+      "effectiveSignature": "public.rpc_verify_admin_caller()",
+      "parameters": [],
+      "returnType": "JSONB",
+      "language": "plpgsql",
+      "volatility": "STABLE",
+      "securityType": "SECURITY INVOKER",
+      "searchPath": "pg_catalog, public, pg_temp",
+      "effectiveGrantsFromSql": {
+        "revokedFrom": [
+          "anon",
+          "public"
+        ],
+        "grantedTo": [
+          "authenticated"
+        ]
+      },
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "ADMIN",
+          "GURU",
+          "PENGAWAS"
+        ],
+        "inferredDbPrivileges": {
+          "securityType": "SECURITY INVOKER",
+          "sourceExecuteGrantedTo": [
+            "authenticated"
+          ],
+          "sourceExecuteRevokedFrom": [
+            "anon",
+            "public"
+          ],
+          "requiresTransactionSetLocalRole": true
+        },
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "rowLevelLocking": "NONE_DETECTED",
+          "isolationLevel": "READ COMMITTED"
+        },
+        "suggestedRegressionTests": [
+          "role_privilege_check",
+          "deny_anon_execute",
+          "deny_non_admin_caller",
+          "rls_cross_actor_isolation"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "overloadCountInCatalog": 1,
+        "liveSignature": "public.rpc_verify_admin_caller()",
+        "liveSecurityType": "SECURITY INVOKER",
+        "liveOwner": "mas_migrator",
+        "liveSearchPathPinned": true,
+        "liveExecuteGrants": {
+          "PUBLIC": false,
+          "anon": false,
+          "authenticated": true,
+          "mas_app_runtime": false,
+          "mas_maintenance": false
+        }
+      },
+      "firstDefinedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "lastDefinedIn": "20261124220000_advisor-remediation-and-rls-single-pass-hardening.sql",
+      "definitionCount": 2,
+      "historicalSignatures": [
+        "public.rpc_verify_admin_caller()"
+      ],
+      "callSites": {
+        "frontendCount": 0,
+        "edgeCount": 3,
+        "frontendFiles": [],
+        "edgeFiles": [
+          "functions/auth-resolve-login/index.ts",
+          "functions/exam-media-guard/index.ts"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,872 @@
+{
+  "rute": [
+    {
+      "rute": "/",
+      "peran": [],
+      "komponen": null,
+      "aktual": "Belum diuji",
+      "lebar": []
+    },
+    {
+      "rute": "/login",
+      "peran": [],
+      "komponen": "LoginPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/ubah-sandi-awal",
+      "peran": [],
+      "komponen": "ForcePasswordRoute",
+      "aktual": "Belum diuji",
+      "lebar": []
+    },
+    {
+      "rute": "/siswa",
+      "peran": [
+        "SISWA",
+        "STUDENT_PORTAL"
+      ],
+      "komponen": "StudentDashboardPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/siswa/persiapan",
+      "peran": [
+        "SISWA",
+        "STUDENT_PORTAL"
+      ],
+      "komponen": "PreExamReadinessPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/siswa/ujian",
+      "peran": [
+        "SISWA",
+        "STUDENT_PORTAL"
+      ],
+      "komponen": "RepresentativeExamPage",
+      "aktual": "Ruang ujian sintetis tampil. Pilihan jawaban, konfirmasi identitas, dan pengumpulan diuji pada lebar 320 px.",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/pengawas",
+      "peran": [
+        "PENGAWAS",
+        "ADMIN"
+      ],
+      "komponen": "ProctorDashboardPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/pengawas/ruang",
+      "peran": [
+        "PENGAWAS",
+        "ADMIN"
+      ],
+      "komponen": "ProctorDashboardPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/pengawas/token",
+      "peran": [
+        "PENGAWAS",
+        "ADMIN"
+      ],
+      "komponen": "ProctorDashboardPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/guru",
+      "peran": [
+        "GURU"
+      ],
+      "komponen": "TeacherWorkspacePage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/guru/beranda",
+      "peran": [
+        "GURU"
+      ],
+      "komponen": "TeacherWorkspacePage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/guru/paket-soal",
+      "peran": [
+        "GURU"
+      ],
+      "komponen": "TeacherWorkspacePage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/guru/bank-soal",
+      "peran": [
+        "GURU"
+      ],
+      "komponen": "TeacherWorkspacePage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/guru/hasil",
+      "peran": [
+        "GURU"
+      ],
+      "komponen": "TeacherWorkspacePage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin",
+      "peran": [],
+      "komponen": null,
+      "aktual": "Belum diuji",
+      "lebar": []
+    },
+    {
+      "rute": "/admin/beranda",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/kesiapan",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/persiapan",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengguna",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": null,
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengguna/siswa",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminUsersAccessPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengguna/guru-pengawas",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminUsersAccessPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengguna/admin",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminUsersAccessPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengguna/aktivasi",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminUsersAccessPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengguna/impor",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminUsersAccessPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/materi",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": null,
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/paket-soal",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminMaterialsPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/bank-soal",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminMaterialsPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/ruang",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/sesi",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/peserta",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/penugasan-pengawas",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengawas",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminPrepPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pelaksanaan",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminSupervisionPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/monitoring",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminSupervisionPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/dokumen",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminSupervisionPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/hasil",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminResultsSettingsPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/ekspor",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminResultsSettingsPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/audit",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminSupervisionPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/kesehatan",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminServerHealthRoute",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/admin/pengaturan",
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "AdminDirectSettingsRoute",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "/akses-ditolak",
+      "peran": [],
+      "komponen": "AccessDeniedPage",
+      "aktual": "Halaman tampil pada seluruh lebar uji rute",
+      "lebar": [
+        320,
+        768,
+        1920
+      ]
+    },
+    {
+      "rute": "*",
+      "peran": [],
+      "komponen": "AccessDeniedPage",
+      "aktual": "Belum diuji",
+      "lebar": []
+    }
+  ],
+  "fitur": [
+    {
+      "id": "FD-ADM-01",
+      "fitur": "(Admin (ADMIN, PENGAWAS)) Konsolidasi UI Admin Ganda, Tab Impor Duplikat, Tombol Sesi, & Konsistensi Rasio Pelanggaran",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-02",
+      "fitur": "(Admin (ADMIN)) Dasbor Kesehatan Server, Media & Realtime Admin (Memanfaatkan Endpoint Backend Eksisting)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-03",
+      "fitur": "(Admin (ADMIN, GURU, PENGAWAS)) Pencarian Cepat & Lompat Menu Global (Ctrl+K) serta Favorit Menu Admin (100% Klien)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-04",
+      "fitur": "(Admin (ADMIN)) Filter Tanggal/Peran/Aksi, Paginasi Keyset, & Ekspor CSV/XLSX pada Log Audit Admin",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-05",
+      "fitur": "(Admin (ADMIN)) Penampil & Pencabutan Sesi Aktif Terpadu Lintas Peran (Siswa, Pengawas, Guru, Admin)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-06",
+      "fitur": "(Admin (ADMIN, GURU, PENGAWAS, SISWA)) Pengumuman Resmi Sekolah Terjadwal (Tanpa Polling Baru, Khusus Pra-Ujian)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-08",
+      "fitur": "(Admin (ADMIN)) Integrasi Denah Kursi & Pemulihan Pindah Perangkat pada Monitoring Live Admin",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-01",
+      "fitur": "(Teacher (GURU, ADMIN)) Kompresi Gambar 300/500 KiB, Tempel Gambar Langsung, & Tautan Klik Duplikat Soal di Editor/Bank Soal",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-02",
+      "fitur": "(Teacher (GURU)) Ringkasan Hasil Ujian & Ekspor Excel Terbatas Mata Pelajaran untuk Guru",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-03",
+      "fitur": "(Teacher (GURU, ADMIN)) Analisis Butir Soal & Daya Pengecoh (Distraktor A–E + Indeks Diskriminasi D) On-Demand",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-04",
+      "fitur": "(Teacher (GURU, ADMIN)) Filter Kelayakan & Duplikasi Paket Remedial Otomatis Berbasis KKM",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-05",
+      "fitur": "(Teacher (GURU, ADMIN)) Pustaka & Pencarian/Salin Soal Lintas Paket dalam Mapel Guru + Cek Duplikat Lintas Paket",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-06",
+      "fitur": "(Teacher (GURU, ADMIN)) Asisten Visual Tabel & Templat Rumus Matematika (KaTeX/MathML) pada Editor Soal",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-07",
+      "fitur": "(Teacher (GURU, ADMIN, PENGAWAS)) Perbandingan Perubahan Konten (Diff) Riwayat Revisi Soal",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-08",
+      "fitur": "(Teacher (GURU, ADMIN)) Validasi Kualitas Soal Otomatis Sebelum Publikasi (Sintaks TeX, Opsi Kosong, Referensi Media)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PGW-01",
+      "fitur": "(Proctor (PENGAWAS, ADMIN)) Mode Layar Penuh / Proyektor Kontras Tinggi untuk Token Sesi & QR Pengawas",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PGW-02",
+      "fitur": "(Proctor (PENGAWAS, ADMIN)) Daftar Hadir Digital Pengawas Ruang (Hadir/Izin/Sakit/Alpa) Terhubung ke Dokumen Cetak",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PGW-03",
+      "fitur": "(Proctor (PENGAWAS, ADMIN)) Catatan Kejadian Ruang & Pengisian Berita Acara Digital oleh Pengawas",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PGW-04",
+      "fitur": "(Proctor (PENGAWAS)) Bilah Ringkasan Peserta Belum Submit & Filter Masalah Cepat 1-Klik pada Dashboard Pengawas",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PGW-05",
+      "fitur": "(Proctor (PENGAWAS)) Jadwal Tugas Pengawasan Pribadi & Riwayat Sesi Pengawas",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SIS-01",
+      "fitur": "(Student (SISWA)) Kartu Ujian Mandiri Siswa (Cetak / Simpan PDF Tanpa PIN, 100% Klien)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SIS-02",
+      "fitur": "(Student (SISWA)) Hitung Mundur Jadwal Ujian Mendatang & Tampilan Agenda/Kalender Ringkas di Beranda Siswa",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SIS-03",
+      "fitur": "(Student (SISWA)) Pintasan Keyboard Navigasi Ujian (Panah Kiri/Kanan, Opsi A–E/1–5, Ragu-Ragu R)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SIS-04",
+      "fitur": "(Student (SISWA, ADMIN)) Spanduk Pengumuman Sekolah di Beranda Siswa (Khusus Pra-Ujian, Tersembunyi Saat Ujian)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SIS-05",
+      "fitur": "(Student (SISWA, GURU)) Ulasan Pembahasan Jawaban Setelah Latihan Mandiri (Khusus Mode Latihan)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-UNI-01",
+      "fitur": "(Universal (SISWA, GURU, PENGAWAS, ADMIN, PUBLIK)) Perluasan Tombol Pasang Aplikasi (PWA Install) pada Login & Beranda Semua Peran",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-UNI-02",
+      "fitur": "(Universal (ADMIN, GURU, PENGAWAS, SISWA)) Pengingat Filter Daftar Lintas Halaman (sessionStorage) untuk Seluruh Modul Utama",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-UNI-03",
+      "fitur": "(Universal (ADMIN, GURU, PENGAWAS)) Preferensi Tabel Klien (Kepadatan Baris, Urutkan Kolom, Kolom Tampil) di ResponsiveDataTable",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-UNI-04",
+      "fitur": "(Universal (ADMIN, GURU, PENGAWAS, SISWA)) Pusat Bantuan & Panduan Singkat Kontekstual per Peran di Dalam Aplikasi (Lazy-Loaded)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-UNI-05",
+      "fitur": "(Universal (ADMIN, GURU, PENGAWAS)) Penyederhanaan Dialog Pengaturan Staf (Tampilan & Bahasa) & Pembersihan Salinan UI Lama",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SEC-01",
+      "fitur": "(Performance and Security (SISWA, SERVER / INFRASTRUKTUR)) [CACAT KEAMANAN P0] Perbaikan IP Klien Terpercaya (extractTrustedClientIp) & Ketahanan Rate-Limiter Token Masuk Sesi",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-OPS-01",
+      "fitur": "(Performance and Security (ADMIN, SERVER / INFRASTRUKTUR)) [CACAT RUNTIME P0] Eliminasi Hardcode operationalStatus: OPERATIONAL_NO_GO di /healthz, /readyz, & server.ts",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SEC-02",
+      "fitur": "(Performance and Security (ADMIN, SERVER / INFRASTRUKTUR)) [CACAT TEMPLATE & SQL P0] Perbaikan Header Keamanan Nginx .example, Guard assert_official_jwt_env() di 0020, Default L40P, & Hapus Berkas .bak",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PERF-01",
+      "fitur": "(Performance and Security (SISWA, PENGAWAS, GURU, ADMIN)) Eliminasi Transaksi DB Ganda (VALIDATE_SESSION 2x) pada /functions/exam-media-guard & Rute Non-Gateway",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PERF-02",
+      "fitur": "(Performance and Security (SISWA, PENGAWAS, ADMIN)) Optimasi SSE Realtime (Staggered Jitter NOTIFY & Pengurangan Revalidasi Idle)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PERF-03",
+      "fitur": "(Performance and Security (PENGAWAS, ADMIN, GURU)) Optimasi Panggilan Tunggal current_app_role() pada rpc_get_proctor_room_snapshot & Penyeragaman Media 300 KiB",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PERF-04",
+      "fitur": "(Performance and Security (SERVER / INFRASTRUKTUR)) Pembersihan Kode Tidak Terpakai (withDbContext/DISCARD ALL, enforceAcxPreMutationGuards) & Parameterisasi Skrip Upgrade SL9",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SEC-03",
+      "fitur": "(Performance and Security (ADMIN, GURU, PENGAWAS, SISWA, PEMILIK)) Finalisasi 5 Panduan Resmi Pengguna (SL11) dari manuals-draft/ & Pengarsipan Panduan InsForge Lama",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PERF-05",
+      "fitur": "(Performance and Security (SISWA, PENGAWAS, GURU, ADMIN)) Cache Aset Statis Hash Vite di sw.js (Ketat Nol Cache Data API/Auth/Ujian)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-07",
+      "fitur": "Statistik Historis & Perbandingan Lintas Periode Ujian (On-Demand Pascaujian)",
+      "keputusan": "DITUNDA",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-SIS-06",
+      "fitur": "Ringkasan Capaian Belajar Pribadi Siswa (Dari Riwayat Nilai yang Diizinkan Sekolah)",
+      "keputusan": "DITUNDA",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-REJ-01",
+      "fitur": "Pemantauan Webcam/Kamera Live & Rekaman Layar Siswa (Video Proctoring)",
+      "keputusan": "DITOLAK",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-REJ-02",
+      "fitur": "Pembuatan Soal & Koreksi Esai Berbasis AI di Server Lokal Sekolah",
+      "keputusan": "DITOLAK",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-REJ-03",
+      "fitur": "Dasbor Analitik Berat & Agregasi Real-Time Berkelanjutan Saat Ujian Aktif",
+      "keputusan": "DITOLAK",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-REJ-04",
+      "fitur": "Chat Real-Time Antar Peserta-Pengawas & Polling 1 Detik per Siswa",
+      "keputusan": "DITOLAK",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-REJ-05",
+      "fitur": "Pemecahan Arsitektur ke Microservices / Redis Eksternal / Pustaka BI Berat",
+      "keputusan": "DITOLAK",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-REJ-06",
+      "fitur": "Pengembalian Mode Gelap (Dark Mode) & Pengalih Tema di Layar Siswa",
+      "keputusan": "DITOLAK",
+      "penerimaan": "Keputusan historis berlaku"
+    },
+    {
+      "id": "FD-ADM-REF-01",
+      "fitur": "Validasi Kesiapan (Matriks Ruang×Sesi), Deteksi Bentrok Jadwal, & Duplikasi Periode",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-REF-02",
+      "fitur": "Pratinjau Impor Master Data & Cetak 4 Dokumen Resmi A4 (Kartu, Daftar Hadir, Berita Acara)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-ADM-REF-03",
+      "fitur": "Ekspor 6-Sheet Excel Hasil Ujian & Konfigurasi Identitas/Operasional Sekolah Dinamis (0020)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-REF-01",
+      "fitur": "Pratinjau Soal Tampilan Siswa, Pemulihan Draf IndexedDB, & Smart Import DOCX/XLSX/CSV/TXT",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-GRU-REF-02",
+      "fitur": "Koreksi Soal Langsung (LCR), Penilaian Ulang Berversi, & Kebijakan Bonus/Drop Soal",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PGW-REF-01",
+      "fitur": "Denah Tempat Duduk Interaktif, Kode/QR Buka Kunci 90 Detik, & Pemulihan Pindah Perangkat",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-PGW-REF-02",
+      "fitur": "Pemantauan Ruang Fisik Terpadu (Grup A+B), Outbox Adaptif, & Pantauan Pengiriman Revisi LCR",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SIS-REF-01",
+      "fitur": "Login Kapan Saja + Gerbang Token di Ruang, Cek Kesiapan Perangkat, & Ketahanan Offline IndexedDB",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-SIS-REF-02",
+      "fitur": "Layar Ujian Bebas Gangguan (Font A−/A+, Ragu-Ragu, Ringkasan Submit, Indikator Autosave, Riwayat Nilai)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "FD-UNI-REF-01",
+      "fitur": "Desain Responsif Mobile-First, Aksesibilitas WCAG 2.1 AA, & Manajemen Kata Sandi Mandiri",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Belum diterima kembali secara menyeluruh"
+    }
+  ]
+}

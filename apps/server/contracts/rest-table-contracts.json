@@ -1,0 +1,3891 @@
+{
+  "artifactClassification": "SOURCE-DERIVED DISCOVERY INVENTORY — NOT AN AUTHORIZATION POLICY",
+  "authorizationPolicyStatus": "NOT_A_RUNTIME_ALLOWLIST_REQUIRES_EXPLICIT_SL3_SL4_ALLOWLIST",
+  "warningBanner": "DO NOT USE AS A RUNTIME ALLOWLIST. Inferred discovery metadata must be replaced by explicit server-side route schemas, role guards, and verified column/row allowlists during SL3 and SL4.",
+  "sl3Sl4AllowlistRequirements": [
+    {
+      "targetStage": "SL3",
+      "surface": "Authentication, Password Verification & Session Management",
+      "replacesLegacyPaths": [
+        "/functions/auth-resolve-login",
+        "/api/auth/refresh",
+        "/api/auth/public-config",
+        "/api/auth/*"
+      ],
+      "mandatoryControls": [
+        "Replace heuristic hints with explicit unauthenticated allowlist (login/refresh/public-config only)",
+        "CGNAT-safe login rate limiting via public.rpc_check_and_record_login_attempt",
+        "Deterministic SHA-256 refresh token rotation + lost-response recovery (CF-02) + effective access-token revocation (CF-03)"
+      ]
+    },
+    {
+      "targetStage": "SL4",
+      "surface": "Explicit Backend API Gateway for 43 Application RPCs & 23 REST Tables",
+      "replacesLegacyPaths": [
+        "/api/database/rpc/*",
+        "/api/database/records/*",
+        "/functions/exam-media-guard"
+      ],
+      "mandatoryControls": [
+        "Explicit Fastify Zod schema + route-level role guard for every allowed RPC and table operation (NEVER auto-expose raw 43 RPCs or 23 tables blindly)",
+        "Explicit response column allowlist stripping sensitive columns (questions.kunci_jawaban, violation_states.active_token_hash, auth_rate_limits)",
+        "Transaction-scoped withDbContext(pool, validatedJwtIdentity, ...) with real PostgreSQL RLS verification per actor"
+      ]
+    },
+    {
+      "targetStage": "SL5",
+      "surface": "Private Media Delivery & Nginx X-Accel-Redirect",
+      "replacesLegacyPaths": [
+        "/functions/exam-media-guard",
+        "/api/storage/*"
+      ],
+      "mandatoryControls": [
+        "Enforce public.rpc_authorize_exam_media_read + private no-store + Vary: Authorization before internal Nginx accel header"
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "table": "public.activity_logs",
+      "name": "activity_logs",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET"
+      ],
+      "callSiteCount": 2,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 284,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "activity_logs?select=attempt_id,sesi_id,id_siswa,paket_id,aktivitas,created_at${sesiFilter ? "
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 481,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "activity_logs?select=id,aktivitas,keterangan,created_at&id_siswa=eq.${encodeURIComponent(params.idSiswa)}&sesi_id=eq.${encodeURIComponent(pa"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "activity_logs_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "attempt_id",
+          "sesi_id",
+          "paket_id",
+          "id_siswa",
+          "nama",
+          "kelas",
+          "mapel",
+          "ruang_id",
+          "aktivitas",
+          "browser",
+          "device",
+          "ip",
+          "keterangan",
+          "actor_user_id",
+          "created_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.auth_rate_limits",
+      "name": "auth_rate_limits",
+      "definedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "accessedViaRest": false,
+      "methods": [],
+      "callSiteCount": 0,
+      "callSites": [],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "INTERNAL_OR_RPC_ONLY"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 0,
+        "livePolicies": [],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [],
+        "liveAuthenticatedRestrictedColumns": [
+          "rate_key",
+          "failure_count",
+          "window_started_at",
+          "locked_until",
+          "updated_at"
+        ]
+      }
+    },
+    {
+      "table": "public.exam_answers",
+      "name": "exam_answers",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET"
+      ],
+      "callSiteCount": 1,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminExcelExport.ts",
+          "line": 306,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_answers?select=attempt_id,id_soal,answer_json,legacy_answer&attempt_id=in.(${encodeURIComponent(inList)})"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "exam_answers_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "attempt_id",
+          "id_soal",
+          "answer_json",
+          "legacy_answer",
+          "is_doubt",
+          "revision",
+          "source",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.exam_attempts",
+      "name": "exam_attempts",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "EDGE_HTTP",
+        "GET",
+        "GET(paginated)"
+      ],
+      "callSiteCount": 22,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1109,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id&id_siswa=eq.${encodeURIComponent(idSiswa)}&status=eq.IN_PROGRESS&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1186,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id&id_siswa=eq.${encodeURIComponent(idSiswa)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2398,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=ruang_id,status,period_id&status=eq.IN_PROGRESS"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2493,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id&ruang_id=eq.${encodeURIComponent(ruangId)}&status=eq.IN_PROGRESS&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2542,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id&ruang_id=eq.${encodeURIComponent(ruangId)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2660,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=sesi_id,status,period_id&mode=eq.OFFICIAL"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2768,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=status&sesi_id=eq.${encodeURIComponent(sesiId)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2992,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=sesi_id,id_siswa,paket_id,status,period_id&mode=eq.OFFICIAL&sesi_id=in.(${encodeURIComponent(postgrestInList(sesiIds))}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3189,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=sesi_id,id_siswa,paket_id&mode=eq.OFFICIAL&sesi_id=in.(${encodeURIComponent(sesiList.map((s) => "
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3244,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=sesi_id,id_siswa,paket_id&mode=eq.OFFICIAL&sesi_id=in.(${encodeURIComponent(sesiList.map((s) => "
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3740,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=paket_id,status,period_id"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3848,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id&paket_id=eq.${encodeURIComponent(paketId)}&status=eq.IN_PROGRESS&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4014,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id&paket_id=eq.${encodeURIComponent(cleanPaket)}&status=eq.IN_PROGRESS"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4298,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id&paket_id=eq.${encodeURIComponent(cleanPaket)}&status=eq.IN_PROGRESS&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1050,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_attempts?select=id_siswa&status=eq.IN_PROGRESS"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 240,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_attempts?select=id,sesi_id,paket_id,id_siswa,ruang_id,period_id,status,started_at,submitted_at&mode=eq.OFFICIAL${sesiFilter}${ruangFilt"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 635,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_attempts?select=id,sesi_id,paket_id,id_siswa,ruang_id,status,started_at,submitted_at,period_id&mode=eq.OFFICIAL"
+        },
+        {
+          "file": "apps/web/src/lib/examApi.ts",
+          "line": 259,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id,attempt_code,mode,sesi_id,paket_id,id_siswa,ruang_id,period_id,started_at,deadline_at,submitted_at,reset_count,answe"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 69,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_attempts?select=sesi_id,status&status=eq.IN_PROGRESS"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 544,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id,attempt_code,mode,sesi_id,paket_id,id_siswa,ruang_id,status,first_login_at,started_at,deadline_at,submitted_at,reset"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 782,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_attempts?select=id,attempt_code,mode,sesi_id,paket_id,id_siswa,ruang_id,status,first_login_at,started_at,deadline_at,submitted_at,reset"
+        },
+        {
+          "file": "functions/exam-media-guard/index.ts",
+          "line": 753,
+          "helper": "fetch",
+          "method": "EDGE_HTTP",
+          "queryPreview": "exam_attempts"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "exam_attempts_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "attempt_code",
+          "mode",
+          "sesi_id",
+          "paket_id",
+          "id_siswa",
+          "ruang_id",
+          "first_login_at",
+          "started_at",
+          "deadline_at",
+          "submitted_at",
+          "question_seed",
+          "continuity_nonce",
+          "reset_count",
+          "answer_reset_at",
+          "status",
+          "created_at",
+          "updated_at",
+          "period_id"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.exam_media_assets",
+      "name": "exam_media_assets",
+      "definedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "EDGE_HTTP"
+      ],
+      "callSiteCount": 3,
+      "callSites": [
+        {
+          "file": "functions/exam-media-guard/index.ts",
+          "line": 576,
+          "helper": "fetch",
+          "method": "EDGE_HTTP",
+          "queryPreview": "exam_media_assets"
+        },
+        {
+          "file": "functions/exam-media-guard/index.ts",
+          "line": 684,
+          "helper": "fetch",
+          "method": "EDGE_HTTP",
+          "queryPreview": "exam_media_assets"
+        },
+        {
+          "file": "functions/exam-media-guard/index.ts",
+          "line": 796,
+          "helper": "fetch",
+          "method": "EDGE_HTTP",
+          "queryPreview": "exam_media_assets"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 3,
+        "livePolicies": [
+          {
+            "policyname": "exam_media_assets_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_media_assets_authorized_read_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_media_assets_teacher_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "bucket",
+          "object_key",
+          "paket_id",
+          "id_soal",
+          "mime_type",
+          "size_bytes",
+          "sha256_hex",
+          "uploaded_by",
+          "created_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.exam_participants",
+      "name": "exam_participants",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "DELETE",
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 28,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 666,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=id_siswa,ruang_id,paket_id,mapel&sesi_id=eq.${encodeURIComponent(sesiId)}&ruang_id=in.(${inExpr})&archived_at=is.nu"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1171,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=sesi_id,ruang_id,paket_id,mapel,status,period_id&id_siswa=eq.${encodeURIComponent(idSiswa)}&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2367,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=sesi_id,id_siswa,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2534,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id&ruang_id=eq.${encodeURIComponent(ruangId)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2638,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=sesi_id,ruang_id,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3176,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id&peserta_id=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3231,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id&peserta_id=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3289,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&status"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3293,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&id_siswa=eq.${encodeURIComponent(input.id_siswa)}&paket_"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3392,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=id_siswa&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3396,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&status"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3514,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id&sesi_id=eq.${encodeURIComponent(participant.sesi_id)}&ruang_id=eq.${encodeURIComponent(patch.ruang_id)}&"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 564,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "exam_participants?select=peserta_id&status=eq.AKTIF&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2384,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_participants?select=sesi_id,id_siswa,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2652,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_participants?select=sesi_id,ruang_id,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3207,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "exam_participants?peserta_id=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3262,
+          "helper": "mutateInsforgeRecords",
+          "method": "DELETE",
+          "queryPreview": "exam_participants?peserta_id=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3349,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "exam_participants"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3484,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "exam_participants"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3540,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "exam_participants?peserta_id=eq.${encodeURIComponent(participant.peserta_id)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3561,
+          "helper": "mutateInsforgeRecords",
+          "method": "DELETE",
+          "queryPreview": "exam_participants?peserta_id=eq.${encodeURIComponent(participant.peserta_id)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 219,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null${sesiFilte"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 627,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/examApi.ts",
+          "line": 243,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id,sesi_id,paket_id,mapel,ruang_id,status,pilihan_status,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 65,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id,ruang_id,status&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 478,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "exam_participants"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 510,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "exam_participants?sesi_id=eq.${encodeURIComponent(item.payload.sesi_id)}&id_siswa=eq.${encodeURIComponent(item.payload.id_siswa)}&paket_id=e"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 540,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,status,pilihan_status,period_id&sesi_id=eq.${encodedSesi}&statu"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 4,
+        "livePolicies": [
+          {
+            "policyname": "exam_participants_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_participants_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_participants_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_participants_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "peserta_id",
+          "sesi_id",
+          "id_siswa",
+          "paket_id",
+          "mapel",
+          "ruang_id",
+          "status",
+          "pilihan_status",
+          "created_at",
+          "updated_at",
+          "archived_at",
+          "archived_previous_status",
+          "period_id"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.exam_periods",
+      "name": "exam_periods",
+      "definedIn": "20261125040150_phase4-exam-periods-grade-metadata-and-readiness.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET"
+      ],
+      "callSiteCount": 1,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/periodScope.ts",
+          "line": 330,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_periods?select=period_id,nama_periode,academic_year,semester,exam_type,start_date,end_date,is_current,status&is_current=eq.true&limit=1"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "exam_periods_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_periods_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "period_id",
+          "nama_periode",
+          "academic_year",
+          "semester",
+          "exam_type",
+          "start_date",
+          "end_date",
+          "is_current",
+          "status",
+          "metadata",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.exam_results",
+      "name": "exam_results",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(paginated)"
+      ],
+      "callSiteCount": 6,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 295,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_results?select=attempt_id,jumlah_benar,jumlah_salah,tidak_dijawab,nilai,period_id,status&mode=eq.OFFICIAL&archived_at=is.null${sesiFilt"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 647,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,nis,nama,kelas,mapel,ruang_id,waktu_mulai,waktu_selesai,jumlah_benar,"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 700,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,nis,nama,kelas,mapel,ruang_id,waktu_mulai,waktu_selesai,jumlah_benar,"
+        },
+        {
+          "file": "apps/web/src/lib/examApi.ts",
+          "line": 267,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,mapel,period_id,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dija"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 568,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dijawab,nil"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 790,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dijawab,nil"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "exam_results_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "id_hasil",
+          "attempt_id",
+          "mode",
+          "sesi_id",
+          "paket_id",
+          "id_siswa",
+          "nis",
+          "nama",
+          "kelas",
+          "mapel",
+          "ruang_id",
+          "waktu_mulai",
+          "waktu_selesai",
+          "jumlah_benar",
+          "jumlah_salah",
+          "tidak_dijawab",
+          "nilai",
+          "status",
+          "archived_at",
+          "created_at",
+          "updated_at",
+          "period_id"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.exam_sessions",
+      "name": "exam_sessions",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 14,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1190,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_sessions?select=sesi_id,kode_sesi,tanggal,jam_mulai,period_id&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2761,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_sessions?select=status,durasi_menit,tanggal,jam_mulai,jam_selesai&sesi_id=eq.${encodeURIComponent(sesiId)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3285,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_sessions?select=sesi_id,status&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 560,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "exam_sessions?select=sesi_id,status&status=in.(AKTIF,DRAFT)&archived_at=is.null&limit=500"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2040,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_sessions?select=sesi_id,kode_sesi,nama_sesi,tanggal,jam_mulai,period_id&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2808,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "exam_sessions"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2824,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "exam_sessions?sesi_id=eq.${encodeURIComponent(sesiId)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 211,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,status,period_id&archived_at=is.null&order=tanggal.asc,jam"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 607,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,status,period_id&archived_at=is.null&order=tanggal.asc,jam"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 708,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,status,period_id,archived_at&order=tanggal.desc"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 45,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "exam_sessions?select=sesi_id,status&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 227,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "exam_sessions"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 251,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "exam_sessions?sesi_id=eq.${encodeURIComponent(item.payload.sesi_id)}"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 334,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,period_id,status&archived_at=is.null"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 4,
+        "livePolicies": [
+          {
+            "policyname": "exam_sessions_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_sessions_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_sessions_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "exam_sessions_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "sesi_id",
+          "nama_sesi",
+          "tanggal",
+          "jam_mulai",
+          "jam_selesai",
+          "durasi_menit",
+          "token",
+          "show_score_after_submit",
+          "status",
+          "created_at",
+          "updated_at",
+          "archived_at",
+          "archived_previous_status",
+          "period_id",
+          "kode_sesi",
+          "external_ref"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.expected_exam_requirements",
+      "name": "expected_exam_requirements",
+      "definedIn": "20261125040150_phase4-exam-periods-grade-metadata-and-readiness.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET(paginated)"
+      ],
+      "callSiteCount": 1,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3096,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "expected_exam_requirements?select=id,period_id,sesi_id,rombel,grade,subject_label,expected_paket_ids,expected_student_count,status&status=eq"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "expected_exam_req_admin_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "expected_exam_req_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "requirement_key",
+          "period_id",
+          "sesi_id",
+          "kode_sesi",
+          "exam_date",
+          "is_first_day",
+          "grade",
+          "rombel",
+          "subject_label",
+          "expected_paket_ids",
+          "is_choice_group",
+          "expected_student_count",
+          "expected_room_ids",
+          "source_note",
+          "status",
+          "updated_by",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.expected_package_requirements",
+      "name": "expected_package_requirements",
+      "definedIn": "20261125040150_phase4-exam-periods-grade-metadata-and-readiness.sql",
+      "accessedViaRest": false,
+      "methods": [],
+      "callSiteCount": 0,
+      "callSites": [],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "INTERNAL_OR_RPC_ONLY"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "expected_pkg_req_admin_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "expected_pkg_req_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "period_id",
+          "paket_id",
+          "grade",
+          "mapel",
+          "package_variant",
+          "min_question_count",
+          "expected_student_count",
+          "expected_sessions",
+          "is_religious_package",
+          "source_note",
+          "status",
+          "updated_by",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.physical_rooms",
+      "name": "physical_rooms",
+      "definedIn": "20261125060000_phase5-physical-rooms-placement-groups-and-proctor-scope.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)"
+      ],
+      "callSiteCount": 3,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 552,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "physical_rooms?select=physical_room_id,kapasitas_fisik&status=eq.AKTIF&archived_at=is.null&limit=100"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 611,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "physical_rooms?select=physical_room_id,room_number,kode_ruang_fisik,nama_ruang_fisik,kapasitas_fisik,group_a_ruang_id,group_b_ruang_id,statu"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 338,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "physical_rooms?select=physical_room_id,nama_ruang_fisik,kapasitas_fisik,group_a_ruang_id,group_b_ruang_id&archived_at=is.null"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "physical_rooms_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "physical_rooms_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "physical_room_id",
+          "period_id",
+          "room_number",
+          "kode_ruang_fisik",
+          "nama_ruang_fisik",
+          "kapasitas_fisik",
+          "kapasitas_status",
+          "group_a_ruang_id",
+          "group_b_ruang_id",
+          "status",
+          "notes",
+          "archived_at",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.practice_package_assignments",
+      "name": "practice_package_assignments",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 7,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1182,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "practice_package_assignments?select=paket_id,status&id_siswa=eq.${encodeURIComponent(idSiswa)}&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3595,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "practice_package_assignments?select=id,id_penugasan,id_siswa,paket_id,status&archived_at=is.null&order=paket_id.asc,id_siswa.asc&limit=300"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3631,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "practice_package_assignments?select=id_siswa&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3668,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "practice_package_assignments"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3677,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "practice_package_assignments?id_penugasan=eq.${encodeURIComponent(idPenugasan)}"
+        },
+        {
+          "file": "apps/web/src/lib/examApi.ts",
+          "line": 251,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "practice_package_assignments?select=id_penugasan,id_siswa,paket_id,status&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 774,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "practice_package_assignments?select=id_penugasan,id_siswa,paket_id,status&paket_id=eq.${encodedPaket}&status=eq.AKTIF&archived_at=is.null"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 4,
+        "livePolicies": [
+          {
+            "policyname": "practice_package_assignments_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "practice_package_assignments_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "practice_package_assignments_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "practice_package_assignments_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "id_penugasan",
+          "id_siswa",
+          "paket_id",
+          "status",
+          "dibuat_pada",
+          "updated_at",
+          "archived_at",
+          "archived_previous_status"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.practice_proctor_assignments",
+      "name": "practice_proctor_assignments",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "DELETE",
+        "GET",
+        "GET(paginated)",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 6,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2238,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "practice_proctor_assignments?select=id_penugasan&id_pengawas=eq.${encodeURIComponent(input.id_pengawas)}&paket_id=eq.${encodeURIComponent(in"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2025,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "practice_proctor_assignments?select=id,id_penugasan,id_pengawas,paket_id,kelas,status&archived_at=is.null&order=paket_id.asc,kelas.asc"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2252,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "practice_proctor_assignments"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2268,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "practice_proctor_assignments?id_penugasan=eq.${encodeURIComponent(idPenugasan)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2280,
+          "helper": "mutateInsforgeRecords",
+          "method": "DELETE",
+          "queryPreview": "practice_proctor_assignments?id_penugasan=eq.${encodeURIComponent(idPenugasan)}"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 330,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "practice_proctor_assignments?select=id_penugasan,id_pengawas,paket_id,kelas,status&status=eq.AKTIF&archived_at=is.null"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 4,
+        "livePolicies": [
+          {
+            "policyname": "practice_proctor_assignments_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "practice_proctor_assignments_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "practice_proctor_assignments_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "practice_proctor_assignments_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "id_penugasan",
+          "id_pengawas",
+          "kelas",
+          "paket_id",
+          "status",
+          "dibuat_pada",
+          "updated_at",
+          "archived_at",
+          "archived_previous_status"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.proctor_session_assignments",
+      "name": "proctor_session_assignments",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "DELETE",
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 17,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1899,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctor_session_assignments?select=id,id_penugasan,sesi_id,id_pengawas,ruang_id,period_id,status&archived_at=is.null&order=sesi_id.asc,ruang"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2171,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctor_session_assignments?select=id_penugasan,ruang_id,status&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&id_pengawas=eq.${encodeURICo"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2394,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctor_session_assignments?select=ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2538,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctor_session_assignments?select=id_penugasan&ruang_id=eq.${encodeURIComponent(ruangId)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2656,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctor_session_assignments?select=sesi_id,id_pengawas,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 568,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "proctor_session_assignments?select=id_penugasan&status=eq.AKTIF&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2013,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "proctor_session_assignments?select=id,id_penugasan,sesi_id,id_pengawas,ruang_id,period_id,status&archived_at=is.null&order=sesi_id.asc,ruang"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2140,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "proctor_session_assignments?id_penugasan=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2158,
+          "helper": "mutateInsforgeRecords",
+          "method": "DELETE",
+          "queryPreview": "proctor_session_assignments?id_penugasan=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2198,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "proctor_session_assignments"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2214,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "proctor_session_assignments?id_penugasan=eq.${encodeURIComponent(idPenugasan)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2226,
+          "helper": "mutateInsforgeRecords",
+          "method": "DELETE",
+          "queryPreview": "proctor_session_assignments?id_penugasan=eq.${encodeURIComponent(idPenugasan)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 631,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "proctor_session_assignments?select=id_penugasan,sesi_id,id_pengawas,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 61,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "proctor_session_assignments?select=id_penugasan,sesi_id,id_pengawas,ruang_id,status&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 421,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "proctor_session_assignments"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 444,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "proctor_session_assignments?sesi_id=eq.${encodeURIComponent(item.payload.sesi_id)}&id_pengawas=eq.${encodeURIComponent(item.payload.id_penga"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 326,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctor_session_assignments?select=id_penugasan,sesi_id,id_pengawas,ruang_id,period_id,status&status=eq.AKTIF&archived_at=is.null"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 4,
+        "livePolicies": [
+          {
+            "policyname": "proctor_session_assignments_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "proctor_session_assignments_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "proctor_session_assignments_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "proctor_session_assignments_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "id_penugasan",
+          "sesi_id",
+          "id_pengawas",
+          "ruang_id",
+          "status",
+          "created_at",
+          "updated_at",
+          "archived_at",
+          "archived_previous_status",
+          "period_id"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.proctors",
+      "name": "proctors",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)",
+        "PATCH"
+      ],
+      "callSiteCount": 18,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1295,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&id_pengawas=eq.${encodeURIComponent(idPengawas)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1352,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&username=ilike.${encodeURIComponent(username)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1417,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&username=ilike.${encodeURIComponent(username)}&id_pengawas=neq.${encodeURIComponent(idPengawas)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1431,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&staff_nip=ilike.${encodeURIComponent(staffNip)}&id_pengawas=neq.${encodeURIComponent(idPengawas)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1516,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&id_pengawas=eq.${encodeURIComponent(idPengawas)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1520,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&username=ilike.${encodeURIComponent(username)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1548,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&staff_nip=ilike.${encodeURIComponent(staffNip)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1786,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "proctors?select=id_pengawas&or=(id_pengawas.ilike.${encodeURIComponent(entityId)},username.ilike.${encodeURIComponent(username)})&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 580,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "proctors?select=id_pengawas&status=eq.AKTIF&is_proctor=eq.true&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 584,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "proctors?select=id_pengawas&status=eq.AKTIF&is_teacher=eq.true&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 588,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "proctors?select=id_pengawas&status=eq.AKTIF&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2036,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "proctors?select=id_pengawas,nama"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1457,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "proctors?id_pengawas=eq.${encodeURIComponent(idPengawas)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1624,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "proctors?id_pengawas=eq.${encodeURIComponent(idPengawas)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1649,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "proctors?id_pengawas=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 623,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "proctors?select=id_pengawas,nama,username,credential_state,status&order=nama.asc"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 49,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "proctors?select=id_pengawas,username"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 312,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "proctors?id_pengawas=eq.${encodeURIComponent(item.payload.id_pengawas)}"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "proctors_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "proctors_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "auth_user_id",
+          "id_pengawas",
+          "nama",
+          "username",
+          "status",
+          "credential_state",
+          "initial_pin_printed_at",
+          "created_at",
+          "updated_at",
+          "is_teacher",
+          "is_proctor",
+          "assigned_mapel",
+          "staff_nip",
+          "identity_status"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.question_packages",
+      "name": "question_packages",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 20,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 675,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,nama_paket,mapel&archived_at=is.null&limit=500"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3155,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,mapel,status&paket_id=eq.${encodeURIComponent(input.targetPaketId)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3277,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,mapel,status&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3384,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,mapel,status&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3603,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,nama_paket&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3623,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,status,mode_default&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4286,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=id,paket_id,status&paket_id=eq.${encodeURIComponent(cleanPaket)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 544,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "question_packages?select=paket_id&status=eq.AKTIF&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2062,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "question_packages?select=paket_id,nama_paket,period_id&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3884,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "question_packages"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3901,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "question_packages?paket_id=eq.${encodeURIComponent(paketId)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4535,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "question_packages?paket_id=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4688,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "question_packages?paket_id=eq.${encodeURIComponent(cleanPaket)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4763,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "question_packages?paket_id=eq.${encodeURIComponent(cleanPaket)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 236,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "question_packages?select=paket_id,nama_paket,period_id&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 716,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "question_packages?select=paket_id,nama_paket,mapel,period_id,archived_at&order=paket_id.asc"
+        },
+        {
+          "file": "apps/web/src/lib/examApi.ts",
+          "line": 255,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,nama_paket,mapel,deskripsi,durasi_menit,mode_default,show_score_after_submit,status,period_id&status=eq.AK"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 57,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "question_packages?select=paket_id,mapel,status&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 346,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,nama_paket,mapel,durasi_menit,period_id,status&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 556,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "question_packages?select=paket_id,nama_paket,mapel,durasi_menit,status,period_id&archived_at=is.null"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 8,
+        "livePolicies": [
+          {
+            "policyname": "question_packages_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "question_packages_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "question_packages_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "question_packages_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "question_packages_teacher_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "question_packages_teacher_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "question_packages_teacher_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "question_packages_teacher_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "paket_id",
+          "nama_paket",
+          "mapel",
+          "deskripsi",
+          "durasi_menit",
+          "mode_default",
+          "show_score_after_submit",
+          "status",
+          "created_at",
+          "updated_at",
+          "owner_staff_id",
+          "archived_at",
+          "archived_previous_status",
+          "period_id",
+          "grade",
+          "academic_year",
+          "semester",
+          "exam_type",
+          "package_variant"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.questions",
+      "name": "questions",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "DELETE",
+        "EDGE_HTTP",
+        "GET",
+        "GET(count=exact)",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 16,
+      "callSites": [
+        {
+          "file": "apps/web/src/components/admin/AdminPackagesPanel.tsx",
+          "line": 95,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "questions?select=id_soal&paket_id=eq.${encodeURIComponent(pkg.paket_id)}&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3717,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "questions?select=paket_id,status&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3836,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "questions?select=status&paket_id=eq.${encodeURIComponent(paketId)}&status=eq.AKTIF&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4336,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "questions?select=id_soal&paket_id=eq.${encodeURIComponent(row.paket_id)}&id_soal=eq.${encodeURIComponent(row.id_soal)}&archived_at=is.null&l"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4394,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "questions?select=id&paket_id=eq.${encodeURIComponent(prepared.paket_id)}&id_soal=eq.${encodeURIComponent(prepared.id_soal)}&id=neq.${encodeU"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4708,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "questions?select=id,id_soal&paket_id=eq.${encodeURIComponent(cleanPaket)}&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 548,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "questions?select=id&status=eq.AKTIF&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4351,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "questions"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4408,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "questions?id=eq.${encodeURIComponent(questionId)}&paket_id=eq.${encodeURIComponent(prepared.paket_id)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4490,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "questions?id=eq.${encodeURIComponent(questionId)}&paket_id=eq.${encodeURIComponent(paketId.trim())}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4577,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "questions?paket_id=eq.${encodeURIComponent(input.paketId.trim())}&id=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4599,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "questions?id=eq.${encodeURIComponent(qId)}&paket_id=eq.${encodeURIComponent(cleanPaket)}&select=${QUESTION_BANK_SAFE_SELECT}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4697,
+          "helper": "mutateInsforgeRecords",
+          "method": "DELETE",
+          "queryPreview": "questions?paket_id=eq.${encodeURIComponent(cleanPaket)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4733,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "questions"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 4740,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "questions?id=eq.${encodeURIComponent(id)}&paket_id=eq.${encodeURIComponent(cleanPaket)}"
+        },
+        {
+          "file": "functions/exam-media-guard/index.ts",
+          "line": 772,
+          "helper": "fetch",
+          "method": "EDGE_HTTP",
+          "queryPreview": "questions"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 6,
+        "livePolicies": [
+          {
+            "policyname": "questions_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "questions_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "questions_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "questions_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "questions_teacher_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "questions_teacher_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": false,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "package_id",
+          "paket_id",
+          "id_soal",
+          "urutan",
+          "jenis_soal",
+          "pertanyaan_html",
+          "opsi_a",
+          "opsi_b",
+          "opsi_c",
+          "opsi_d",
+          "opsi_e",
+          "media_keys",
+          "poin",
+          "status",
+          "created_at",
+          "updated_at",
+          "archived_at",
+          "archived_previous_status"
+        ],
+        "liveAuthenticatedRestrictedColumns": [
+          "kunci_jawaban"
+        ]
+      }
+    },
+    {
+      "table": "public.realtime_event_outbox",
+      "name": "realtime_event_outbox",
+      "definedIn": "20261119130500_phase1b-auth-storage-realtime.sql",
+      "accessedViaRest": false,
+      "methods": [],
+      "callSiteCount": 0,
+      "callSites": [],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "INTERNAL_OR_RPC_ONLY"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "realtime_event_outbox_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "channel_name",
+          "event_name",
+          "sesi_id",
+          "ruang_id",
+          "attempt_id",
+          "payload",
+          "created_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.room_session_allocations",
+      "name": "room_session_allocations",
+      "definedIn": "20261125050000_phase4b-dynamic-room-capacity-and-readiness.sql",
+      "accessedViaRest": false,
+      "methods": [],
+      "callSiteCount": 0,
+      "callSites": [],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "INTERNAL_OR_RPC_ONLY"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "room_session_allocations_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "room_session_allocations_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "allocation_key",
+          "period_id",
+          "sesi_id",
+          "ruang_id",
+          "allocated_seats",
+          "allocation_mode",
+          "notes",
+          "archived_at",
+          "created_at",
+          "updated_at",
+          "physical_room_id"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.rooms",
+      "name": "rooms",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "DELETE",
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)",
+        "PATCH",
+        "POST"
+      ],
+      "callSiteCount": 21,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1200,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,nama_ruang_fisik&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2914,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id&physical_room_id=eq.${encodeURIComponent(params.physical_room_id)}&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2983,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,physical_room_id,nama_ruang_fisik&ruang_id=in.(${encodeURIComponent(postgrestInList(roomIds))})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3084,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id&physical_room_id=eq.${encodeURIComponent(params.physical_room_id)}&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3281,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,kapasitas,status&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3388,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,kapasitas,status&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3510,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,kapasitas,status&ruang_id=eq.${encodeURIComponent(patch.ruang_id)}&archived_at=is.null&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 556,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "rooms?select=ruang_id,kapasitas&status=eq.AKTIF&archived_at=is.null&limit=500"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2051,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,physical_room_id,nama_ruang_fisik,group_slot,period_id&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2509,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "rooms"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2520,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "rooms?ruang_id=eq.${encodeURIComponent(ruangId)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2558,
+          "helper": "mutateInsforgeRecords",
+          "method": "DELETE",
+          "queryPreview": "rooms?ruang_id=eq.${encodeURIComponent(ruangId)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 215,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot,period_id&archived_at=is.null&order=ruang_id."
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 615,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot,period_id&archived_at=is.null&order=ruang_id."
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 712,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot,period_id,archived_at&order=ruang_id.asc"
+        },
+        {
+          "file": "apps/web/src/lib/examApi.ts",
+          "line": 247,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,physical_room_id,nama_ruang_fisik,status&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 44,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "rooms?select=ruang_id,kapasitas&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 167,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "rooms"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 191,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "rooms?ruang_id=eq.${encodeURIComponent(item.payload.ruang_id)}"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 342,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot&archived_at=is.null"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 552,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot&archived_at=is.null"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 4,
+        "livePolicies": [
+          {
+            "policyname": "rooms_admin_delete_policy",
+            "cmd": "DELETE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "rooms_admin_insert_policy",
+            "cmd": "INSERT",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "rooms_admin_update_policy",
+            "cmd": "UPDATE",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "rooms_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "ruang_id",
+          "nama_ruang",
+          "kapasitas",
+          "status",
+          "created_at",
+          "updated_at",
+          "archived_at",
+          "archived_previous_status",
+          "period_id",
+          "kode_ruang",
+          "external_ref",
+          "physical_room_id",
+          "nama_ruang_fisik",
+          "group_slot",
+          "kode_kelompok",
+          "nama_kelompok",
+          "primary_rombel",
+          "primary_grade"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.school_settings",
+      "name": "school_settings",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "callSiteCount": 3,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3925,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "school_settings?select=key,value,description,updated_at&order=key.asc"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3966,
+          "helper": "mutateInsforgeRecords",
+          "method": "POST",
+          "queryPreview": "school_settings?on_conflict=key"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 603,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "school_settings?select=key,value&key=in.(nama_sekolah,npsn,alamat,tahun,kepala,nip_kepala,waka,nip_waka)"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "school_settings_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "school_settings_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "key",
+          "value",
+          "description",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.staff_identity_reconciliation_queue",
+      "name": "staff_identity_reconciliation_queue",
+      "definedIn": "20261124150000_unified-teacher-proctor-and-account-governance.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "PATCH"
+      ],
+      "callSiteCount": 1,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1914,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "staff_identity_reconciliation_queue?id=eq.${encodeURIComponent(id)}"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "staff_reconciliation_admin_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "source_batch",
+          "source_id_pengawas",
+          "source_nama",
+          "source_username",
+          "matched_proctor_id",
+          "conflict_reason",
+          "status",
+          "notes",
+          "resolved_by",
+          "resolved_at",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.students",
+      "name": "students",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(count=exact)",
+        "GET(paginated)",
+        "PATCH"
+      ],
+      "callSiteCount": 29,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 844,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=kelas&order=kelas.asc&limit=500"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 891,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&id_siswa=eq.${encodeURIComponent(idSiswa)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 905,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&username=ilike.${encodeURIComponent(username)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 920,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&nis=eq.${encodeURIComponent(nis)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 985,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&username=ilike.${encodeURIComponent(username)}&id_siswa=neq.${encodeURIComponent(idSiswa)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1000,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&nis=eq.${encodeURIComponent(nis)}&id_siswa=neq.${encodeURIComponent(idSiswa)}&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1524,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&or=(id_siswa.ilike.${encodeURIComponent(idPengawas)},username.ilike.${encodeURIComponent(username)})&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1782,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&or=(id_siswa.ilike.${encodeURIComponent(entityId)},username.ilike.${encodeURIComponent(username)})&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2979,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa,nis,nama,kelas&id_siswa=in.(${encodeURIComponent(postgrestInList(studentIds))})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3380,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa,nama&kelas=eq.${encodeURIComponent(input.kelas)}&status=eq.AKTIF&order=nama.asc"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3602,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa,nama,kelas"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3627,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa&kelas=eq.${encodeURIComponent(input.kelas)}&status=eq.AKTIF"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 572,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "students?select=id_siswa&status=eq.AKTIF&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 576,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "students?select=id_siswa&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 792,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "students?select=id,auth_user_id,id_siswa,nis,nama,kelas,username,status,credential_state,initial_pin_printed_at,created_at,updated_at&order="
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2951,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "students?select=id_siswa,nis,nama,kelas&id_siswa=in.(${encodeURIComponent(postgrestInList(studentIds))})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 822,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "students?select=id,auth_user_id,id_siswa,nis,nama,kelas,username,status,credential_state,initial_pin_printed_at,created_at,updated_at&order="
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 2902,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "students?select=id_siswa&kelas=eq.${encodeURIComponent(params.kelas)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 3074,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "students?select=id_siswa&kelas=eq.${encodeURIComponent(params.kelas)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1015,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "students?id_siswa=eq.${encodeURIComponent(idSiswa)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1092,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "students?id_siswa=in.(${encodeURIComponent(inExpr)})"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1124,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "students?id_siswa=eq.${encodeURIComponent(idSiswa)}"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 232,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "students?select=id_siswa,nis,nama,kelas"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 619,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "students?select=id_siswa,nis,nama,kelas,username,credential_state,status&order=kelas.asc,nama.asc"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 53,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "students?select=id_siswa,nis,username"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 361,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "students?id_siswa=eq.${encodeURIComponent(item.payload.id_siswa)}"
+        },
+        {
+          "file": "apps/web/src/lib/masterImport/committer.ts",
+          "line": 380,
+          "helper": "mutateInsforgeRecords",
+          "method": "PATCH",
+          "queryPreview": "students?id_siswa=eq.${encodeURIComponent(item.payload.id_siswa)}"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 548,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa,nis,nama,kelas,status"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 778,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "students?select=id_siswa,nis,nama,kelas,status"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_WRITE",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 2,
+        "livePolicies": [
+          {
+            "policyname": "students_admin_write_policy",
+            "cmd": "ALL",
+            "roles": "{authenticated}"
+          },
+          {
+            "policyname": "students_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": true,
+            "update": true,
+            "delete": true
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "auth_user_id",
+          "id_siswa",
+          "nis",
+          "nama",
+          "kelas",
+          "username",
+          "status",
+          "credential_state",
+          "initial_pin_printed_at",
+          "created_at",
+          "updated_at",
+          "stable_ruang_id",
+          "stable_physical_room_id"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.user_roles",
+      "name": "user_roles",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(count=exact)"
+      ],
+      "callSiteCount": 3,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 1717,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "user_roles?role=eq.ADMIN&select=user_id,role,linked_entity_id,active,must_change_password,created_at,updated_at&order=created_at.asc"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 592,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "user_roles?select=user_id&role=eq.ADMIN&active=eq.true&limit=1"
+        },
+        {
+          "file": "apps/web/src/lib/adminApi.ts",
+          "line": 596,
+          "helper": "queryInsforgeRecordsWithCount",
+          "method": "GET(count=exact)",
+          "queryPreview": "user_roles?select=user_id&active=eq.true&must_change_password=eq.true&limit=1"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "user_roles_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "user_id",
+          "role",
+          "linked_entity_id",
+          "active",
+          "must_change_password",
+          "created_at",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.violation_logs",
+      "name": "violation_logs",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(paginated)"
+      ],
+      "callSiteCount": 6,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 469,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "violation_logs?select=id_pelanggaran,jenis,tingkat,keterangan,tindakan,actor_role,created_at&id_siswa=eq.${encodeURIComponent(params.idSiswa"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 268,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "violation_logs?select=id_pelanggaran,attempt_id,sesi_id,id_siswa,paket_id,period_id,jenis,tingkat,keterangan,tindakan,created_at${sesiFilter"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 643,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "violation_logs?select=id_pelanggaran,created_at,sesi_id,paket_id,id_siswa,nama,kelas,mapel,ruang_id,jenis,tingkat,keterangan,tindakan,period"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 704,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "violation_logs?select=id_pelanggaran,created_at,sesi_id,paket_id,id_siswa,nama,kelas,mapel,ruang_id,jenis,tingkat,keterangan,tindakan,period"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 564,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "violation_logs?select=id_pelanggaran,attempt_id,sesi_id,paket_id,id_siswa,jenis,tingkat,keterangan,tindakan,actor_role,created_at,period_id&"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 786,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "violation_logs?select=id_pelanggaran,attempt_id,sesi_id,paket_id,id_siswa,jenis,tingkat,keterangan,tindakan,actor_role,created_at&sesi_id=is"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "violation_logs_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": true,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "id",
+          "id_pelanggaran",
+          "attempt_id",
+          "sesi_id",
+          "paket_id",
+          "id_siswa",
+          "nama",
+          "kelas",
+          "mapel",
+          "ruang_id",
+          "jenis",
+          "tingkat",
+          "keterangan",
+          "tindakan",
+          "actor_role",
+          "actor_user_id",
+          "created_at",
+          "period_id"
+        ],
+        "liveAuthenticatedRestrictedColumns": []
+      }
+    },
+    {
+      "table": "public.violation_states",
+      "name": "violation_states",
+      "definedIn": "20261118181847_core-schema-and-tables.sql",
+      "accessedViaRest": true,
+      "methods": [
+        "GET",
+        "GET(paginated)"
+      ],
+      "callSiteCount": 4,
+      "callSites": [
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 254,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "violation_states?select=attempt_id,violation_count,violation_tokens_used,reentry_tokens_used,pending_reason,pending_grace_until,is_blocked,i"
+        },
+        {
+          "file": "apps/web/src/lib/adminOperationsApi.ts",
+          "line": 639,
+          "helper": "fetchAllInsforgeRecords",
+          "method": "GET(paginated)",
+          "queryPreview": "violation_states?select=attempt_id,violation_count,is_blocked,is_stopped"
+        },
+        {
+          "file": "apps/web/src/lib/examApi.ts",
+          "line": 263,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "violation_states?select=attempt_id,violation_count,violation_tokens_used,reentry_tokens_used,pending_grace_until,pending_reason,is_blocked,i"
+        },
+        {
+          "file": "apps/web/src/lib/proctorApi.ts",
+          "line": 560,
+          "helper": "queryInsforgeRecords",
+          "method": "GET",
+          "queryPreview": "violation_states?select=attempt_id,violation_count,violation_tokens_used,reentry_tokens_used,token_purpose,token_expires_at,pending_grace_un"
+        }
+      ],
+      "inferredDiscoveryMetadata": {
+        "trustLevel": "INFERRED_DISCOVERY_ONLY_REQUIRES_SL3_SL4_ALLOWLIST",
+        "inferredAuthorizedRoleAndScope": [
+          "AUTHENTICATED_RLS_ENFORCED"
+        ],
+        "inferredTransactionHints": {
+          "explicitBeginCommitRequired": true,
+          "accessMode": "READ_ONLY_PREFERRED",
+          "requiresTransactionSetLocalRole": true
+        },
+        "suggestedRegressionTests": [
+          "rls_cross_actor_isolation",
+          "deny_anon_direct_table_access",
+          "column_allowlist_verification_sl4"
+        ]
+      },
+      "livePostgres16CatalogVerification": {
+        "verifiedAgainstDb": "mas_v4_sl2_dev",
+        "existsInLiveCatalog": true,
+        "liveRlsEnabled": true,
+        "liveOwner": "mas_migrator",
+        "livePolicyCount": 1,
+        "livePolicies": [
+          {
+            "policyname": "violation_states_select_policy",
+            "cmd": "SELECT",
+            "roles": "{authenticated}"
+          }
+        ],
+        "livePrivileges": {
+          "anon": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "authenticated": {
+            "select": false,
+            "insert": false,
+            "update": false,
+            "delete": false
+          },
+          "mas_app_runtime_direct_select": false
+        },
+        "liveAuthenticatedSelectableColumns": [
+          "attempt_id",
+          "violation_count",
+          "violation_tokens_used",
+          "reentry_tokens_used",
+          "token_purpose",
+          "token_expires_at",
+          "pending_grace_until",
+          "pending_reason",
+          "is_blocked",
+          "is_stopped",
+          "last_heartbeat_at",
+          "last_violation_reason",
+          "updated_at"
+        ],
+        "liveAuthenticatedRestrictedColumns": [
+          "active_token_hash"
+        ]
+      }
+    }
+  ]
+}
