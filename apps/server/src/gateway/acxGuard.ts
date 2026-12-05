@@ -124,6 +124,17 @@ function parseContinuityStatusPayload(raw: Record<string, unknown>): ExamContinu
   const continuityState: ExamContinuityState =
     stateStr === 'ACTIVE' ? 'ACTIVE' : stateStr === 'INACTIVE' ? 'INACTIVE' : 'UNKNOWN';
 
+  if (continuityState === 'INACTIVE' && (
+    raw.disruptive_ops_blocked !== false
+    || raw.active_in_progress_attempts !== 0
+    || raw.open_official_sessions !== 0
+    || raw.recent_active_heartbeats !== 0
+    || typeof raw.server_now !== 'string'
+    || !Number.isFinite(Date.parse(raw.server_now))
+  )) {
+    return unknownContinuityStatus();
+  }
+
   return {
     continuityState,
     disruptiveOpsBlocked: continuityState !== 'INACTIVE',

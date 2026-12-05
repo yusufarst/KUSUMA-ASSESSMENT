@@ -232,7 +232,11 @@ export interface StudentDashboardBundle {
   serverNow?: string | null;
 }
 
-export async function fetchStudentDashboardBundle(accessToken: string): Promise<StudentDashboardBundle> {
+export async function fetchStudentDashboardBundle(
+  accessToken: string,
+  options?: { officialOnly?: boolean }
+): Promise<StudentDashboardBundle> {
+  const officialOnly = options?.officialOnly === true;
   const [
     currentPeriod,
     scheduleRpcPayload,
@@ -259,7 +263,7 @@ export async function fetchStudentDashboardBundle(accessToken: string): Promise<
       'rooms?select=ruang_id,nama_ruang,physical_room_id,nama_ruang_fisik,status&archived_at=is.null',
       accessToken
     ),
-    queryInsforgeRecords<RawPracticeAssignment>(
+    officialOnly ? Promise.resolve([]) : queryInsforgeRecords<RawPracticeAssignment>(
       'practice_package_assignments?select=id_penugasan,id_siswa,paket_id,status&status=eq.AKTIF&archived_at=is.null',
       accessToken
     ),
@@ -275,11 +279,11 @@ export async function fetchStudentDashboardBundle(accessToken: string): Promise<
       'violation_states?select=attempt_id,violation_count,violation_tokens_used,reentry_tokens_used,pending_grace_until,pending_reason,is_blocked,is_stopped',
       accessToken
     ),
-    queryInsforgeRecords<RawExamResult>(
+    officialOnly ? Promise.resolve([]) : queryInsforgeRecords<RawExamResult>(
       'exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,mapel,period_id,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dijawab,nilai,status&archived_at=is.null&order=waktu_selesai.desc',
       accessToken
     ),
-    queryInsforgeRecords<RawSchoolSetting>(
+    officialOnly ? Promise.resolve([]) : queryInsforgeRecords<RawSchoolSetting>(
       'school_settings?select=key,value&key=in.(school_name,school_motto,allow_student_self_print_exam_card)',
       accessToken
     ).catch(() => [] as RawSchoolSetting[]),

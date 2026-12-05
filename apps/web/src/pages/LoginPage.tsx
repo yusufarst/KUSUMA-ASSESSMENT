@@ -58,9 +58,11 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
 
   const [door, setDoor] = useState<LoginDoor>('student');
+  const [changedDoor, setChangedDoor] = useState(false);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
+  const [deviceReadinessOpened, setDeviceReadinessOpened] = useState(false);
 
   const [transferMode, setTransferMode] = useState(false);
   const [transferInput, setTransferInput] = useState('');
@@ -75,6 +77,9 @@ export const LoginPage: React.FC = () => {
 
   const identId = useId();
   const passId = useId();
+  const rolePanelId = useId();
+  const identifierRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const transferId = useId();
   const submittingRef = useRef(false);
 
@@ -87,11 +92,15 @@ export const LoginPage: React.FC = () => {
     document.title = `${t.login.title} | ${t.appName}`;
   }, [t.appName, t.login.title]);
 
+  const hasStoredSession = Boolean(session?.mode === 'INSFORGE_LIVE' && session.accessToken);
   useEffect(() => {
+    if (restoringSession || hasStoredSession) return;
     let active = true;
-    probeInsforgePublicConfig().then((status) => {
+    const probe = () => probeInsforgePublicConfig().then((status) => {
       if (active) setBackendStatus(status);
     });
+    void probe();
+    window.addEventListener('online', probe);
     if (isLegacyOrigin) {
       checkLocalPendingOriginState().then((originState) => {
         if (active) setPendingOriginState(originState);
@@ -99,8 +108,21 @@ export const LoginPage: React.FC = () => {
     }
     return () => {
       active = false;
+      window.removeEventListener('online', probe);
     };
-  }, [isLegacyOrigin]);
+  }, [hasStoredSession, isLegacyOrigin, restoringSession]);
+
+  if (restoringSession && hasStoredSession) {
+    return (
+      <main className="grid min-h-[100dvh] place-items-center bg-[var(--bg-canvas)] p-6">
+        <div className="space-y-3 text-center" role="status">
+          <img className="mx-auto h-11 w-11 object-contain" src="/icons/sman1mlati-logo-original.png" alt="" width={44} height={44} />
+          <p className="text-sm font-bold text-[var(--brand-primary)]">{t.appName}</p>
+          <p className="text-xs text-[var(--fg-secondary)]">Memulihkan sesi masuk…</p>
+        </div>
+      </main>
+    );
+  }
 
   if (!restoringSession && session?.mode === 'INSFORGE_LIVE' && session.accessToken) {
     return <Navigate to={resolvePostLoginHome(session.role, session.mustChangePassword)} replace />;
@@ -111,7 +133,10 @@ export const LoginPage: React.FC = () => {
   const passInvalid = touchedPass && !password;
 
   const handleDoorChange = (nextDoor: LoginDoor) => {
+    if (nextDoor === door || submittingRef.current) return;
+    setChangedDoor(true);
     setDoor(nextDoor);
+    setShowPass(false);
     setAuthError(null);
     setTransferMode(false);
     setTransferInput('');
@@ -137,6 +162,7 @@ export const LoginPage: React.FC = () => {
           ? 'Ketik NIS atau nama pengguna akun siswa yang terdaftar di sekolah.'
           : 'Ketik nama pengguna Guru, Pengawas Ruang, atau Administrator resmi.',
       });
+      identifierRef.current?.focus();
       return;
     }
 
@@ -144,6 +170,15 @@ export const LoginPage: React.FC = () => {
       setAuthError({
         title: 'Kata sandi atau PIN wajib diisi.',
         recovery: 'Ketik kata sandi atau PIN awal yang Anda miliki lalu tekan Masuk.',
+      });
+      passwordRef.current?.focus();
+      return;
+    }
+
+    if (navigator.onLine === false) {
+      setAuthError({
+        title: 'Perangkat sedang luring.',
+        recovery: 'Sambungkan kembali ke jaringan sekolah, lalu tekan Masuk.',
       });
       return;
     }
@@ -287,7 +322,7 @@ export const LoginPage: React.FC = () => {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                 <p className="text-sm font-bold tracking-tight text-white">{t.appName}</p>
-                <p className="truncate text-[11px] font-medium text-[#DFE8F1]">{t.schoolName}</p>
+                <p className="text-[11px] font-medium text-[#DFE8F1]">{t.schoolName}</p>
               </div>
               <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[#DFE8F1]">
                 {t.motto}
@@ -343,6 +378,9 @@ export const LoginPage: React.FC = () => {
 
               <AccessibleTabs
                 equalWidth
+                disabled={submitting}
+                panelId={rolePanelId}
+                className="[&_[role=tab]]:min-h-11 sm:[&_[role=tab]]:min-h-[38px]"
                 ariaLabel="Pilih pintu masuk peran"
                 activeTab={door}
                 onTabChange={(id) => handleDoorChange(id as LoginDoor)}
@@ -352,154 +390,159 @@ export const LoginPage: React.FC = () => {
                 ]}
               />
 
-              <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
-                <div className="space-y-1">
-                  <Label htmlFor={identId} requiredMark>
-                    {door === 'student' ? t.login.identifierLabel : t.login.staffIdentifierLabel}
-                  </Label>
-                  <Input
-                    id={identId}
-                    name="username"
-                    type="text"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    value={identifier}
-                    onBlur={() => setTouchedIdent(true)}
-                    onChange={(e) => {
-                      setIdentifier(e.target.value);
-                      if (authError) setAuthError(null);
-                    }}
-                    placeholder={door === 'student' ? 'Contoh: 26011234' : 'Contoh: kode staf, NIP, atau username'}
-                    aria-invalid={identInvalid}
-                    className={cn(identInvalid && 'border-[var(--status-danger)]')}
-                  />
-                  <p className="text-[11px] text-[var(--fg-muted)]">
-                    {door === 'student' ? t.login.identifierHint : t.login.staffIdentifierHint}
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor={passId} requiredMark>
-                    {t.login.passwordLabel}
-                  </Label>
-                  <div className="relative flex items-center">
+              <div id={rolePanelId} role="tabpanel" aria-labelledby={`${rolePanelId}-tab-${door}`}>
+                <form key={door} onSubmit={handleSubmit} noValidate className={cn('space-y-3.5', changedDoor && 'auth-role-enter')}>
+                  <div className="space-y-1">
+                    <Label htmlFor={identId} requiredMark>
+                      {door === 'student' ? t.login.identifierLabel : t.login.staffIdentifierLabel}
+                    </Label>
                     <Input
-                      id={passId}
-                      name="password"
-                      type={showPass ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      value={password}
-                      onBlur={() => setTouchedPass(true)}
+                      id={identId}
+                      ref={identifierRef}
+                      name="username"
+                      type="text"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={identifier}
+                      onBlur={() => setTouchedIdent(true)}
                       onChange={(e) => {
-                        setPassword(e.target.value);
+                        setIdentifier(e.target.value);
                         if (authError) setAuthError(null);
                       }}
-                      placeholder="Masukkan kata sandi atau PIN"
-                      aria-invalid={passInvalid}
-                      className={cn('pr-10', passInvalid && 'border-[var(--status-danger)]')}
+                      placeholder={door === 'student' ? 'Contoh: NIS sekolah' : 'Contoh: kode staf, NIP, atau username'}
+                      aria-invalid={identInvalid}
+                      aria-describedby={`${identId}-hint`}
+                      className={cn('max-sm:min-h-11', identInvalid && 'border-[var(--status-danger)]')}
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowPass((v) => !v)}
-                      aria-label={showPass ? t.login.hidePassword : t.login.showPassword}
-                      className="absolute right-1 inline-flex h-8 w-8 min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)] focus-visible:outline focus-visible:outline-[2px] focus-visible:outline-[var(--ring-focus)]"
-                    >
-                      {showPass ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
-                    </button>
+                    <p id={`${identId}-hint`} className="text-[11px] text-[var(--fg-muted)]">
+                      {door === 'student' ? t.login.identifierHint : t.login.staffIdentifierHint}
+                    </p>
                   </div>
-                </div>
 
-                {/* Supervised Device Transfer Recovery — strictly triggered only on student 409 ACTIVE_SESSION_EXISTS */}
-                {door === 'student' && transferMode && (
-                  <div
-                    className="space-y-3 rounded-xl border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3.5"
-                    data-testid="student-transfer-recovery"
-                  >
-                    <div className="space-y-1">
-                      <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-                        <KeyRound className="h-4 w-4 shrink-0 text-[var(--status-warning)]" aria-hidden="true" />
-                        <span>Izin Pindah Perangkat dari Pengawas Ruang</span>
-                      </p>
-                      <p className="text-[11px] leading-relaxed text-[var(--fg-secondary)]">
-                        Akun Anda masih aktif di perangkat sebelumnya. Minta Pengawas Ruang mengizinkan perpindahan lalu pindai QR atau ketik kode pindah perangkat di bawah.
-                      </p>
-                    </div>
-                    <UnlockQrScanner
-                      disabled={submitting}
-                      parsePayload={normalizeTransferTicket}
-                      buttonLabel="Pindai QR Pindah Perangkat"
-                      wrongCodeMessage="QR Code terbaca, tetapi bukan QR pindah perangkat KUSUMA ASSESSMENT."
-                      onPayload={(ticket) => setTransferInput(ticket)}
-                    />
-                    <div className="space-y-1">
-                      <Label htmlFor={transferId} requiredMark>
-                        Kode Pindah Perangkat
-                      </Label>
+                  <div className="space-y-1">
+                    <Label htmlFor={passId} requiredMark>
+                      {t.login.passwordLabel}
+                    </Label>
+                    <div className="relative flex items-center">
                       <Input
-                        id={transferId}
-                        type="text"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={transferInput}
-                        onChange={(e) => setTransferInput(e.target.value)}
-                        placeholder="Contoh: MGT1.xxxx atau kode teks"
+                        id={passId}
+                        ref={passwordRef}
+                        name="password"
+                        type={showPass ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        value={password}
+                        onBlur={() => setTouchedPass(true)}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (authError) setAuthError(null);
+                        }}
+                        placeholder="Kata sandi atau PIN"
+                        aria-invalid={passInvalid}
+                        className={cn('pr-12 max-sm:min-h-11 sm:pr-10', passInvalid && 'border-[var(--status-danger)]')}
                       />
+                      <button
+                        type="button"
+                        onClick={() => setShowPass((v) => !v)}
+                        aria-label={showPass ? t.login.hidePassword : t.login.showPassword}
+                        className="absolute right-0.5 inline-flex h-11 w-11 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)] focus-visible:outline focus-visible:outline-[2px] focus-visible:outline-[var(--ring-focus)] sm:right-1 sm:h-8 sm:w-8"
+                      >
+                        {showPass ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                      </button>
                     </div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => {
-                        setTransferMode(false);
-                        setTransferInput('');
-                        setAuthError(null);
-                      }}
-                    >
-                      Batalkan Pindah Perangkat
-                    </Button>
                   </div>
-                )}
 
-                {door === 'student' && !transferMode && (
-                  <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
-                    Setelah masuk ke Beranda Siswa, pilih jadwal ujian resmi Anda dan masukkan Token Sesi dari Pengawas di ruang ujian.
+                  {/* Supervised Device Transfer Recovery — strictly triggered only on student 409 ACTIVE_SESSION_EXISTS */}
+                  {door === 'student' && transferMode && (
+                    <div
+                      className="space-y-3 rounded-xl border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3.5"
+                      data-testid="student-transfer-recovery"
+                    >
+                      <div className="space-y-1">
+                        <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+                          <KeyRound className="h-4 w-4 shrink-0 text-[var(--status-warning)]" aria-hidden="true" />
+                          <span>Izin Pindah Perangkat dari Pengawas Ruang</span>
+                        </p>
+                        <p className="text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+                          Akun Anda masih aktif di perangkat sebelumnya. Minta Pengawas Ruang mengizinkan perpindahan lalu pindai QR atau ketik kode pindah perangkat di bawah.
+                        </p>
+                      </div>
+                      <UnlockQrScanner
+                        disabled={submitting}
+                        parsePayload={normalizeTransferTicket}
+                        buttonLabel="Pindai QR Pindah Perangkat"
+                        wrongCodeMessage="QR Code terbaca, tetapi bukan QR pindah perangkat KUSUMA ASSESSMENT."
+                        onPayload={(ticket) => setTransferInput(ticket)}
+                      />
+                      <div className="space-y-1">
+                        <Label htmlFor={transferId} requiredMark>
+                          Kode Pindah Perangkat
+                        </Label>
+                        <Input
+                          id={transferId}
+                          type="text"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          value={transferInput}
+                          onChange={(e) => setTransferInput(e.target.value)}
+                          placeholder="Contoh: MGT1.xxxx atau kode teks"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          setTransferMode(false);
+                          setTransferInput('');
+                          setAuthError(null);
+                        }}
+                      >
+                        Batalkan Pindah Perangkat
+                      </Button>
+                    </div>
+                  )}
+
+                  {door === 'student' && !transferMode && (
+                    <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+                      Token dari Pengawas hanya diperlukan saat memasuki ujian resmi.
+                    </p>
+                  )}
+
+                  <p role="status" className="text-xs font-medium text-[var(--brand-primary)] empty:sr-only">
+                    {loginStatusText || (submitting ? 'Memeriksa akun…' : '')}
                   </p>
-                )}
 
-                {loginStatusText && (
-                  <p role="status" className="text-xs font-medium text-[var(--brand-primary)]">
-                    {loginStatusText}
-                  </p>
-                )}
+                  {authError && (
+                    <HumanReadableErrorAlert
+                      whatHappened={authError.title}
+                      whatToDoNext={authError.recovery}
+                    />
+                  )}
 
-                {authError && (
-                  <HumanReadableErrorAlert
-                    whatHappened={authError.title}
-                    whatToDoNext={authError.recovery}
-                  />
-                )}
-
-                <Button type="submit" size="lg" loading={submitting} className="w-full">
-                  {t.login.submitLiveButton}
-                </Button>
-              </form>
+                  <Button type="submit" size="lg" loading={submitting} aria-busy={submitting} className="w-full">
+                    {t.login.submitLiveButton}
+                  </Button>
+                </form>
+              </div>
             </CardContent>
           </Card>
 
-          <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3.5 py-2.5 text-xs">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
+          <details
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3.5 text-xs"
+            onToggle={(event) => {
+              if (event.currentTarget.open) setDeviceReadinessOpened(true);
+            }}
+          >
+            <summary className="min-h-11 cursor-pointer py-3 font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
               <span className="inline-flex items-center gap-1.5">
                 <MonitorCheck className="h-3.5 w-3.5 text-[var(--brand-primary)]" aria-hidden="true" />
                 <span>Periksa Kesiapan Perangkat (Opsional)</span>
               </span>
-              <span className="text-[11px] text-[var(--fg-muted)]">Klik untuk melihat</span>
             </summary>
-            <div className="pt-2.5">
-              <DeviceReadinessPanel />
-            </div>
+            {deviceReadinessOpened && <div className="pb-3 pt-1"><DeviceReadinessPanel /></div>}
           </details>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs">

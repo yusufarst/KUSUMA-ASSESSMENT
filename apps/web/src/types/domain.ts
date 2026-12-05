@@ -39,6 +39,7 @@ export interface AuthSession {
   role: UserRole;
   linkedEntityId: string;
   displayName: string;
+  studentNis?: string | null;
   kelas: string | null;
   mustChangePassword: boolean;
   credentialState: string;

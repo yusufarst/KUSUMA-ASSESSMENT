@@ -240,7 +240,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     : attemptMode === 'PRACTICE'
       ? 'Latihan Mandiri'
       : 'Ujian Resmi';
-  const studentIdentity = [session?.displayName, session?.linkedEntityId && `NIS ${session.linkedEntityId}`, session?.kelas && `Kelas ${session.kelas}`].filter(Boolean).join(' · ');
+  const studentIdentity = [session?.displayName, session?.studentNis ? `NIS ${session.studentNis}` : 'NIS belum tersedia', session?.kelas && `Kelas ${session.kelas}`].filter(Boolean).join(' · ');
   const [deadlineAtIso, setDeadlineAtIso] = useState<string | null>(null);
   const [liveRemainingSeconds, setLiveRemainingSeconds] = useState<number>(3600);
   const [isOnline, setIsOnline] = useState<boolean>(() =>

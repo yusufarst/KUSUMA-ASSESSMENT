@@ -19,7 +19,16 @@
     <title>KUSUMA ASSESSMENT — SMA Negeri 1 Mlati</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="app-launch" role="status" style="display:grid;min-height:calc(100dvh - 16px);place-content:center;text-align:center;font-family:system-ui,sans-serif;color:#344D67">
+        <strong>KUSUMA ASSESSMENT</strong>
+        <span style="margin-top:8px;font-size:0.875rem">Membuka aplikasi…</span>
+      </div>
+      <noscript>
+        <style>#app-launch { display: none !important; }</style>
+        <p>Aktifkan JavaScript untuk membuka KUSUMA ASSESSMENT.</p>
+      </noscript>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

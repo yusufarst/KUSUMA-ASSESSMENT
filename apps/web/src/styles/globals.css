@@ -732,3 +732,14 @@ dialog.mas-dialog-xl:modal {
     scrollbar-gutter: stable;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .auth-role-enter {
+    animation: auth-role-enter 140ms ease-out both;
+  }
+
+  @keyframes auth-role-enter {
+    from { opacity: 0.88; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}

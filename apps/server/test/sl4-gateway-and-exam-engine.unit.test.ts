@@ -52,7 +52,7 @@ interface RecordedQuery {
 }
 
 interface MockGatewayOptions {
-  continuityBehavior?: 'ACTIVE' | 'INACTIVE' | 'DB_ERROR';
+  continuityBehavior?: 'ACTIVE' | 'INACTIVE' | 'DB_ERROR' | 'CONFLICTING_HEARTBEAT';
   proctorRedeemBehavior?: 'SUCCESS' | 'INVALID' | 'EXHAUSTED';
   reconcileBehavior?:
     | 'SUCCESS'
@@ -123,7 +123,7 @@ function createMockHarness(
   lockForMutationCalls: Array<{ userId: string; sessionId: string; lockForMutation: boolean }>;
   fencedSessionIds: Set<string>;
   auditRecords: Array<{ actionName: string; confirmedExplicitly: boolean; targetResource: string }>;
-  continuityMode: { value: 'ACTIVE' | 'INACTIVE' | 'DB_ERROR' };
+  continuityMode: { value: 'ACTIVE' | 'INACTIVE' | 'DB_ERROR' | 'CONFLICTING_HEARTBEAT' };
   reauthMode: { valid: boolean };
 } {
   const recordedQueries: RecordedQuery[] = [];
@@ -246,11 +246,11 @@ function createMockHarness(
               rows: [
                 {
                   status: {
-                    continuity_state: continuityMode.value,
-                    disruptive_ops_blocked: continuityMode.value !== 'INACTIVE',
+                    continuity_state: continuityMode.value === 'CONFLICTING_HEARTBEAT' ? 'INACTIVE' : continuityMode.value,
+                    disruptive_ops_blocked: continuityMode.value === 'ACTIVE',
                     active_in_progress_attempts: continuityMode.value === 'ACTIVE' ? 12 : 0,
                     open_official_sessions: continuityMode.value === 'ACTIVE' ? 1 : 0,
-                    recent_active_heartbeats: continuityMode.value === 'ACTIVE' ? 10 : 0,
+                    recent_active_heartbeats: continuityMode.value === 'ACTIVE' || continuityMode.value === 'CONFLICTING_HEARTBEAT' ? 10 : 0,
                     period_id: 'ASAS-2026-GANJIL',
                     server_now: '2026-11-29T10:00:00.000Z',
                   },
@@ -1026,6 +1026,25 @@ describe('SL4 Static API Gateway, ACX, Continuity, DI/AC, and DS Isolation Unit 
     });
     expect(blockedArchive.statusCode).toBe(409);
     expect(blockedArchive.json().code).toBe('EXAM_CONTINUITY_BLOCKED');
+
+    continuityMode.value = 'CONFLICTING_HEARTBEAT';
+    const contradictory = await app.inject({
+      method: 'GET',
+      url: '/api/exam/continuity/status',
+      headers: { authorization: 'Bearer tok-admin' },
+    });
+    expect(contradictory.json()).toMatchObject({ continuityState: 'UNKNOWN', disruptiveOpsBlocked: true });
+    const blockedUnderContradiction = await app.inject({
+      method: 'DELETE',
+      url: '/api/database/records/exam_sessions?sesi_id=eq.S1',
+      headers: {
+        authorization: 'Bearer tok-admin',
+        'x-action-confirmed': 'true',
+        'idempotency-key': 'idem-del-conflicting-1',
+      },
+    });
+    expect(blockedUnderContradiction.statusCode).toBe(409);
+    expect(blockedUnderContradiction.json().code).toBe('EXAM_CONTINUITY_BLOCKED');
 
     // DB timeout/failure returns UNKNOWN & ALSO blocks disruptive operations (UNKNOWN != INACTIVE)
     continuityMode.value = 'DB_ERROR';

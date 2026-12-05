@@ -4,12 +4,13 @@ import {
   clearInFlightReadRequests,
   decodeJwtExpMs,
   fetchMyAuthContext,
+  queryInsforgeRecords,
   refreshAccessTokenSingleFlight,
   registerAuthSessionBridge,
   releaseServerSession,
   switchMyStaffRoleViaInsforge,
 } from '@/lib/insforge';
-import { clearInFlightAdminReadinessRequests } from '@/lib/adminApi';
+import { clearInFlightAdminReadinessRequests } from '@/lib/adminReadinessRequests';
 import type { ActiveAttemptSelection, AuthLifecycleState, AuthSession } from '@/types/domain';
 
 export const SESSION_STORAGE_KEY = 'mas-v4-auth-session-v1';
@@ -399,6 +400,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('online', handleOnline);
     };
   }, [session, syncLiveAuthContext]);
+
+  const studentScope =
+    session?.mode === 'INSFORGE_LIVE' && session.accessToken && !session.mustChangePassword &&
+    (session.role === 'SISWA' || session.role === 'STUDENT_PORTAL')
+      ? JSON.stringify([session.userId, session.role, session.linkedEntityId])
+      : '';
+
+  useEffect(() => {
+    if (!studentScope) return;
+    let active = true;
+    let loading = false;
+    const loadIdentity = async () => {
+      const current = sessionRef.current;
+      if (loading || !current?.accessToken || current.studentNis !== undefined || !current.linkedEntityId) return;
+      loading = true;
+      const params = new URLSearchParams({
+        select: 'id_siswa,nis,nama,kelas',
+        id_siswa: `eq.${current.linkedEntityId}`,
+        limit: '1',
+      });
+      try {
+        const rows = await queryInsforgeRecords<{ id_siswa: string; nis: string | null; nama: string; kelas: string }>(
+          `students?${params.toString()}`,
+          current.accessToken
+        );
+        const profile = rows.find((row) => row.id_siswa === current.linkedEntityId);
+        const latest = sessionRef.current;
+        if (!active || !latest || latest.mustChangePassword || latest.mode !== 'INSFORGE_LIVE' ||
+            latest.userId !== current.userId || latest.role !== current.role ||
+            latest.linkedEntityId !== current.linkedEntityId || !profile) return;
+        commitSession({
+          ...latest,
+          studentNis: typeof profile.nis === 'string' ? profile.nis.trim() || null : null,
+          displayName: profile.nama?.trim() || latest.displayName,
+          kelas: profile.kelas?.trim() || latest.kelas,
+        });
+      } catch {
+        // Keep the session usable on a weak connection. An unknown NIS is never replaced by an internal ID.
+      } finally {
+        loading = false;
+      }
+    };
+    void loadIdentity();
+    window.addEventListener('online', loadIdentity);
+    return () => {
+      active = false;
+      window.removeEventListener('online', loadIdentity);
+    };
+  }, [commitSession, studentScope]);
 
   const refreshAuthContext = useCallback(async () => {
     const token = sessionRef.current?.accessToken;

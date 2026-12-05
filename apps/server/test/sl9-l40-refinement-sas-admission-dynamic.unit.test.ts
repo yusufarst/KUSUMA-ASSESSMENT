@@ -211,7 +211,14 @@ describe('SL9 ledger 40 (L40P) - student-only SAS, multi-session staff, decouple
             if (sqlText.includes('public.rpc_get_exam_continuity_status')) {
               return {
                 rows: [{
-                  status: { continuity_state: 'INACTIVE', disruptive_ops_blocked: false },
+                  status: {
+                    continuity_state: 'INACTIVE',
+                    disruptive_ops_blocked: false,
+                    active_in_progress_attempts: 0,
+                    open_official_sessions: 0,
+                    recent_active_heartbeats: 0,
+                    server_now: '2026-11-29T10:00:00.000Z',
+                  },
                   result: { continuity_state: 'INACTIVE', disruptive_ops_blocked: false },
                 }],
               } as never;

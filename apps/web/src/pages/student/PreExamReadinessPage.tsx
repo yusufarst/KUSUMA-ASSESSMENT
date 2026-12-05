@@ -245,7 +245,7 @@ export const PreExamReadinessPage: React.FC = () => {
         session.activeAttemptSelection.sesiId &&
         session.activeAttemptSelection.paketId
       ) {
-        const bundle = await fetchStudentDashboardBundle(session.accessToken);
+        const bundle = await fetchStudentDashboardBundle(session.accessToken, { officialOnly: true });
         const exactMatch =
           bundle.officialAssignments.find(
             (a) =>
@@ -803,10 +803,10 @@ export const PreExamReadinessPage: React.FC = () => {
                 <dd className="mt-0.5 font-semibold text-[var(--fg-primary)]">{session.displayName}</dd>
               </div>
               <div>
-                <dt className="text-[11px] font-medium text-[var(--fg-muted)]">Kelas / Identitas</dt>
+                <dt className="text-[11px] font-medium text-[var(--fg-muted)]">NIS dan kelas</dt>
                 <dd className="mt-0.5 font-semibold text-[var(--fg-primary)]">
-                  {session.kelas ? `${session.kelas} • ` : ''}
-                  {session.linkedEntityId}
+                  {session.studentNis || 'NIS belum tersedia'}
+                  {session.kelas ? ` · Kelas ${session.kelas}` : ''}
                 </dd>
               </div>
               <div>

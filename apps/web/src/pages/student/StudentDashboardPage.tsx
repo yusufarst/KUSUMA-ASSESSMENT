@@ -298,7 +298,7 @@ export const StudentDashboardPage: React.FC = () => {
     return pkg.namaPaket.toLowerCase().includes(q) || pkg.mapel.toLowerCase().includes(q);
   });
 
-  const studentIdentitySummary = `${session.displayName}${session.kelas ? ` • Kelas ${session.kelas}` : ''} • ${session.linkedEntityId}`;
+  const studentIdentitySummary = `${session.displayName}${session.kelas ? ` • Kelas ${session.kelas}` : ''} • ${session.studentNis ? `NIS ${session.studentNis}` : 'NIS belum tersedia'}`;
 
   return (
     <RoleShell>
@@ -737,7 +737,7 @@ export const StudentDashboardPage: React.FC = () => {
           open={examCardOpen}
           onOpenChange={setExamCardOpen}
           studentName={session.displayName}
-          studentNisOrId={session.linkedEntityId}
+          studentNisOrId={session.studentNis || session.linkedEntityId}
           kelas={session.kelas}
           schoolName={liveBundle?.schoolName || 'SMA Negeri 1 Mlati'}
           schoolMotto={

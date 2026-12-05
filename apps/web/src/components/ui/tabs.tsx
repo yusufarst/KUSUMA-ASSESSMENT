@@ -15,6 +15,8 @@ export interface AccessibleTabsProps<T extends string = string> {
   ariaLabel: string;
   className?: string;
   equalWidth?: boolean;
+  disabled?: boolean;
+  panelId?: string;
 }
 
 /**
@@ -30,6 +32,8 @@ export function AccessibleTabs<T extends string = string>({
   ariaLabel,
   className,
   equalWidth = false,
+  disabled = false,
+  panelId,
 }: AccessibleTabsProps<T>): React.ReactElement {
   const baseId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -82,10 +86,12 @@ export function AccessibleTabs<T extends string = string>({
             ref={(el) => {
               tabRefs.current[idx] = el;
             }}
-            id={`${baseId}-tab-${opt.id}`}
+            id={`${panelId ?? baseId}-tab-${opt.id}`}
             type="button"
             role="tab"
             aria-selected={selected}
+            aria-controls={panelId}
+            disabled={disabled}
             tabIndex={selected ? 0 : -1}
             onClick={() => onTabChange(opt.id)}
             onKeyDown={(e) => {
@@ -104,7 +110,7 @@ export function AccessibleTabs<T extends string = string>({
               }
             }}
             className={cn(
-              'relative inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-md border-b-2 px-3 py-1.5 text-xs font-medium transition-colors',
+              'relative inline-flex min-h-[38px] disabled:cursor-wait items-center gap-1.5 whitespace-nowrap rounded-md border-b-2 px-3 py-1.5 text-xs font-medium transition-colors',
               equalWidth ? 'w-full min-w-0 flex-1 justify-center text-center' : 'shrink-0',
               'focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--ring-focus)]',
               selected

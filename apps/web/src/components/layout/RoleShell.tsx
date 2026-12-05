@@ -1021,7 +1021,7 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <dt className="text-[var(--fg-muted)]">Nama akun</dt><dd className="font-semibold">{session.displayName}</dd>
           <dt>Peran</dt><dd>{t.roleLabels[session.role]}</dd>
           {(session.role === 'SISWA' || session.role === 'STUDENT_PORTAL') && <>
-            <dt>NIS</dt><dd>{session.linkedEntityId}</dd><dt>Kelas</dt><dd>{session.kelas || 'Belum tersedia'}</dd>
+            <dt>NIS</dt><dd>{session.studentNis || 'Belum tersedia'}</dd><dt>Kelas</dt><dd>{session.kelas || 'Belum tersedia'}</dd>
           </>}
           <dt>Sekolah</dt><dd>{t.schoolName}</dd>
         </dl>}

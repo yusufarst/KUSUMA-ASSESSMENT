@@ -383,7 +383,14 @@ describe('SL5 F33 — truthful continuity in every ACX audit (verified ACTIVE/IN
             }
             if (sqlText.includes('public.rpc_get_exam_continuity_status')) {
               if (mode === 'DB_ERROR') throw new Error('SIMULATED_CONTINUITY_FAILURE');
-              return { ...ok, rows: [{ status: { continuity_state: mode, disruptive_ops_blocked: mode !== 'INACTIVE' } }], rowCount: 1 } as never;
+              return { ...ok, rows: [{ status: {
+                continuity_state: mode,
+                disruptive_ops_blocked: mode !== 'INACTIVE',
+                active_in_progress_attempts: mode === 'ACTIVE' ? 1 : 0,
+                open_official_sessions: 0,
+                recent_active_heartbeats: 0,
+                server_now: '2026-11-29T10:00:00.000Z',
+              } }], rowCount: 1 } as never;
             }
             if (sqlText.includes('rpc_claim_operational_action_idempotency')) {
               return { ...ok, rows: [{ res: { claimed: true, replay: false, conflict: false } }], rowCount: 1 } as never;
