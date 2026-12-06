@@ -593,7 +593,7 @@ try {
     } catch (err) {
       collisionErr = err;
     }
-    assert.equal(collisionErr?.code, 'DISPOSABLE_DB_ALREADY_EXISTS');
+    assert.equal(collisionErr?.code, 'DISPOSABLE_DB_ALREADY_EXISTS', `Unexpected collisionErr: ${collisionErr?.message}`);
     const stillThere = await adminC.query('SELECT count(*)::int AS cnt FROM pg_database WHERE datname = $1;', [collideDbName]);
     assert.equal(stillThere.rows[0].cnt, 1, 'Existing colliding DB MUST NOT be deleted!');
     await adminC.query(`DROP DATABASE ${adminC.escapeIdentifier(collideDbName)};`);
@@ -1004,3 +1004,4 @@ try {
   }
   if (!stopped || !stoppedL42Prod) process.exitCode = 1;
 }
+
