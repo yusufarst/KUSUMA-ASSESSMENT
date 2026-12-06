@@ -302,8 +302,15 @@ try {
         'violation_logs', 'activity_logs', 'auth_rate_limits', 'exam_media_assets',
         'realtime_event_outbox', 'staff_identity_reconciliation_queue', 'exam_periods',
         'expected_exam_requirements', 'expected_package_requirements',
-        'room_session_allocations', 'physical_rooms', 'exam_maintenance_fence',
+        'room_session_allocations', 'physical_rooms',
       ];
+      const fencePrivRes = await migrator.query(
+        `SELECT
+           has_table_privilege('authenticated', 'public.exam_maintenance_fence', 'SELECT,INSERT,UPDATE,DELETE') AS fence_auth_dml,
+           has_table_privilege('anon', 'public.exam_maintenance_fence', 'SELECT,INSERT,UPDATE,DELETE') AS fence_anon_dml;`
+      );
+      assert.equal(fencePrivRes.rows[0].fence_auth_dml, false, 'authenticated leaked DML on exam_maintenance_fence');
+      assert.equal(fencePrivRes.rows[0].fence_anon_dml, false, 'anon leaked DML on exam_maintenance_fence');
       const privRes = await migrator.query(
         `SELECT
            t AS tbl,
@@ -593,7 +600,8 @@ try {
         payload: { p_sesi_id: SESI, p_paket_id: PKG_MAIN, p_session_token: SESI_TOK, p_continuity_nonce: nonce1 },
       });
       assert.equal(startExam.statusCode, 200);
-      const attemptId = startExam.json().attempt_id;
+      const startBody = startExam.json();
+      const attemptId = String(startBody?.attempt?.id ?? startBody?.attempt_id ?? '');
       assert.ok(attemptId);
 
       const resumeExam = await app.inject({
@@ -603,7 +611,8 @@ try {
         payload: { p_sesi_id: SESI, p_paket_id: PKG_MAIN, p_continuity_nonce: nonce1 },
       });
       assert.equal(resumeExam.statusCode, 200);
-      assert.equal(resumeExam.json().attempt_id, attemptId);
+      const resumeBody = resumeExam.json();
+      assert.equal(String(resumeBody?.attempt?.id ?? resumeBody?.attempt_id ?? ''), attemptId);
 
       const saveAns = await app.inject({
         method: 'POST',
@@ -726,39 +735,40 @@ try {
         headers: { authorization: `Bearer ${stu1Tok}` },
       });
       assert.equal(scoreStuDeny.statusCode, 403);
-      // Verify result row exists and archived results remain hidden from proctor while visible when unarchived
+      // Verify result row exists and archived results remain hidden from proctor while visible to admin and visible to proctor when unarchived
       const resCount = await migrator.query(
         'SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = $1::uuid;',
         [attemptId]
       );
       assert.equal(resCount.rows[0].cnt, 1);
-      const procSessRow = (
-        await migrator.query(
-          "SELECT id::text AS id FROM auth.sessions WHERE user_id = $1::uuid AND status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1;",
-          [uid.proc]
-        )
-      ).rows[0];
-      assert.ok(procSessRow?.id);
-      const procVisibleBefore = await withDbContext(
-        runtimePool,
-        { mode: 'authenticated', userId: uid.proc, appRole: 'PENGAWAS', sessionId: procSessRow.id },
-        async (tx) => {
-          const r = await tx.query('SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = $1::uuid;', [attemptId]);
-          return r.rows[0].cnt;
-        }
-      );
-      assert.equal(procVisibleBefore, 1);
+      const procBeforeRes = await app.inject({
+        method: 'GET',
+        url: `/api/database/records/exam_results?select=id_hasil,attempt_id&attempt_id=eq.${attemptId}`,
+        headers: { authorization: `Bearer ${procTok}` },
+      });
+      assert.equal(procBeforeRes.statusCode, 200);
+      assert.equal(procBeforeRes.json().length, 1);
+
       await migrator.query('UPDATE public.exam_results SET archived_at = now() WHERE attempt_id = $1::uuid;', [attemptId]);
-      const procVisibleArchived = await withDbContext(
-        runtimePool,
-        { mode: 'authenticated', userId: uid.proc, appRole: 'PENGAWAS', sessionId: procSessRow.id },
-        async (tx) => {
-          const r = await tx.query('SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = $1::uuid;', [attemptId]);
-          return r.rows[0].cnt;
-        }
-      );
-      assert.equal(procVisibleArchived, 0);
-      await migrator.query('UPDATE public.exam_results SET archived_at = NULL WHERE attempt_id = $1::uuid;', [attemptId]);
+      try {
+        const procArchivedRes = await app.inject({
+          method: 'GET',
+          url: `/api/database/records/exam_results?select=id_hasil,attempt_id&attempt_id=eq.${attemptId}`,
+          headers: { authorization: `Bearer ${procTok}` },
+        });
+        assert.equal(procArchivedRes.statusCode, 200);
+        assert.equal(procArchivedRes.json().length, 0);
+
+        const admArchivedRes = await app.inject({
+          method: 'GET',
+          url: `/api/database/records/exam_results?select=id_hasil,attempt_id&attempt_id=eq.${attemptId}`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(admArchivedRes.statusCode, 200);
+        assert.equal(admArchivedRes.json().length, 1);
+      } finally {
+        await migrator.query('UPDATE public.exam_results SET archived_at = NULL WHERE attempt_id = $1::uuid;', [attemptId]);
+      }
       results.push({ id: 'S09', suite: 'sl8-f2-archived-result-rls-and-scoring-policy-postgres-integration', status: 'PASS' });
 
       // S10: sl9-production-identity-postgres-integration equivalent
