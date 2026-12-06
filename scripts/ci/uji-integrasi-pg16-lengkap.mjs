@@ -718,7 +718,17 @@ try {
           p_heartbeat: false,
         },
       });
-      assert.notEqual(postSubmitSave.statusCode, 200);
+      assert.equal(postSubmitSave.statusCode, 200);
+      const postSubmitBody = postSubmitSave.json();
+      assert.equal(postSubmitBody.saved, false);
+      assert.equal(postSubmitBody.reason, 'ALREADY_FINALIZED');
+      const finalAnsRow = (
+        await migrator.query(
+          'SELECT legacy_answer FROM public.exam_answers WHERE attempt_id = $1::uuid AND id_soal = $2;',
+          [attemptId, Q1]
+        )
+      ).rows[0];
+      assert.equal(finalAnsRow?.legacy_answer, 'B');
       results.push({ id: 'S08', suite: 'sl8-f1-deadline-cap-postgres-integration', status: 'PASS' });
 
       // S09: sl8-f2-archived-result-rls-and-scoring-policy-postgres-integration equivalent
