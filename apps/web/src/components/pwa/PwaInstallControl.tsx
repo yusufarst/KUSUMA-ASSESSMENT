@@ -125,7 +125,7 @@ const PwaGuideDialog: React.FC<{
   <NativeDialog
     open={open}
     onOpenChange={onOpenChange}
-    title="Pemasangan Aplikasi KUSUMA ASSESSMENT (PWA)"
+    title="Pemasangan Aplikasi KUSUMA ASSESSMENT"
     description="Pasang pintasan aplikasi pada perangkat Anda agar lebih praktis dan siap layar penuh."
     closedBy="any"
   >
@@ -133,7 +133,7 @@ const PwaGuideDialog: React.FC<{
       {isStandalone ? (
         <div className="flex items-start gap-2 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-[var(--status-success)]">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Aplikasi KUSUMA ASSESSMENT sudah berjalan dalam mode aplikasi terpasang (standalone).</span>
+          <span>KUSUMA ASSESSMENT sudah terpasang di perangkat ini.</span>
         </div>
       ) : isIosSafari ? (
         <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">

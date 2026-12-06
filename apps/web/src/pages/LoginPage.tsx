@@ -353,7 +353,7 @@ export const LoginPage: React.FC = () => {
             <Alert variant="warning" title="Koneksi ke Server Belum Tersambung">
               <span className="inline-flex items-center gap-1.5 text-xs">
                 <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{backendStatus.errorMessage || 'Pastikan perangkat terhubung ke jaringan Wi-Fi / LAN sekolah.'}</span>
+                <span>Periksa sambungan ke jaringan sekolah, lalu coba masuk kembali.</span>
               </span>
             </Alert>
           )}
@@ -411,7 +411,7 @@ export const LoginPage: React.FC = () => {
                         setIdentifier(e.target.value);
                         if (authError) setAuthError(null);
                       }}
-                      placeholder={door === 'student' ? 'Contoh: NIS sekolah' : 'Contoh: kode staf, NIP, atau username'}
+                      placeholder={door === 'student' ? 'NIS atau nama pengguna' : 'Contoh: kode staf, NIP, atau username'}
                       aria-invalid={identInvalid}
                       aria-describedby={`${identId}-hint`}
                       className={cn('max-sm:min-h-11', identInvalid && 'border-[var(--status-danger)]')}
@@ -545,12 +545,7 @@ export const LoginPage: React.FC = () => {
             {deviceReadinessOpened && <div className="pb-3 pt-1"><DeviceReadinessPanel /></div>}
           </details>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs">
-            <span className="text-[var(--fg-secondary)]">
-              Pasang pintasan KUSUMA ASSESSMENT di perangkat agar cepat dibuka saat ujian resmi.
-            </span>
-            <PwaInstallControl variant="compact" />
-          </div>
+          <PwaInstallControl variant="compact" className="min-h-11 w-full justify-center rounded-xl sm:min-h-8" />
           <details className="rounded-lg border border-[var(--border)] px-3 text-sm lg:hidden">
             <summary className="cursor-pointer py-3 font-semibold">Tentang platform asesmen</summary>
             <p className="mb-3">{description}</p>

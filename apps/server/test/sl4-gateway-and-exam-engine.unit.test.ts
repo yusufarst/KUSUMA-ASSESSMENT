@@ -238,7 +238,7 @@ function createMockHarness(
 
           recordedQueries.push({ sql, values: [...params] });
 
-          if (sql.includes('public.rpc_get_exam_continuity_status')) {
+          if (sql.includes('public.rpc_get_exam_continuity_status') || sql.includes('public.rpc_lock_exam_maintenance')) {
             if (continuityMode.value === 'DB_ERROR') {
               throw new Error('SIMULATED_PG_CONTINUITY_TIMEOUT');
             }

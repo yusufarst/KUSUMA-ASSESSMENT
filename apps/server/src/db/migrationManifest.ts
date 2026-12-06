@@ -475,6 +475,16 @@ export const APPROVED_MIGRATION_MANIFEST: readonly ApprovedMigrationEntry[] = Ob
     sha256: 'e94779810181915cb5ed3a509deb67271f971f764ee3d0c793410486879eb419',
     approvalClassification: 'APPROVED_STANDALONE',
   },
+  {
+    seqNo: 43,
+    migrationName: '0023_sl9_exam_maintenance_coordination.sql',
+    relativePath: 'apps/server/db/standalone-migrations/0023_sl9_exam_maintenance_coordination.sql',
+    sourceCategory: 'STANDALONE_POST_HARDENING',
+    executionRole: 'mas_migrator',
+    byteSize: 12734,
+    sha256: '7325538da66a6939fd6e358f7baba81dfc32823d64702ca426184a38377263f0',
+    approvalClassification: 'APPROVED_STANDALONE',
+  },
 ]);
 
 export const HISTORICAL_SL2_BASELINE_COUNT = 23;

@@ -192,12 +192,40 @@ export const StudentDashboardPage: React.FC = () => {
   }, [loadLiveBundle, session?.mode]);
 
   useEffect(() => {
-    setNowServerMs(getAuthoritativeServerNowMs());
-    const id = window.setInterval(() => {
-      setNowServerMs(getAuthoritativeServerNowMs());
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, [liveBundle?.serverNow]);
+    const timed = (liveBundle?.officialAssignments ?? [])
+      .filter(assignment => assignment.attemptStatus === 'NOT_STARTED' && !assignment.isStopped)
+      .map(assignment => ({
+        start: assignment.officialStartAt,
+        startMs: Date.parse(assignment.officialStartAt ?? ''),
+        endMs: Date.parse(assignment.officialEndAt ?? ''),
+      }))
+      .filter(assignment => Number.isFinite(assignment.startMs) || Number.isFinite(assignment.endMs));
+    if (!timed.length) return;
+
+    let previous: string | undefined;
+    let timer: number | undefined;
+    const refreshClock = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      const now = getAuthoritativeServerNowMs();
+      const signature = timed.map(({ start, endMs }) => [
+        formatCountdownToStart(start, now), endMs <= now,
+      ]).join('|');
+      if (signature !== previous) {
+        previous = signature;
+        setNowServerMs(now);
+      }
+      if (timed.some(({ startMs, endMs }) => startMs > now || endMs > now)) {
+        timer = window.setTimeout(refreshClock, 30_000);
+      }
+    };
+    refreshClock();
+    document.addEventListener('visibilitychange', refreshClock);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshClock);
+    };
+  }, [liveBundle?.officialAssignments, liveBundle?.serverNow]);
 
   const orderedOfficialAssignments = useMemo(
     () => sortStudentOfficialAssignmentsForDisplay(liveBundle?.officialAssignments ?? []),

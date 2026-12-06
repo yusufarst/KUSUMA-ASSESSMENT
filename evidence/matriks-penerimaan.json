@@ -867,6 +867,12 @@
       "fitur": "Desain Responsif Mobile-First, Aksesibilitas WCAG 2.1 AA, & Manajemen Kata Sandi Mandiri",
       "keputusan": "DISETUJUI",
       "penerimaan": "Belum diterima kembali secara menyeluruh"
+    },
+    {
+      "id": "ADD-AUTH-01",
+      "fitur": "Pengalaman masuk seluler dan PWA",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "15/15 skenario browser sintetis lulus. Perangkat fisik dan staging belum diverifikasi."
     }
   ]
 }

@@ -3,7 +3,7 @@ import type { AuthService } from '../auth/service.js';
 import type { AuthDbPool } from '../auth/types.js';
 import type { ServerConfig } from '../config/env.js';
 import { DbTransactionRolledBackError } from '../db/context.js';
-import { executeStaffAcxInTransaction, prepareStaffAcxMutation } from '../gateway/acxGuard.js';
+import { executeStaffAcxInTransaction, prepareStaffAcxMutation, withDurableMediaMaintenanceFence } from '../gateway/acxGuard.js';
 import { GatewayError } from '../gateway/errors.js';
 import { assertOfficialEnvironmentRequest, authenticateGatewayCaller, authenticateOfficialGatewayClaimsOnly } from '../simulation/routes.js';
 import {
@@ -523,24 +523,13 @@ export function registerMediaRoutes(app: FastifyInstance, deps: MediaRoutesDeps)
         return sendSl5Json(reply, 200, { ok: true, deleted_key: parsed.key, idempotentReplay: true, bytes_disposition: 'RETAINED_ON_DISK' });
       }
 
-      let relocation: 'COMPLETED' | 'PENDING_RECONCILE' = 'COMPLETED';
-      try {
-        await store.moveLiveToRetired(parsed.key);
-        await store.removeJournal(intentId);
-      } catch (moveErr) {
-        relocation = 'PENDING_RECONCILE';
-        try {
-          await store.updateJournalState(journal, 'RETIRE_MOVE_FAILED', safeErrorCode(moveErr));
-        } catch (markErr) {
-          request.log.error({ reqId: request.id, code: safeErrorCode(markErr) }, 'SL5 retire journal update failed');
-        }
-      }
+      // The retirement is committed in PostgreSQL. Move retained bytes later under the durable reconciliation fence.
       return sendSl5Json(reply, 200, {
         ok: true,
         deleted_key: parsed.key,
         retired: true,
         bytes_disposition: 'RETAINED_ON_DISK',
-        bytes_relocation: relocation,
+        bytes_relocation: 'PENDING_RECONCILE',
       });
     } catch (err) {
       if (store && intentId && journal) {
@@ -605,25 +594,28 @@ export function registerMediaRoutes(app: FastifyInstance, deps: MediaRoutesDeps)
           bodyIdempotencyKey: b._idempotency_key,
         });
         await store.init();
-        const txExec = await executeStaffAcxInTransaction<Record<string, unknown>>({
-          pool,
-          authCtx,
-          guard,
-          targetResource: '/api/media/reconcile',
-          requiredRoles: ['ADMIN'],
-          statementTimeoutMs: 30_000,
-          executeMutation: async (tx) => {
-            const report = await reconcileMediaJournal(store, async (keys) => {
-              const res = await tx.query<{ result: { items?: MediaRegistryFact[] } }>(
-                `SELECT public.rpc_sl5_media_reconcile_lookup($1::text[]) AS result;`,
-                [keys]
-              );
-              return res.rows[0]?.result?.items ?? [];
-            }, { sweepStaging: false });
-            const summary = { ...report, failures: report.failures.slice(0, 50) } as unknown as Record<string, unknown>;
-            return { result: summary, auditSummary: { ...summary, failures: report.failures.length }, responseStatusForIdem: 200 };
-          },
-        });
+        const txExec = await withDurableMediaMaintenanceFence(pool, authCtx, (maintenanceFenceId, verifyBudget) =>
+          executeStaffAcxInTransaction<Record<string, unknown>>({
+            pool,
+            authCtx,
+            guard,
+            targetResource: '/api/media/reconcile',
+            requiredRoles: ['ADMIN'],
+            statementTimeoutMs: 30_000,
+            maintenanceFenceId,
+            executeMutation: async (tx) => {
+              const report = await reconcileMediaJournal(store, async (keys) => {
+                const res = await tx.query<{ result: { items?: MediaRegistryFact[] } }>(
+                  `SELECT public.rpc_sl5_media_reconcile_lookup($1::text[]) AS result;`,
+                  [keys]
+                );
+                return res.rows[0]?.result?.items ?? [];
+              }, { sweepStaging: false, maxEntries: 25, beforeIntentMutation: verifyBudget });
+              const summary = { ...report, failures: report.failures.slice(0, 50) } as unknown as Record<string, unknown>;
+              return { result: summary, auditSummary: { ...summary, failures: report.failures.length }, responseStatusForIdem: 200 };
+            },
+          })
+        );
         if (txExec.idempotentReplay) {
           return sendSl5Json(reply, 200, { ...txExec.cachedResponseSummary, idempotentReplay: true });
         }

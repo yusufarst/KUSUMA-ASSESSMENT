@@ -235,6 +235,57 @@ export async function checkExamContinuityStateInTx(
   }
 }
 
+async function lockDisruptiveMaintenanceInTx(
+  tx: AcxTxQueryRunner,
+  maintenanceFenceId?: string
+): Promise<ExamContinuityStatus> {
+  try {
+    const result = await tx.query<{ status: Record<string, unknown> }>(
+      'SELECT public.rpc_lock_exam_maintenance($1::uuid) AS status;',
+      [maintenanceFenceId ?? null]
+    );
+    return parseContinuityStatusPayload(result.rows[0]?.status ?? {});
+  } catch {
+    // The calling transaction rolls back. A missing lock, failed query or missing migration never authorizes writes.
+    return unknownContinuityStatus();
+  }
+}
+
+export async function withDurableMediaMaintenanceFence<T>(
+  pool: AuthDbPool,
+  authCtx: AuthenticatedContext,
+  run: (fenceId: string, verifyBudget: () => void) => Promise<T>
+): Promise<T> {
+  const started = performance.now();
+  const claims = { ...authCtx.claimContext, lockForMutation: true };
+  const options = { requiredRoles: ['ADMIN'] as AuthenticatedContext['session']['role'][], statementTimeoutMs: 5_000 };
+  const fence = await withVerifiedSessionDbContext(pool, claims, async (tx) => {
+    const result = await tx.query<{ fence: string }>('SELECT public.rpc_begin_media_maintenance_fence() AS fence;');
+    const id = result.rows[0]?.fence;
+    if (typeof id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) {
+      throw new GatewayError('EXAM_CONTINUITY_BLOCKED', 409, 'Pengunci pemeliharaan tidak dapat dikonfirmasi.');
+    }
+    return id;
+  }, options);
+
+  // Keep the committed fence if a worker fails, loses its connection, or exhausts the verified quiet window.
+  const verifyBudget = () => {
+    if (performance.now() - started >= 90_000) {
+      throw new GatewayError('EXAM_CONTINUITY_BLOCKED', 409, 'Batas waktu pemeliharaan tercapai. Status perlu diperiksa panitia.');
+    }
+  };
+  const result = await run(fence, verifyBudget);
+  await withVerifiedSessionDbContext(pool, claims, async (tx) => {
+    const finished = await tx.query<{ finished: boolean }>(
+      'SELECT public.rpc_finish_media_maintenance_fence($1::uuid) AS finished;', [fence]
+    );
+    if (finished.rows[0]?.finished !== true) {
+      throw new GatewayError('EXAM_CONTINUITY_BLOCKED', 409, 'Penyelesaian pemeliharaan belum dapat dikonfirmasi.');
+    }
+  }, options);
+  return result;
+}
+
 export async function assertDisruptiveOpAllowed(
   pool: AuthDbPool,
   authCtx: AuthenticatedContext
@@ -371,6 +422,7 @@ export async function executeStaffAcxInTransaction<T>(args: {
     auditSummary: Record<string, unknown>;
     responseStatusForIdem?: number;
   }>;
+  maintenanceFenceId?: string;
 }): Promise<
   | { idempotentReplay: true; cachedResponseSummary: Record<string, unknown> }
   | { idempotentReplay: false; result: T }
@@ -423,7 +475,9 @@ export async function executeStaffAcxInTransaction<T>(args: {
       // SL5 F33: the audit always records the VERIFIED continuity state (ACTIVE / INACTIVE) or UNKNOWN when it cannot be
       // determined — never a default. Disruptive operations still fail closed on anything but a verified INACTIVE.
       // `recordContinuityState` is retained for explicit documentation at call sites (it no longer changes behaviour).
-      const ecStatus = await checkExamContinuityStateInTx(tx);
+      const ecStatus = guard.blockedDuringActiveExam
+        ? await lockDisruptiveMaintenanceInTx(tx, args.maintenanceFenceId)
+        : await checkExamContinuityStateInTx(tx);
       if (guard.blockedDuringActiveExam) {
         throwIfDisruptiveBlocked(ecStatus);
       }

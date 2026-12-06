@@ -1,0 +1,48 @@
+name: Penerimaan PostgreSQL 16 sintetis
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/penerimaan-pg16.yml'
+      - 'scripts/ci/**'
+      - 'apps/server/db/standalone-migrations/**'
+      - 'apps/server/src/db/migrationManifest.ts'
+      - 'migrations/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kusuma-pg16-main
+  cancel-in-progress: false
+
+jobs:
+  postgres16:
+    if: github.repository == 'yusufarst/KUSUMA-ASSESSMENT' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Siapkan Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Pasang dependensi runtime sesuai lockfile
+        working-directory: apps/server
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+      - name: Verifikasi klaster baru dan migrasi
+        run: node scripts/ci/uji-pg16-koordinasi.mjs
+      - name: Simpan hasil yang disanitasi
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hasil-pg16-${{ github.sha }}
+          path: bukti-ci-pg16.json
+          if-no-files-found: warn
+          retention-days: 3

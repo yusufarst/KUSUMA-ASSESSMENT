@@ -20,9 +20,9 @@
   {
     "id": "PERF-03",
     "aspek": "Render ulang",
-    "status": "FAIL",
-    "implementasi": "Hilangkan pemuatan bundle akibat perubahan objek sesi",
-    "verifikasi": "Waktu hingga judul/form tersedia meningkat pada sampel. Profil render dan uji benchmark terkendali belum lengkap.",
+    "status": "NOT VERIFIED",
+    "implementasi": "Pemuatan bundle berlingkup identitas. Timer dasbor hanya aktif ketika jadwal memiliki perubahan waktu yang relevan, berhenti saat tab tersembunyi, dan memperbarui keadaan jika label atau kelompok jadwal berubah.",
+    "verifikasi": "Pekerjaan timer yang tidak perlu teratasi pada dasbor siswa. Penerimaan render lintas peran pada staging masih terbuka.",
     "metrikSebelum": {
       "p50Ms": 184,
       "p95Ms": 325
@@ -149,11 +149,15 @@
   {
     "id": "PERF-16",
     "aspek": "Font lokal",
-    "status": "NOT VERIFIED",
+    "status": "PASS",
     "implementasi": "Inter lokal dan jalur font multiscript yang ada",
-    "verifikasi": "Cek visual, belum ada audit tiap aksara",
+    "verifikasi": "Inter Variable dimuat dari WOFF2 lokal pada Edge sintetis dan tidak memakai sumber font eksternal.",
     "metrikSebelum": null,
-    "metrikSesudah": null
+    "metrikSesudah": {
+      "local": 1,
+      "external": 0,
+      "loadedInter": true
+    }
   },
   {
     "id": "PERF-17",

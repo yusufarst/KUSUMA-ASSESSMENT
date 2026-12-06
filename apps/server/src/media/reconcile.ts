@@ -38,7 +38,7 @@ export interface MediaReconcileReport {
 export async function reconcileMediaJournal(
   store: LocalMediaStore,
   lookup: MediaRegistryLookup,
-  options?: { maxEntries?: number; sweepStaging?: boolean }
+  options?: { maxEntries?: number; sweepStaging?: boolean; beforeIntentMutation?: () => void }
 ): Promise<MediaReconcileReport> {
   const report: MediaReconcileReport = {
     examined: 0,
@@ -86,6 +86,7 @@ export async function reconcileMediaJournal(
       report.failures.push({ intentId: entry.intentId, code: 'REGISTRY_FACT_MISSING' });
       continue;
     }
+    options?.beforeIntentMutation?.();
     try {
       if (entry.kind === 'UPLOAD') {
         if (fact.asset_present) {

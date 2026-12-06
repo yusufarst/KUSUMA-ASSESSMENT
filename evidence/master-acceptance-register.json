@@ -1,0 +1,274 @@
+{
+  "lastVerified": "2026-12-06 WIB",
+  "workstreams": [
+    {
+      "id": "A01",
+      "persyaratan": [
+        "A01",
+        "EC-01–04",
+        "ACX"
+      ],
+      "judul": "Koordinasi pemeliharaan atomik lintas periode",
+      "persyaratanPemilik": "Jaga semua jalur aktivasi dan tindakan disruptif saat berlangsung bersamaan serta tolak kondisi ACTIVE dan UNKNOWN. Lindungi jawaban dan arsip.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "NOT VERIFIED",
+      "buktiImplementasi": "Migrasi kerja 43, pengunci bersama untuk aktivasi, pengunci eksklusif untuk pemeliharaan, penanda persisten media.",
+      "kekurangan": "Penerimaan pada skema penuh serta pemulihan setelah putus proses atau perubahan otorisasi masih terbuka.",
+      "ujiWajib": "Koneksi independen, periode lain, dua Admin dan pekerja, jeda sebelum buka, rollback, timeout, crash, perizinan dan perlindungan jawaban.",
+      "hasilUji": "33/33 regresi terarah, 4/4 uji orkestrasi dengan stub. Pelaksanaan SQL 16 belum terjadi.",
+      "dependensi": [
+        "A09",
+        "A04"
+      ],
+      "perbaikan": "Jalankan pengujian silang jalur aktivasi, pembatasan media dan pemulihan penanda. Perbaiki temuan yang muncul pada PostgreSQL 16.",
+      "penghalang": "PostgreSQL 16 native tidak tersedia pada pemeriksaan lokal sebelumnya.",
+      "aksiBerikutnya": "Jalankan klaster sintetis native PG16 melalui CI yang ditinjau dan uji jalur pemulihan.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A02",
+      "persyaratan": [
+        "A02",
+        "PERF-01–35"
+      ],
+      "judul": "Seluruh 35 persyaratan kinerja",
+      "persyaratanPemilik": "Catat bukti untuk setiap butir yang berlaku. Pertahankan target respons, Web Vitals, ketahanan, dan tanpa kehilangan jawaban.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "NOT VERIFIED",
+      "buktiImplementasi": "Render jadwal kosong, pembacaan persiapan 11→8 pada fixture, deduplikasi, pengujian navigasi, dan font lokal sudah memiliki hasil terukur.",
+      "kekurangan": "23 butir belum terverifikasi dan pemeriksaan lintas peran untuk PERF-03 terbuka.",
+      "ujiWajib": "Pengukuran A/B terkontrol, funk­sional, keamanan, jaringan terbatas, Web Vitals dan staging.",
+      "hasilUji": "8 PASS, 0 FAIL, 23 NOT VERIFIED, 4 NOT APPLICABLE. Timer jadwal kosong turun dari 6 ke 0 selama tiga menit simulasi.",
+      "dependensi": [
+        "A06",
+        "A09",
+        "A10",
+        "A11"
+      ],
+      "perbaikan": "Profilkan beban render, pencarian, media, permintaan dan kueri. Kerjakan sesuai hasil terukur dan pertahankan keputusan historis.",
+      "penghalang": "Data lapangan, perangkat fisik dan staging representatif belum tersedia.",
+      "aksiBerikutnya": "Uji pencarian dan permintaan yang terdampak pada rute terpilih.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A03",
+      "persyaratan": [
+        "A03",
+        "39 FITUR",
+        "10 BASELINE",
+        "ADD-AUTH-01",
+        "42 RUTE"
+      ],
+      "judul": "Penerimaan fitur empat peran",
+      "persyaratanPemilik": "Tuntaskan alur bermakna bagi Admin, Guru, Pengawas, dan Siswa. Pertahankan 2 penundaan dan 6 penolakan historis.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "NOT VERIFIED",
+      "buktiImplementasi": "Inventaris rute dan fitur tersedia. Addendum autentikasi, persiapan ujian, pengumpulan dan riwayat memiliki bukti lokal.",
+      "kekurangan": "49 persyaratan belum diterima menyeluruh dan 1 addendum lulus lokal dengan gerbang fisik/staging tersisa. Empat pola rute belum diuji.",
+      "ujiWajib": "Alur ujung-ke-ujung per peran. Penerimaan meminta perubahan data sintetis yang terbukti dan pembatasan ruang lingkup.",
+      "hasilUji": "0 dari 50 persyaratan selesai seluruh gerbang. Satu lulus pada skenario browser lokal. Sebanyak 38 dari 42 pola rute memiliki bukti rute.",
+      "dependensi": [
+        "A01",
+        "A06",
+        "A09",
+        "A11"
+      ],
+      "perbaikan": "Tautkan setiap kemampuan dengan pengujian fungsi dan otorisasi. Perbaiki alur yang tidak lengkap.",
+      "penghalang": "Penerimaan data dan perangkat bergantung pada lingkungan sintetis yang representatif.",
+      "aksiBerikutnya": "Gunakan matriks untuk menambah bukti alur peran yang belum tercakup.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A04",
+      "persyaratan": [
+        "A04",
+        "FD-ADM-OPS",
+        "A01"
+      ],
+      "judul": "Pemantauan dan optimasi infrastruktur",
+      "persyaratanPemilik": "Lengkapi diagnostik Admin, status sumber, tindakan yang diizinkan, audit dan verifikasi setelah tindakan.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "NOT VERIFIED",
+      "buktiImplementasi": "Pusat Kesehatan Server, snapshot terbatas, status basis data, cache bersama dan rekonsiliasi media tersedia dalam kode.",
+      "kekurangan": "Validasi sensor, I/O, jaringan, backup, TLS, retensi serta integrasi tindakan host belum lengkap.",
+      "ujiWajib": "Uji otorisasi, data usang atau tidak tersedia, efek tindakan, jejak audit dan beban pemantauan.",
+      "hasilUji": "Bukti unit dan browser sintetis untuk sebagian kesehatan. Bukti dari lingkungan host belum tersedia.",
+      "dependensi": [
+        "A01",
+        "A09",
+        "A10"
+      ],
+      "perbaikan": "Lengkapi kolektor yang aman, tampilan status sumber dan verifikasi tindakan yang diizinkan. Siapkan rencana host terpisah.",
+      "penghalang": "Akses host sekolah berada di luar izin pekerjaan ini.",
+      "aksiBerikutnya": "Verifikasi status sumber dan batas akses pada pengujian lokal sebelum merencanakan aktivasi host.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A05",
+      "persyaratan": [
+        "A05"
+      ],
+      "judul": "Sinkronisasi GitHub publik tersanitasi",
+      "persyaratanPemilik": "Pertahankan cermin terpisah dan tinjauan konten, manifest, pemindaian, fast-forward, dan verifikasi aktual.",
+      "implementasi": "IMPLEMENTED",
+      "penerimaan": "PASS",
+      "buktiImplementasi": "Publikasi awal dan satu sinkronisasi rutin sudah berhasil. Pemeriksaan baca-saja mengonfirmasi HEAD main.",
+      "kekurangan": "Publikasi register master dan CI baru perlu tinjauan per berkas dan gerbang ulang.",
+      "ujiWajib": "Periksa target, konteks, rahasia, manifest, pohon Git, hasil remote dan keterbatasan alur CI.",
+      "hasilUji": "Commit publik terverifikasi 90cb7b241287f5eba0ec3bad58b1457247206bd7. Publikasi checkpoint sebelumnya mencocokkan 351 blob.",
+      "dependensi": [],
+      "perbaikan": "Gunakan manifest tersendiri dengan SHA induk terpin. Proyeksikan ringkasan tanpa artefak privat.",
+      "penghalang": "Gerbang publikasi harus diterapkan saat konten baru disiapkan.",
+      "aksiBerikutnya": "Siapkan kandidat cermin berisi register yang disanitasi dan runner CI yang ditinjau.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A06",
+      "persyaratan": [
+        "A06",
+        "WCAG 2.2 AA"
+      ],
+      "judul": "Aksesibilitas empat peran",
+      "persyaratanPemilik": "Uji alur utama lintas ukuran, keyboard, fokus, kontras, status, sentuhan, formulir, media dan pembaca layar.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "NOT VERIFIED",
+      "buktiImplementasi": "Pemeriksaan ukuran, keyboard, fokus, sasaran sentuh, gerak berkurang, dan sebagian pemindaian axe sudah tersedia.",
+      "kekurangan": "Alur fungsional empat peran, pembaca layar, skala teks, tabel, soal multimedia dan multiscript belum diterima menyeluruh.",
+      "ujiWajib": "320 px, tablet, desktop, pembesaran teks, akses keyboard, dialog dan pembaca layar yang representatif.",
+      "hasilUji": "15/15 skenario login sintetis pada checkpoint v5. Pemindaian otomatis hanya berlaku pada cakupan masing-masing.",
+      "dependensi": [
+        "A03",
+        "A11"
+      ],
+      "perbaikan": "Jalankan alur keyboard dan pemindaian terpandu. Perbaiki temuan yang dapat direproduksi dan catat batas pengujian.",
+      "penghalang": "Pembaca layar dan perangkat fisik belum diuji dengan pengguna.",
+      "aksiBerikutnya": "Tambah perbandingan keyboard dan axe per peran pada alur yang bermakna.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A07",
+      "persyaratan": [
+        "A07",
+        "MANUAL-01–05"
+      ],
+      "judul": "Lima panduan berbahasa Indonesia",
+      "persyaratanPemilik": "Verifikasi panduan Admin, Guru, Pengawas, Siswa, dan teknis terhadap kemampuan aktual, pemulihan, dan batas operasional.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "NOT VERIFIED",
+      "buktiImplementasi": "Kelima panduan ada dan diperbarui setelah perbaikan login serta koordinasi lokal.",
+      "kekurangan": "Kelengkapan teknis dan kecocokan dengan semua fitur final masih perlu ditinjau. Siapkan salinan publik yang ditinjau.",
+      "ujiWajib": "Tinjau langkah pada build terpilih serta periksa keamanan materi publik.",
+      "hasilUji": "5/5 dokumen tersedia. Penerimaan isi seluruhnya belum ditetapkan.",
+      "dependensi": [
+        "A03",
+        "A04",
+        "A08"
+      ],
+      "perbaikan": "Validasi langkah menurut alur nyata, lengkapi arsitektur, otorisasi, backup, pemulihan dan pemecahan masalah.",
+      "penghalang": "Deskripsi operasi final menunggu implementasi dan uji kandidat.",
+      "aksiBerikutnya": "Verifikasi batas panduan dan lengkapi petunjuk teknis yang sudah dapat dibuktikan.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A08",
+      "persyaratan": [
+        "A08"
+      ],
+      "judul": "Kandidat penerus imutabel",
+      "persyaratanPemilik": "Segel kandidat baru dengan hash sumber, paket, manifest, ledger, bukti final, dan runner staging terikat kandidat setelah gerbang wajib lulus.",
+      "implementasi": "NOT STARTED",
+      "penerimaan": "BLOCKED",
+      "buktiImplementasi": "RC3 dan artefak sebelumnya dipertahankan. Build kerja bukan rilis imutabel.",
+      "kekurangan": "Penerimaan koordinasi, kelengkapan fitur dan regresi final terbuka.",
+      "ujiWajib": "Integritas arsip dan payload, pin runner, ledger serta regresi penuh frontend dan backend.",
+      "hasilUji": "Belum ada kandidat imutabel baru.",
+      "dependensi": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A06",
+        "A07",
+        "A09"
+      ],
+      "perbaikan": "Segel dengan identitas berbeda setelah bukti lokal dan CI yang wajib lulus, lalu verifikasi arsip secara terpisah.",
+      "penghalang": "Gerbang wajib untuk menyegel kandidat masih terbuka.",
+      "aksiBerikutnya": "Siapkan pin kandidat setelah sumber akhir dan hasil regresi penuh dipilih.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A09",
+      "persyaratan": [
+        "A09",
+        "LEDGER-42",
+        "LEDGER-43"
+      ],
+      "judul": "PostgreSQL 16 native",
+      "persyaratanPemilik": "Uji bootstrap 0→43 dan upgrade 42→43 dengan data sintetis serta cek migrasi, auth, RLS, kegagalan dan pemulihan.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "NOT VERIFIED",
+      "buktiImplementasi": "Runner fixture lokal ada. Cermin publik memiliki 42 dari 43 SQL yang diusulkan sebelum penyesuaian berikut.",
+      "kekurangan": "Baseline belum dijalankan pada PostgreSQL 16 aktual. Jalur fixture perlu portabilitas Linux dan pengujian skema penuh.",
+      "ujiWajib": "Versi 16, syarat klaster, hash 42 langkah, bootstrap, upgrade, pemisahan akses, data, dan seluruh kondisi A01.",
+      "hasilUji": "Pemeriksaan sintaks runner lulus. Biner native belum tersedia di workspace Windows sehingga SQL belum berjalan.",
+      "dependensi": [
+        "A05"
+      ],
+      "perbaikan": "Adaptasikan runner ke native PG16 terisolasi dan jalankan pada CI GitHub gratis setelah semua input lolos tinjauan.",
+      "penghalang": "Perlu verifikasi input publik dan izin Actions untuk membuat uji cloud.",
+      "aksiBerikutnya": "Siapkan CI native yang hanya bisa membaca repositori. Pantau hasil untuk commit tepat.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A10",
+      "persyaratan": [
+        "A10",
+        "Ramp100",
+        "Ramp250",
+        "Ramp427"
+      ],
+      "judul": "Beban dan ketahanan representatif",
+      "persyaratanPemilik": "Uji beban dan pemulihan pada kandidat yang sama dengan baseline pembanding dan batas kapasitas aman.",
+      "implementasi": "NOT STARTED",
+      "penerimaan": "BLOCKED",
+      "buktiImplementasi": "Terdapat baseline terdahulu dan runner yang terikat rilis pendahulu.",
+      "kekurangan": "Belum ada hasil kandidat penerus untuk ramp, kapasitas, endurance atau konsumsi sumber daya.",
+      "ujiWajib": "Ramp100/250/427, kapasitas berbatas, endurance, autentikasi, media, autosave, pengumpulan, realtime, dan integritas.",
+      "hasilUji": "Hasil kapasitas terdahulu berlaku hanya pada rilis yang diuji.",
+      "dependensi": [
+        "A01",
+        "A08",
+        "A09"
+      ],
+      "perbaikan": "Pin runner baru dan pertahankan isolasi, batas keselamatan, pembersihan dan pengecualian yang disetujui.",
+      "penghalang": "Kandidat dan lingkungan staging representatif yang diotorisasi belum tersedia.",
+      "aksiBerikutnya": "Setelah kandidat ada, lengkapi runner dan instruksi dengan pin serta kebijakan pembersihan.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    },
+    {
+      "id": "A11",
+      "persyaratan": [
+        "A11",
+        "ADD-AUTH-01",
+        "PWA"
+      ],
+      "judul": "Perangkat fisik dan PWA terpasang",
+      "persyaratanPemilik": "Uji perangkat yang didukung dengan data sintetis. Catat model, sistem, browser, jaringan dan kandidat.",
+      "implementasi": "IN PROGRESS",
+      "penerimaan": "BLOCKED",
+      "buktiImplementasi": "Bukti emulasi browser login, cache PWA, navigasi, persiapan dan tanda terima telah tersimpan.",
+      "kekurangan": "Skenario PWA terpasang, rotasi layar, jaringan nyata dan perilaku perangkat belum diverifikasi.",
+      "ujiWajib": "Instalasi, peluncuran, pemulihan sesi, media, skala teks, jaringan terputus, pengumpulan, update dan integritas ujian.",
+      "hasilUji": "6/6 skenario ujian/PWA browser sintetis v5. Tidak ada hasil perangkat fisik.",
+      "dependensi": [
+        "A03",
+        "A06",
+        "A08"
+      ],
+      "perbaikan": "Siapkan daftar periksa pemilik dan perluas skenario browser yang dapat direproduksi.",
+      "penghalang": "Perangkat fisik yang dapat dioperasikan untuk uji belum tersedia.",
+      "aksiBerikutnya": "Siapkan checklist perangkat dan catat hasil pada kandidat terpilih setelah alat dan akun sintetis diotorisasi.",
+      "terakhirDiverifikasi": "2026-12-06 WIB"
+    }
+  ]
+}

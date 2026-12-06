@@ -67,8 +67,11 @@ describe('SL9 ledger 41 (L41P) - forward-only owner-approved schema & hardening 
   });
 
   it('appends migration 0022 and resolves both staff identities by the effective session role', () => {
-    expect(APPROVED_MIGRATION_MANIFEST).toHaveLength(42);
-    expect(PRODUCTION_MIGRATION_MANIFEST).toHaveLength(42);
+    expect(APPROVED_MIGRATION_MANIFEST.length).toBeGreaterThanOrEqual(42);
+    expect(PRODUCTION_MIGRATION_MANIFEST.length).toBeGreaterThanOrEqual(42);
+    expect(computeLedgerPrefixDigest(APPROVED_MIGRATION_MANIFEST, 42, 'PSQL_TERMINAL_NEWLINE')).toBe(
+      'ecfc1f800f065379f94892ce2a58bc50b74d08a1ce69fc69880ca73e606e7795'
+    );
     expect(computeLedgerPrefixDigest(APPROVED_MIGRATION_MANIFEST, 41, 'PSQL_TERMINAL_NEWLINE')).toBe(
       'ae1324a43886d3e5b78b9bbb4ea23890759bfbbd5008bddd41c7dff052cde39a'
     );
