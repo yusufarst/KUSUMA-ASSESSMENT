@@ -4,9 +4,9 @@ import crypto, { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import pg from 'pg';
 import { buildApp } from '../../apps/server/dist/app.js';
 import { hashPasswordArgon2id } from '../../apps/server/dist/auth/password.js';
 import { validateEnv } from '../../apps/server/dist/config/env.js';
@@ -27,7 +27,6 @@ import {
 import { LocalMediaStore } from '../../apps/server/dist/media/localStore.js';
 import { parseTraceparentHeader } from '../../apps/server/dist/ops/tracing.js';
 
-const { Client } = pg;
 const execFileAsync = promisify(execFile);
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.realpathSync.native(path.resolve(directory, '../..'));
@@ -61,6 +60,7 @@ function resolveSafe(relativePath, mustExist = true) {
   return abs;
 }
 
+const { Client } = createRequire(resolveSafe('apps/server/package.json'))('pg');
 const pgBin = hosted ? '/usr/lib/postgresql/16/bin' : resolveSafe(pgBinArg);
 const pgExe = (name) => {
   const abs = path.join(pgBin, name + (process.platform === 'win32' ? '.exe' : ''));
@@ -87,7 +87,7 @@ const dataDir = path.join(runDir, 'cluster');
 const mediaRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kusuma-ci-media-'));
 const passFile = path.join(runDir, 'initpw.tmp');
 const pgLog = path.join(runDir, 'postgres.log');
-const port = 18645;
+const port = 55432;
 const dbName = 'mas_v4_sl2_test_ci_integrasi';
 const pgPassword = randomBytes(24).toString('base64url');
 const rolePasswords = {
