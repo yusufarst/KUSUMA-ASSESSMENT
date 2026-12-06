@@ -133,6 +133,7 @@ async function spawnWorker({ appPort = 0, pgPort, db, runtimePassword, mediaDir 
       MAS_TRUST_PROXY_HOPS: '1',
       MAS_MEDIA_ROOT: mediaDir,
       MAS_MEDIA_DELIVERY: 'node-stream',
+      MAS_MEDIA_MIN_FREE_MB: '64',
       SL10_WORKSPACE: root,
     };
     const child = spawn(process.execPath, [resolveSafe('scripts/ci/sl10-rc6-r2-worker.mjs')], {
@@ -392,6 +393,11 @@ try {
        ($2, 'QF1', 1, 'PG', '<p>Soal mapel terlarang BIN</p>', 'A', 'B', 'C', 'D', 'A', 10, 'AKTIF');`,
     [PKG_MAIN, PKG_FORBID]
   );
+  await migrator.query(
+    `INSERT INTO public.school_settings (key, value, description)
+     VALUES ('exam_media_storage_enabled', 'true', 'SL10-RC6-R2 synthetic CI smoke')
+     ON CONFLICT (key) DO UPDATE SET value = 'true';`
+  );
   await migrator.query('COMMIT');
 
   // Verify strengthened Authoritative Continuity Guard WITHOUT 20-minute window loophole!
@@ -519,8 +525,9 @@ try {
       base64: syntheticPngBytes('Q1').toString('base64'),
     }),
   });
-  assert.equal([200, 201].includes(upRes.status), true, `Expected media upload 200/201, got ${upRes.status}`);
-  const mediaKey = (await upRes.json())?.key;
+  const upText = await upRes.text();
+  assert.equal([200, 201].includes(upRes.status), true, `Expected media upload 200/201, got ${upRes.status}: ${upText.slice(0, 240)}`);
+  const mediaKey = JSON.parse(upText)?.key;
   assert.ok(mediaKey);
   await migrator.query('UPDATE public.questions SET media_keys = jsonb_build_array($1::text) WHERE paket_id = $2 AND id_soal = $3;', [mediaKey, PKG_MAIN, 'Q1']);
 
@@ -612,7 +619,7 @@ try {
   completed = true;
 } catch (error) {
   failureDetail = {
-    message: String(error?.message ?? error).replace(/\s+/g, ' ').slice(0, 320),
+    message: String(error?.message ?? error).replace(/\s+/g, ' ').slice(0, 500),
     completed,
   };
   console.error(JSON.stringify(failureDetail));

@@ -891,7 +891,30 @@ export async function runRealAppScenarioSuite(cfg) {
           expectStatus: [401, 403, 409],
         });
         details.oldRefreshReplayStatus = replay.status;
-        if (!replay.ok) { integrity.unauthorizedOperations += 1; markFail(); }
+        if (!replay.ok) {
+          integrity.unauthorizedOperations += 1;
+          markFail();
+        } else {
+          const revMe = await http('GET', '/api/auth/me', {
+            token: st.token,
+            headers: st.ipHdr,
+            expectStatus: [200, 401],
+          });
+          details.postReplayRevokedMeStatus = revMe.status;
+          if (revMe.status === 401) {
+            const reLogin = await http('POST', '/api/auth/login', {
+              headers: st.ipHdr,
+              body: { identifier: st.id, password: st.password, role_hint: 'SISWA', client_type: 'WEB_BROWSER', device_id: st.deviceId },
+              expectStatus: 200,
+            });
+            if (!reLogin.ok || !reLogin.json?.accessToken) markFail();
+            else {
+              st.token = reLogin.json.accessToken;
+              st.refreshToken = reLogin.json.refreshToken || null;
+              details.postReplayReLoginStatus = reLogin.status;
+            }
+          }
+        }
       }
     });
   });
