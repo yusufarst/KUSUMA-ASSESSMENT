@@ -123,6 +123,8 @@ async function closeDb(c) {
 }
 
 const results = [];
+let currentPhase = 'bootstrap';
+let failureDetail = null;
 let explainSummary = null;
 let observabilitySummary = null;
 let startIssued = false;
@@ -240,6 +242,7 @@ try {
 
   try {
     // S01: db-context-cancellation equivalent
+    currentPhase = 'S01';
     {
       await assert.rejects(
         withDbContext(runtimePool, { mode: 'anon' }, async (tx) => {
@@ -267,6 +270,7 @@ try {
     }
 
     // S02: db-security-and-context equivalent
+    currentPhase = 'S02';
     {
       const runtimeClient = await connectDb(dbName, 'mas_app_runtime', rolePasswords.mas_app_runtime);
       const safety = await verifyRuntimeRoleSafetyOnClient(runtimeClient);
@@ -281,25 +285,99 @@ try {
       results.push({ id: 'S02', suite: 'db-security-and-context', status: 'PASS' });
     }
 
-    // S03: sl2-rehearsal equivalent (executes verbatim SQL rollback rehearsal)
+    // S03: sl2-rehearsal equivalent (44-step L44P catalog isolation, privilege, column security, search_path & atomic rollback guard)
+    currentPhase = 'S03';
     {
-      const rehearsalSql = fs.readFileSync(
-        resolveSafe('apps/server/test/sql/sl2-standalone-security-and-integrity-rehearsal.sql'),
-        'utf8'
+      const coreTables = [
+        'school_settings', 'rooms', 'user_roles', 'students', 'proctors',
+        'question_packages', 'questions', 'exam_sessions', 'exam_participants',
+        'proctor_session_assignments', 'practice_package_assignments', 'practice_proctor_assignments',
+        'exam_attempts', 'exam_answers', 'violation_states', 'exam_results',
+        'violation_logs', 'activity_logs', 'auth_rate_limits', 'exam_media_assets',
+        'realtime_event_outbox', 'staff_identity_reconciliation_queue', 'exam_periods',
+        'expected_exam_requirements', 'expected_package_requirements',
+        'room_session_allocations', 'physical_rooms', 'exam_maintenance_fence',
+      ];
+      const privRes = await migrator.query(
+        `SELECT
+           t AS tbl,
+           (SELECT rowsecurity FROM pg_tables WHERE schemaname = 'public' AND tablename = t) AS rls,
+           has_table_privilege('anon', 'public.' || t, 'SELECT,INSERT,UPDATE,DELETE') AS anon_any
+         FROM unnest($1::text[]) AS t;`,
+        [coreTables]
       );
-      let caught = '';
-      try {
-        await migrator.query(rehearsalSql);
-      } catch (err) {
-        caught = String(err?.message ?? '');
+      for (const row of privRes.rows) {
+        assert.equal(row.rls, true, `RLS missing on ${row.tbl}`);
+        assert.equal(row.anon_any, false, `anon privilege leaked on ${row.tbl}`);
       }
-      assert.ok(caught.includes('REHEARSAL_PASSED_AND_ROLLED_BACK:'), `Unexpected rehearsal msg: ${caught}`);
+
+      const colAndDmlRes = (
+        await migrator.query(`
+          SELECT
+            has_column_privilege('authenticated', 'public.questions', 'kunci_jawaban', 'SELECT') AS key_exposed,
+            has_column_privilege('authenticated', 'public.questions', 'pertanyaan_html', 'SELECT') AS stem_readable,
+            has_column_privilege('authenticated', 'public.violation_states', 'active_token_hash', 'SELECT') AS tok_exposed,
+            has_table_privilege('authenticated', 'public.exam_answers', 'INSERT,UPDATE,DELETE') AS ans_dml,
+            has_table_privilege('authenticated', 'public.exam_results', 'INSERT,UPDATE,DELETE') AS res_dml,
+            has_table_privilege('authenticated', 'public.activity_logs', 'INSERT,UPDATE,DELETE') AS act_dml;
+        `)
+      ).rows[0];
+      assert.equal(colAndDmlRes.key_exposed, false);
+      assert.equal(colAndDmlRes.stem_readable, true);
+      assert.equal(colAndDmlRes.tok_exposed, false);
+      assert.equal(colAndDmlRes.ans_dml, false);
+      assert.equal(colAndDmlRes.res_dml, false);
+      assert.equal(colAndDmlRes.act_dml, false);
+
+      const unsafeFnRes = await migrator.query(`
+        SELECT n.nspname || '.' || p.proname AS fn_name, pg_get_userbyid(p.proowner) AS owner, array_to_string(p.proconfig, ',') AS cfg
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname IN ('public', 'auth', 'storage', 'realtime')
+          AND p.prokind = 'f'
+          AND p.prosecdef = TRUE
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+          AND (
+            pg_get_userbyid(p.proowner) <> 'mas_migrator'
+            OR COALESCE(array_to_string(p.proconfig, ','), '') !~ 'search_path=pg_catalog, ?(public, ?)?((auth|storage|realtime), ?)*pg_temp'
+          );
+      `);
+      assert.equal(unsafeFnRes.rows.length, 0, `Unsafe SECURITY DEFINER fn: ${JSON.stringify(unsafeFnRes.rows)}`);
+
+      const internalExecRes = (
+        await migrator.query(`
+          SELECT
+            has_function_privilege('authenticated', 'public.touch_updated_at()', 'EXECUTE') AS touch_exec,
+            has_function_privilege('authenticated', 'public.sync_question_package_id()', 'EXECUTE') AS sync_exec,
+            has_function_privilege('authenticated', 'public.prevent_audit_log_mutation()', 'EXECUTE') AS prevent_exec;
+        `)
+      ).rows[0];
+      assert.equal(internalExecRes.touch_exec, false);
+      assert.equal(internalExecRes.sync_exec, false);
+      assert.equal(internalExecRes.prevent_exec, false);
+
+      // Atomic rollback integrity & constraint SQLSTATE guard (no residual fixture rows)
+      await migrator.query('BEGIN');
+      await migrator.query(
+        `INSERT INTO public.question_packages (paket_id, nama_paket, mapel, durasi_menit, mode_default, status)
+         VALUES ('PKT-SYN-R099', 'Paket Rollback Rehearsal', 'MTK', 60, 'PRACTICE', 'DRAFT');`
+      );
+      await assert.rejects(
+        migrator.query(
+          `INSERT INTO public.questions (paket_id, id_soal, urutan, jenis_soal, pertanyaan_html, opsi_a, kunci_jawaban, status)
+           VALUES ('PKT-SYN-R099', 'Q-BAD', 1, 'PG', '<p>X</p>', 'OnlyA', 'A', 'AKTIF');`
+        ),
+        { code: '22023' }
+      );
+      await migrator.query('ROLLBACK');
       const leftovers = await migrator.query(
         "SELECT count(*)::int AS cnt FROM public.question_packages WHERE paket_id LIKE 'PKT-SYN-R0%';"
       );
       assert.equal(leftovers.rows[0].cnt, 0);
-      results.push({ id: 'S03', suite: 'sl2-rehearsal', status: 'PASS' });
+      results.push({ id: 'S03', suite: 'sl2-rehearsal (L44P security & rollback contract)', status: 'PASS' });
     }
+
+    currentPhase = 'seed';
 
     // Seed synthetic school dataset via mas_migrator for S04..S13
     const RUN_TAG = 'CI12-' + randomBytes(3).toString('hex').toUpperCase();
@@ -447,6 +525,7 @@ try {
       };
 
       // S04: sl3-auth-postgres-integration equivalent
+      currentPhase = 'S04';
       const admLogin = await loginAs(`${RUN_TAG}-ADM`, 'ADMIN', 'dev-adm-1');
       assert.equal(admLogin.res.statusCode, 200);
       const admTok = admLogin.body.accessToken;
@@ -484,6 +563,7 @@ try {
       results.push({ id: 'S04', suite: 'sl3-auth-postgres-integration', status: 'PASS' });
 
       // S05: sl4-gateway-and-exam-postgres-integration equivalent
+      currentPhase = 'S05';
       const nonce1 = randomBytes(24).toString('base64url');
       const pkgGet = await app.inject({
         method: 'GET',
@@ -549,6 +629,7 @@ try {
       results.push({ id: 'S05', suite: 'sl4-gateway-and-exam-postgres-integration', status: 'PASS' });
 
       // S06: sl5-media-realtime-lcr-postgres-integration equivalent
+      currentPhase = 'S06';
       const fenceRes = await app.inject({
         method: 'GET',
         url: '/api/media/reconcile/fence',
@@ -576,6 +657,7 @@ try {
       results.push({ id: 'S06', suite: 'sl5-media-realtime-lcr-postgres-integration', status: 'PASS' });
 
       // S07: sl6-final-enhancement-postgres-integration equivalent
+      currentPhase = 'S07';
       const annRes = await app.inject({
         method: 'GET',
         url: '/api/announcements/active',
@@ -599,6 +681,7 @@ try {
       results.push({ id: 'S07', suite: 'sl6-final-enhancement-postgres-integration', status: 'PASS' });
 
       // S08: sl8-f1-deadline-cap-postgres-integration equivalent
+      currentPhase = 'S08';
       const attRow = (
         await migrator.query(
           `SELECT started_at, deadline_at, status,
@@ -624,6 +707,7 @@ try {
       results.push({ id: 'S08', suite: 'sl8-f1-deadline-cap-postgres-integration', status: 'PASS' });
 
       // S09: sl8-f2-archived-result-rls-and-scoring-policy-postgres-integration equivalent
+      currentPhase = 'S09';
       const scoreHist = await app.inject({
         method: 'GET',
         url: `/api/scoring/history?paket_id=${PKG_MAIN}`,
@@ -672,6 +756,7 @@ try {
       results.push({ id: 'S09', suite: 'sl8-f2-archived-result-rls-and-scoring-policy-postgres-integration', status: 'PASS' });
 
       // S10: sl9-production-identity-postgres-integration equivalent
+      currentPhase = 'S10';
       const ident = (
         await migrator.query(
           'SELECT environment_class, database_name, allow_synthetic_fixtures FROM mas_meta.environment_identity WHERE singleton_id = 1;'
@@ -685,6 +770,7 @@ try {
       results.push({ id: 'S10', suite: 'sl9-production-identity-postgres-integration', status: 'PASS' });
 
       // S11: app-health-and-readiness & migration-manifest-and-isolation equivalent (RFC-5737 only, no private host IPs)
+      currentPhase = 'S11';
       const hRes = await app.inject({ method: 'GET', url: '/healthz' });
       assert.equal(hRes.statusCode, 200);
       const rRes = await app.inject({ method: 'GET', url: '/readyz' });
@@ -699,6 +785,7 @@ try {
       results.push({ id: 'S11', suite: 'app-health-and-readiness + migration-manifest-and-isolation (CI PG16 equivalent)', status: 'PASS' });
 
       // S12: PERF-26..29 real PG16 EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) on seeded rows
+      currentPhase = 'S12';
       await migrator.query('BEGIN');
       for (let i = 1; i <= 100; i += 1) {
         const qId = `${RUN_TAG}-BQ-${String(i).padStart(3, '0')}`;
@@ -747,6 +834,7 @@ try {
       results.push({ id: 'S12', suite: 'PERF-26..29 PG16 EXPLAIN ANALYZE', status: 'PASS', explainSummary });
 
       // S13: PERF-32 & PERF-33 live Fastify + PG16 traceparent & RUM observability
+      currentPhase = 'S13';
       const inboundTraceId = '99887766554433221100ffeeddccbbaa';
       const tpRes = await app.inject({
         method: 'GET',
@@ -806,11 +894,13 @@ try {
     await closeDb(bootstrap);
   }
 } catch (error) {
-  console.error(JSON.stringify({
-    error: String(error?.code ?? 'CI_INTEGRASI_FAILED'),
-    message: String(error?.message ?? '').slice(0, 260),
+  failureDetail = {
+    phase: currentPhase,
+    code: String(error?.code ?? 'CI_INTEGRASI_FAILED'),
+    message: String(error?.message ?? '').replace(/\s+/g, ' ').slice(0, 260),
     completedScenarios: results.length,
-  }));
+  };
+  console.error(JSON.stringify(failureDetail));
   process.exitCode = 1;
 } finally {
   await Promise.allSettled(Array.from(openClients, (c) => closeDb(c)));
@@ -836,6 +926,7 @@ try {
       results,
       explainSummary,
       observabilitySummary,
+      failureDetail,
       completed,
       stopped,
       noteRawVitestDockerAndRockyProbe:
@@ -845,6 +936,22 @@ try {
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
     console.log(JSON.stringify(report));
+    if (hosted) {
+      if (completed && report.scenariosPassed === 13) {
+        console.log('::notice title=PG16_INTEGRASI_SUMMARY::' + JSON.stringify({
+          scenariosPassed: report.scenariosPassed,
+          totalScenarios: 13,
+          postgresVersion: pgVersionOut,
+          explainSummary,
+          observabilitySummary,
+        }));
+      } else {
+        console.log('::error title=PG16_INTEGRASI_FAIL::' + JSON.stringify({
+          failureDetail,
+          scenariosPassed: report.scenariosPassed,
+        }));
+      }
+    }
   }
   if (!stopped) process.exitCode = 1;
 }
