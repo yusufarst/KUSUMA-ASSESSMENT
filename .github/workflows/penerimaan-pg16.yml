@@ -43,6 +43,8 @@ jobs:
         run: node scripts/ci/uji-pg16-koordinasi.mjs
       - name: Verifikasi 12 integrasi backend PG16, EXPLAIN ANALYZE, dan PERF-32/33
         run: node scripts/ci/uji-integrasi-pg16-lengkap.mjs
+      - name: Verifikasi smoke aplikasi nyata SL10-RC6-R2 (20 skenario PG16)
+        run: node scripts/ci/uji-sl10-rc6-r2-smoke-pg16.mjs
       - name: Simpan hasil yang disanitasi
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -57,5 +59,13 @@ jobs:
         with:
           name: hasil-integrasi-pg16-${{ github.sha }}
           path: bukti-integrasi-pg16.json
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Simpan hasil smoke aplikasi nyata SL10-RC6-R2
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hasil-sl10-rc6-r2-smoke-${{ github.sha }}
+          path: bukti-sl10-rc6-r2-smoke-pg16.json
           if-no-files-found: warn
           retention-days: 3
