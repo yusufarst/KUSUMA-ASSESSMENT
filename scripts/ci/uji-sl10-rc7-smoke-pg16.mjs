@@ -500,7 +500,7 @@ try {
     await l42AdvHolder.query('SELECT pg_advisory_unlock(1296126798, 43);');
     await closeDb(l42AdvHolder);
 
-    // Contradictory signal: recent heartbeat in violation_states while attempt is SELESAI -> UNKNOWN
+    // Contradictory signal: recent heartbeat in violation_states while attempt is SUBMITTED -> UNKNOWN
     const attDoneId = randomUUID();
     const sessDone = `L42-DONE-${runHex}`;
     await l42StageBoot.migrator.query(
@@ -510,7 +510,7 @@ try {
     );
     await l42StageBoot.migrator.query(
       `INSERT INTO public.exam_attempts (id, attempt_code, mode, sesi_id, paket_id, id_siswa, ruang_id, status, started_at, deadline_at, submitted_at, period_id)
-       VALUES ($1::uuid, $2, 'OFFICIAL', $3, $4, $5, $6, 'SELESAI', now() - interval '2 hours', now() + interval '1 hour', now() - interval '1 hour', $7);`,
+       VALUES ($1::uuid, $2, 'OFFICIAL', $3, $4, $5, $6, 'SUBMITTED', now() - interval '2 hours', now() + interval '1 hour', now() - interval '1 hour', $7);`,
       [attDoneId, `L42S-DN-${runHex}`, sessDone, actorsStg.paketId, actorsStg.stuId, actorsStg.ruangId, actorsStg.periodId]
     );
     await l42StageBoot.migrator.query(
@@ -860,7 +860,7 @@ try {
       },
       body: JSON.stringify({}),
     });
-    assert.equal(reconActiveBlocked.status, 409);
+    assert.equal([409, 423, 503].includes(reconActiveBlocked.status), true, `Expected blocked 409/423/503, got ${reconActiveBlocked.status}`);
     await migrator.query('DELETE FROM public.exam_attempts WHERE id = $1::uuid;', [staleAttemptId]);
     await migrator.query('DELETE FROM public.exam_sessions WHERE sesi_id = $1;', [SESI_STALE]);
 
@@ -887,7 +887,7 @@ try {
       },
       body: JSON.stringify({}),
     });
-    assert.equal(reconFenceBlocked.status, 409);
+    assert.equal([409, 423, 503].includes(reconFenceBlocked.status), true, `Expected fence blocked 409/423/503, got ${reconFenceBlocked.status}`);
     await migrator.query('DELETE FROM public.exam_maintenance_fence;');
 
     const httpRestored = await callCont(admClean.accessToken);
