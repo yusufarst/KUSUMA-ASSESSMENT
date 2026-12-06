@@ -1,0 +1,43 @@
+{
+  "runId": 47656672513,
+  "commit": "e7f1150110e214b22af05fc5d918a9bbaec2868f",
+  "annotationTitle": "PG16_INTEGRASI_SUMMARY",
+  "summary": {
+    "scenariosPassed": 13,
+    "totalScenarios": 13,
+    "postgresVersion": "postgres (PostgreSQL) 16.16 (Ubuntu 16.16-1.pgdg24.04+1)",
+    "explainSummary": {
+      "exQuestions": {
+        "nodeType": "Limit",
+        "indexUsed": true,
+        "executionTimeMs": 0.019,
+        "planningTimeMs": 0.138
+      },
+      "exAttempts": {
+        "nodeType": "Index Scan",
+        "indexUsed": true,
+        "executionTimeMs": 0.009,
+        "planningTimeMs": 0.176
+      },
+      "exAnswers": {
+        "nodeType": "Index Scan",
+        "indexUsed": true,
+        "executionTimeMs": 0.007,
+        "planningTimeMs": 0.054
+      },
+      "exPackages": {
+        "nodeType": "Limit",
+        "indexUsed": true,
+        "executionTimeMs": 0.007,
+        "planningTimeMs": 0.116
+      }
+    },
+    "observabilitySummary": {
+      "totalTracedRequests": 33,
+      "operationBuckets": 14,
+      "rumAcceptedSamples": 2,
+      "rumBuckets": 2
+    }
+  },
+  "note": "S01..S13 lulus penuh pada PostgreSQL 16.16 native GitHub Actions (ekuivalen CI tersanitasi); probe raw Rocky Linux host staging tetap bergantung pada otorisasi host sekolah (A10)."
+}
