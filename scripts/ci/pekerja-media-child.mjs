@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import pg from 'pg';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildApp } from '../../apps/server/dist/app.js';
 import { validateEnv } from '../../apps/server/dist/config/env.js';
 import { LocalMediaStore, defaultMediaFsOps } from '../../apps/server/dist/media/localStore.js';
 
-const { Pool } = pg;
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const { Pool } = createRequire(path.join(repoRoot, 'apps/server/package.json'))('pg');
 
 const init = await new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error('CHILD_INIT_TIMEOUT')), 15_000);
