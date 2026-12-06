@@ -1,13 +1,20 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { confirmedStaffHandler } from '@/lib/acx/acxClient';
-import { BookOpen, Copy, FileText, ListChecks, Lock, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { BookmarkPlus, BookOpen, Copy, FileText, ListChecks, Lock, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { PackageCompletenessDialog, PackageDuplicateDialog } from '@/components/admin/PackageToolsDialogs';
 import {
   AdminBulkActionBar,
   AdminFeedbackBanner,
+  AdminPaginationBar,
   LiveRefreshButton,
   TableActionGroup,
 } from '@/components/admin/AdminSharedHelpers';
+import {
+  type PackageStructuralTemplate,
+  deleteCustomPackageTemplate,
+  listAvailablePackageTemplates,
+  saveCustomPackageTemplate,
+} from '@/lib/packageTemplates';
 import { useTableSelectionState } from '@/lib/useTableSelectionState';
 import { useSessionFilterState } from '@/hooks/useSessionFilterState';
 import { AdminSmartImportDialog } from '@/components/admin/AdminSmartImportDialog';
@@ -98,6 +105,22 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
     (v: 'ALL' | 'X' | 'XI' | 'XII') => updateFilters({ gradeFilter: v }),
     [updateFilters]
   );
+  const templateScope = teacherMode?.staffId || 'admin';
+  const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
+  const [page, setPage] = useState(1);
+  const [availableTemplates, setAvailableTemplates] = useState<PackageStructuralTemplate[]>(() =>
+    listAvailablePackageTemplates(templateScope)
+  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [templateSaveName, setTemplateSaveName] = useState('');
+  const templateSelectField = useId();
+  const templateNameField = useId();
+  const pageSizeField = useId();
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, gradeFilter, mapelFilter, pageSize]);
+
   const setMapelFilter = useCallback((v: string) => updateFilters({ mapelFilter: v }), [updateFilters]);
   const selection = useTableSelectionState(`${search}|${statusFilter}|${gradeFilter}|${mapelFilter}`);
   const [bulkStatusConfirm, setBulkStatusConfirm] = useState<'AKTIF' | 'DRAFT' | 'NONAKTIF' | null>(null);
@@ -110,6 +133,10 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
+
+  useEffect(() => {
+    setAvailableTemplates(listAvailablePackageTemplates(templateScope));
+  }, [templateScope, modalOpen]);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [editingMeta, setEditingMeta] = useState<AdminQuestionPackageRecord | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<AdminQuestionPackageRecord | null>(null);
@@ -355,6 +382,63 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
     statusFilter === 'ALL'
       ? gradeScopedPackages
       : gradeScopedPackages.filter((p) => p.status === statusFilter);
+  const totalPages = Math.max(1, Math.ceil(displayedPackages.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedPackages = useMemo(
+    () => displayedPackages.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [displayedPackages, safePage, pageSize]
+  );
+
+  const selectedTemplateObj = useMemo(
+    () => availableTemplates.find((t) => t.id === selectedTemplateId) ?? null,
+    [availableTemplates, selectedTemplateId]
+  );
+
+  const handleApplyTemplate = (templateId: string) => {
+    setSelectedTemplateId(templateId);
+    const tpl = availableTemplates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    setFDurasi(String(tpl.durasi_menit));
+    setFModeDefault(tpl.mode_default);
+    setFShowScore(tpl.show_score_after_submit);
+    setFAllowPracticeReview(tpl.mode_default === 'OFFICIAL' ? false : tpl.allow_practice_review);
+    setFGrade(tpl.grade);
+    setFSemester(tpl.semester);
+    setFExamType(tpl.exam_type);
+    setFVariant(tpl.package_variant);
+  };
+
+  const handleSaveTemplateFromForm = () => {
+    const cleanName =
+      templateSaveName.trim() ||
+      `${fExamType.trim() || 'ASAS'} ${fVariant.trim() || 'UTAMA'} (${Number(fDurasi) || 90}m)`;
+    const saved = saveCustomPackageTemplate(
+      {
+        name: cleanName,
+        durasi_menit: Math.max(1, Math.min(600, Number(fDurasi) || 90)),
+        mode_default: fModeDefault,
+        show_score_after_submit: fShowScore,
+        allow_practice_review: fModeDefault === 'OFFICIAL' ? false : fAllowPracticeReview,
+        grade: fGrade,
+        semester: fSemester,
+        exam_type: fExamType.trim() || 'ASAS',
+        package_variant: fVariant.trim() || 'UTAMA',
+      },
+      templateScope
+    );
+    if (saved) {
+      setAvailableTemplates(listAvailablePackageTemplates(templateScope));
+      setSelectedTemplateId(saved.id);
+      setTemplateSaveName('');
+    }
+  };
+
+  const handleDeleteCustomTemplate = () => {
+    if (!selectedTemplateObj || selectedTemplateObj.source !== 'CUSTOM') return;
+    deleteCustomPackageTemplate(selectedTemplateObj.id, templateScope);
+    setAvailableTemplates(listAvailablePackageTemplates(templateScope));
+    setSelectedTemplateId('');
+  };
 
   return (
     <div className="space-y-4">
@@ -507,8 +591,8 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
           <>
             <AdminBulkActionBar
               selectedCount={selection.selectedKeys.size}
-              pageSelectedCount={displayedPackages.filter((p) => selection.selectedKeys.has(p.paket_id)).length}
-              pageTotalCount={displayedPackages.length}
+              pageSelectedCount={paginatedPackages.filter((p) => selection.selectedKeys.has(p.paket_id)).length}
+              pageTotalCount={paginatedPackages.length}
               totalFilteredCount={displayedPackages.length}
               allFilteredMode={selection.allFilteredMode}
               onClearSelection={selection.clearSelection}
@@ -544,7 +628,9 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
             </AdminBulkActionBar>
             <ResponsiveDataTable
               caption="Katalog metadata paket soal ujian dan latihan"
-              rows={displayedPackages}
+              rows={paginatedPackages}
+              rowNumberOffset={(safePage - 1) * pageSize}
+              isPaginatedSubset={displayedPackages.length > paginatedPackages.length}
               getRowKey={(p) => p.paket_id}
               selection={{
                 selectedKeys: selection.selectedKeys,
@@ -684,6 +770,30 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
               },
             ]}
           />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-4 py-2 text-xs sm:px-5">
+            <label htmlFor={pageSizeField} className="flex items-center gap-2 text-[var(--fg-secondary)]">
+              <span>Baris per halaman:</span>
+              <Select
+                id={pageSizeField}
+                aria-label="Jumlah paket per halaman"
+                value={String(pageSize)}
+                onChange={(e) => setPageSize((Number(e.target.value) as 25 | 50 | 100) || 25)}
+                className="h-8 w-20 text-xs"
+              >
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </Select>
+            </label>
+          </div>
+          <AdminPaginationBar
+            page={safePage}
+            totalPages={totalPages}
+            totalCount={displayedPackages.length}
+            itemLabel="paket soal"
+            loading={loading}
+            onPageChange={setPage}
+          />
           </>
         )}
       </Card>
@@ -715,6 +825,66 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
         }
       >
         <form onSubmit={confirmedStaffHandler({ kind: modalMode === 'create' ? 'CREATE' : 'EDIT', action: modalMode === 'create' ? 'Simpan paket soal baru' : 'Simpan perubahan paket soal', target: fNamaPaket.trim() || fPaketId.trim() || 'Paket soal' }, handleSavePackage)} className="space-y-3.5">
+          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label htmlFor={templateSelectField} className="text-xs font-semibold">
+                Templat Struktur Paket Soal
+              </Label>
+              {selectedTemplateObj && (
+                <span className="text-[11px] text-[var(--fg-muted)]">
+                  {selectedTemplateObj.description}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                id={templateSelectField}
+                aria-label="Pilih templat struktur paket soal"
+                value={selectedTemplateId}
+                onChange={(e) => handleApplyTemplate(e.target.value)}
+                className="min-w-0 flex-1 text-xs"
+              >
+                <option value="">-- Terapkan templat bawaan / tersimpan (opsional) --</option>
+                {availableTemplates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.source === 'CUSTOM' ? `[Tersimpan] ${tpl.name}` : tpl.name}
+                  </option>
+                ))}
+              </Select>
+              {selectedTemplateObj?.source === 'CUSTOM' && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={handleDeleteCustomTemplate}
+                  aria-label="Hapus templat tersimpan ini"
+                  className="text-[var(--status-danger)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Hapus Templat</span>
+                </Button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+              <Input
+                id={templateNameField}
+                aria-label="Nama templat paket baru"
+                placeholder="Nama templat baru jika ingin menyimpan setelan saat ini..."
+                value={templateSaveName}
+                onChange={(e) => setTemplateSaveName(e.target.value)}
+                className="h-8 text-xs"
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={handleSaveTemplateFromForm}
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Simpan Sebagai Templat</span>
+              </Button>
+            </div>
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <Label htmlFor={fPaketIdField}>

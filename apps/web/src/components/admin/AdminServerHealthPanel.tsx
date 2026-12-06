@@ -18,6 +18,10 @@ import {
   type AdminServerHealthPayload,
   type MediaMaintenanceFenceStatus,
 } from '@/lib/adminApi';
+import {
+  type AdminObservabilityPayload,
+  fetchAdminObservability,
+} from '@/lib/l41Api';
 
 export interface AdminServerHealthPanelProps {
   accessToken: string;
@@ -77,10 +81,31 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
   const [recoverDialogError, setRecoverDialogError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<{ title: string; hint: string } | null>(null);
+  const [obsData, setObsData] = useState<AdminObservabilityPayload | null>(null);
+  const [obsLoading, setObsLoading] = useState(false);
+  const [obsError, setObsError] = useState<string | null>(null);
+  const obsInflightRef = useRef(false);
   const fenceFormId = useId();
 
   const tokenRef = useRef(accessToken);
   tokenRef.current = accessToken;
+
+  const loadObservability = useCallback(async () => {
+    if (obsInflightRef.current) return;
+    obsInflightRef.current = true;
+    setObsLoading(true);
+    setObsError(null);
+    try {
+      const next = await fetchAdminObservability(tokenRef.current);
+      setObsData(next);
+    } catch (err) {
+      const info = extractAdminErrorInfo(err);
+      setObsError(info.title);
+    } finally {
+      obsInflightRef.current = false;
+      setObsLoading(false);
+    }
+  }, []);
   const loadHealth = useCallback(
     async (refresh = false) => {
       setLoading(true);
@@ -448,6 +473,105 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
                   </div>
                 </div>
               )}
+            </details>
+
+            <details
+              className="rounded-lg border border-[var(--border-subtle)] p-3.5 text-xs space-y-2.5"
+              onToggle={(e) => {
+                if ((e.currentTarget as HTMLDetailsElement).open && !obsData && !obsInflightRef.current) {
+                  void loadObservability();
+                }
+              }}
+            >
+              <summary
+                className="cursor-pointer font-semibold"
+                onClick={(e) => {
+                  const parentDetails = (e.currentTarget as HTMLElement).parentElement as HTMLDetailsElement | null;
+                  if (parentDetails && !parentDetails.open && !obsData && !obsInflightRef.current) {
+                    void loadObservability();
+                  }
+                }}
+              >
+                Observabilitas &amp; RUM Lokal
+              </summary>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="text-[11px] text-[var(--fg-muted)]">
+                  Ringkasan agregat pelacakan W3C <code className="font-mono">traceparent</code> dan telemetri RUM lokal bebas PII (retensi 24 jam).
+                </p>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={obsLoading}
+                  onClick={() => void loadObservability()}
+                >
+                  {obsLoading ? 'Memuat...' : 'Muat Ulang Observabilitas'}
+                </Button>
+              </div>
+              {obsError ? (
+                <Alert variant="danger" title="Gagal memuat observabilitas lokal">
+                  {obsError}
+                </Alert>
+              ) : obsLoading && !obsData ? (
+                <p className="text-[var(--fg-muted)]">Mengambil ringkasan pelacakan &amp; RUM lokal...</p>
+              ) : obsData ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2">
+                      <p className="font-semibold text-[var(--fg-primary)]">Pelacakan Operasi</p>
+                      <p className="mt-0.5 tabular-nums text-[11px] text-[var(--fg-secondary)]">
+                        {obsData.tracing.totalRecordedCount} permintaan tercatat · {obsData.tracing.operations.length} rute
+                      </p>
+                    </div>
+                    <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2">
+                      <p className="font-semibold text-[var(--fg-primary)]">Sampel RUM Lokal</p>
+                      <p className="mt-0.5 tabular-nums text-[11px] text-[var(--fg-secondary)]">
+                        {obsData.rum.totalAcceptedSamples} sampel ({obsData.rum.activeBuckets} kelompok rute) · retensi {obsData.rum.retentionHours} jam
+                      </p>
+                    </div>
+                    <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2">
+                      <p className="font-semibold text-[var(--fg-primary)]">Ringkasan Vitals p75</p>
+                      <p className="mt-0.5 tabular-nums text-[11px] text-[var(--fg-secondary)]">
+                        LCP {obsData.rum.overall.lcpP75Ms ?? '-'} ms · CLS {obsData.rum.overall.clsP75 ?? '-'} · INP {obsData.rum.overall.inpP75Ms ?? '-'} ms
+                      </p>
+                    </div>
+                  </div>
+                  {obsData.tracing.operations.length > 0 && (
+                    <div className="space-y-1">
+                      <p className="font-semibold text-[var(--fg-primary)]">Operasi Teratas (p50 / p95)</p>
+                      <ul className="divide-y divide-[var(--border-subtle)] rounded border border-[var(--border-subtle)]">
+                        {obsData.tracing.operations.slice(0, 6).map((op) => (
+                          <li key={op.operation} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 tabular-nums">
+                            <span className="font-mono text-[11px] text-[var(--fg-primary)]">{op.operation}</span>
+                            <span className="text-[11px] text-[var(--fg-secondary)]">
+                              {op.count}× · p50 {op.p50Ms} ms · p95 {op.p95Ms} ms · galat {op.errorCount}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {obsData.rum.buckets.length === 0 ? (
+                    <p className="text-[11px] text-[var(--fg-muted)]">Belum ada sampel RUM lokal terkumpul pada jendela retensi aktif.</p>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="font-semibold text-[var(--fg-primary)]">Rincian RUM per Rute</p>
+                      <ul className="divide-y divide-[var(--border-subtle)] rounded border border-[var(--border-subtle)]">
+                        {obsData.rum.buckets.slice(0, 6).map((bucket) => (
+                          <li key={`${bucket.route}-${bucket.deviceClass}`} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 tabular-nums">
+                            <span className="font-mono text-[11px] text-[var(--fg-primary)]">
+                              {bucket.route} ({bucket.deviceClass})
+                            </span>
+                            <span className="text-[11px] text-[var(--fg-secondary)]">
+                              {bucket.samples} sampel · LCP {bucket.lcpP75Ms ?? '-'} ms · CLS {bucket.clsP75 ?? '-'} · TTFB {bucket.ttfbP75Ms ?? '-'} ms
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </details>
           </div>
         ) : null}

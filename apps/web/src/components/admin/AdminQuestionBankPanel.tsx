@@ -21,6 +21,7 @@ import { DuplicateQuestionsDialog } from '@/components/admin/DuplicateQuestionsD
 import {
   AdminBulkActionBar,
   AdminFeedbackBanner,
+  AdminPaginationBar,
   TableActionGroup,
 } from '@/components/admin/AdminSharedHelpers';
 import { useTableSelectionState } from '@/lib/useTableSelectionState';
@@ -135,6 +136,9 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   const typeFieldId = useId();
   const statusFieldId = useId();
   const previewScriptId = useId();
+  const pageSizeFieldId = useId();
+  const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
+  const [page, setPage] = useState(1);
   const requestSequence = useRef(0);
   const requestScope = useMemo(() => ({ accessToken, paketId, isTeacherMode }), [accessToken, paketId, isTeacherMode]);
   const activeRequestScope = useRef<typeof requestScope | null>(null);
@@ -199,6 +203,17 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
       return !appliedQuery || searchableTextById.get(item.id)?.some(text => text.includes(appliedQuery));
     });
   }, [questions, appliedQuery, searchableTextById, typeFilter, statusFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [paketId, appliedQuery, typeFilter, statusFilter, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredQuestions.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedQuestions = useMemo(
+    () => filteredQuestions.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredQuestions, safePage, pageSize]
+  );
 
   const maxUrutan = useMemo(
     () => questions.reduce((max, item) => Math.max(max, item.urutan), 0),
@@ -606,9 +621,9 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
             <AdminBulkActionBar
               selectedCount={selection.selectedKeys.size}
               pageSelectedCount={
-                filteredQuestions.filter((q) => selection.selectedKeys.has(q.id)).length
+                paginatedQuestions.filter((q) => selection.selectedKeys.has(q.id)).length
               }
-              pageTotalCount={filteredQuestions.length}
+              pageTotalCount={paginatedQuestions.length}
               totalFilteredCount={filteredQuestions.length}
               allFilteredMode={selection.allFilteredMode}
               onClearSelection={selection.clearSelection}
@@ -635,7 +650,9 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
             </AdminBulkActionBar>
             <ResponsiveDataTable
               caption={`Daftar butir soal pada paket ${paketId}`}
-              rows={filteredQuestions}
+              rows={paginatedQuestions}
+              rowNumberOffset={(safePage - 1) * pageSize}
+              isPaginatedSubset={filteredQuestions.length > paginatedQuestions.length}
               getRowKey={(q) => q.id}
               selection={{
                 selectedKeys: selection.selectedKeys,
@@ -800,6 +817,30 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 ),
               },
             ]}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-4 py-2 text-xs sm:px-5">
+            <label htmlFor={pageSizeFieldId} className="flex items-center gap-2 text-[var(--fg-secondary)]">
+              <span>Baris per halaman:</span>
+              <Select
+                id={pageSizeFieldId}
+                aria-label="Jumlah butir soal per halaman"
+                value={String(pageSize)}
+                onChange={(e) => setPageSize((Number(e.target.value) as 25 | 50 | 100) || 25)}
+                className="h-8 w-20 text-xs"
+              >
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </Select>
+            </label>
+          </div>
+          <AdminPaginationBar
+            page={safePage}
+            totalPages={totalPages}
+            totalCount={filteredQuestions.length}
+            itemLabel="butir soal"
+            loading={loading}
+            onPageChange={setPage}
           />
           </>
         )}

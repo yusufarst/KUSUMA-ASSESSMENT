@@ -5,6 +5,7 @@ import { AcxConfirmationHost } from '@/components/patterns/AcxConfirmationHost';
 import { LiveAnnouncerProvider } from '@/components/patterns/LiveAnnouncer';
 import { PageHeaderWithContext } from '@/components/patterns/PageHeaderWithContext';
 import { AuthProvider, useAuth } from '@/features/auth/AuthContext';
+import { type RumRoleLabel, useLocalRumObserver } from '@/lib/localRum';
 import { I18nProvider } from '@/i18n/I18nContext';
 import { ThemeProvider } from '@/lib/theme';
 import { AccessDeniedPage } from '@/pages/AccessDeniedPage';
@@ -508,9 +509,27 @@ export const AppProviders: React.FC<{ children: React.ReactNode }> = ({ children
     </ThemeProvider>
 );
 
+function toRumRoleLabel(role: string | null | undefined): RumRoleLabel {
+  if (role === 'ADMIN' || role === 'GURU' || role === 'PENGAWAS' || role === 'SISWA') return role;
+  if (role === 'STUDENT_PORTAL') return 'SISWA';
+  return 'ANON';
+}
+
+const RumTelemetryObserver: React.FC = () => {
+  const { session } = useAuth();
+  const { pathname } = useLocation();
+  useLocalRumObserver({
+    pathname,
+    accessToken: session?.accessToken ?? null,
+    role: toRumRoleLabel(session?.role),
+  });
+  return null;
+};
+
 export const App: React.FC = () => (
   <AppProviders>
     <BrowserRouter>
+      <RumTelemetryObserver />
       <AppRoutes />
     </BrowserRouter>
   </AppProviders>

@@ -126,6 +126,86 @@ export async function fetchAdminServerHealth(
   return body as unknown as AdminServerHealthPayload;
 }
 
+export interface AdminObservabilityOperation {
+  operation: string;
+  count: number;
+  errorCount: number;
+  lastStatusCode: number;
+  avgMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
+  lastSeenAt: string;
+}
+
+export interface AdminObservabilityRumBucket {
+  route: string;
+  deviceClass: 'MOBILE' | 'TABLET' | 'DESKTOP';
+  samples: number;
+  lcpP75Ms: number | null;
+  clsP75: number | null;
+  inpP75Ms: number | null;
+  ttfbP75Ms: number | null;
+  apiP95P75Ms: number | null;
+  lastSeenAt: string;
+}
+
+export interface AdminObservabilityPayload {
+  ok: boolean;
+  serverNow: string;
+  tracing: {
+    enabled: boolean;
+    maxSpans: number;
+    retainedSpans: number;
+    maxOperations: number;
+    totalRecordedCount: number;
+    operations: AdminObservabilityOperation[];
+    recentSpans: Array<{
+      traceId: string;
+      spanId: string;
+      parentSpanId: string | null;
+      operation: string;
+      method: string;
+      statusCode: number;
+      durationMs: number;
+      recordedAt: string;
+    }>;
+  };
+  rum: {
+    enabled: boolean;
+    retentionHours: number;
+    maxBuckets: number;
+    maxSamplesPerBucket: number;
+    activeBuckets: number;
+    totalAcceptedSamples: number;
+    droppedByRateLimit: number;
+    overall: {
+      samples: number;
+      lcpP75Ms: number | null;
+      clsP75: number | null;
+      inpP75Ms: number | null;
+      ttfbP75Ms: number | null;
+    };
+    buckets: AdminObservabilityRumBucket[];
+  };
+}
+
+export async function fetchAdminObservability(
+  accessToken: string
+): Promise<AdminObservabilityPayload> {
+  const { res, refreshOutcome } = await fetchWithSingleFlightAuthRetry(accessToken, (bearer) =>
+    fetch(`${INSFORGE_PUBLIC_CONFIG.baseUrl}/api/admin/observability`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${bearer}` },
+      signal: AbortSignal.timeout(15_000),
+    })
+  );
+  const body = await decodeJsonSafe(res);
+  if (!res.ok) {
+    throwApiErrorFromResponse(res, body, refreshOutcome);
+  }
+  return body as unknown as AdminObservabilityPayload;
+}
+
 export async function triggerAdminMediaReconcile(
   accessToken: string
 ): Promise<Record<string, unknown>> {

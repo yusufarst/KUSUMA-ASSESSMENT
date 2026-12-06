@@ -17,6 +17,8 @@ import { LocalMediaStore } from './media/localStore.js';
 import { registerMediaRoutes } from './media/routes.js';
 import { registerAnnouncementRoutes } from './ops/announcementRoutes.js';
 import { registerOpsHealthRoutes } from './ops/healthRoutes.js';
+import { createOperationTracer, installOperationTracing } from './ops/tracing.js';
+import { registerOpsRumAndObservabilityRoutes } from './ops/rumRoutes.js';
 import { PgOutboxNotificationListener, RealtimeHub, type RealtimeHubOptions } from './realtime/hub.js';
 import { createVerifiedRealtimeFetcher, registerRealtimeRoutes } from './realtime/routes.js';
 
@@ -80,6 +82,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     requestIdHeader: 'x-request-id',
     genReqId: () => crypto.randomUUID(),
   });
+
+  const operationTracer = createOperationTracer();
+  installOperationTracing(app, operationTracer);
 
   app.addHook('onSend', async (request, reply) => {
     reply.header('X-Request-Id', request.id);
@@ -276,6 +281,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   registerScoringRoutes(app, { config, pool, authService });
   registerOpsHealthRoutes(app, { config, pool, authService, mediaStore, realtimeHub });
   registerAnnouncementRoutes(app, { config, pool, authService });
+  registerOpsRumAndObservabilityRoutes(app, { config, pool, authService, tracer: operationTracer });
 
   // preClose runs BEFORE Fastify closes the HTTP server: ending every SSE stream first lets server.close() finish
   // (onClose would run after server.close() has already started waiting for those long-lived connections).

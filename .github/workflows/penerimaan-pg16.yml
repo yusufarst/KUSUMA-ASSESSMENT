@@ -41,11 +41,21 @@ jobs:
           npm run build
       - name: Verifikasi klaster baru, migrasi, pekerja media lintas proses, kolektor dan pemulihan
         run: node scripts/ci/uji-pg16-koordinasi.mjs
+      - name: Verifikasi 12 integrasi backend PG16, EXPLAIN ANALYZE, dan PERF-32/33
+        run: node scripts/ci/uji-integrasi-pg16-lengkap.mjs
       - name: Simpan hasil yang disanitasi
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: hasil-pg16-${{ github.sha }}
           path: bukti-ci-pg16.json
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Simpan hasil integrasi lengkap yang disanitasi
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hasil-integrasi-pg16-${{ github.sha }}
+          path: bukti-integrasi-pg16.json
           if-no-files-found: warn
           retention-days: 3

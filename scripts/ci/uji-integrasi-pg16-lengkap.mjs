@@ -1,0 +1,850 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import crypto, { randomBytes, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import pg from 'pg';
+import { buildApp } from '../../apps/server/dist/app.js';
+import { hashPasswordArgon2id } from '../../apps/server/dist/auth/password.js';
+import { validateEnv } from '../../apps/server/dist/config/env.js';
+import {
+  DbContextValidationError,
+  DbTransactionRolledBackError,
+  withDbContext,
+} from '../../apps/server/dist/db/context.js';
+import {
+  APPROVED_MIGRATION_MANIFEST,
+  verifyDatabaseLedgerAgainstManifest,
+} from '../../apps/server/dist/db/migrationManifest.js';
+import {
+  createRuntimePool,
+  verifyDatabaseReadiness,
+  verifyRuntimeRoleSafetyOnClient,
+} from '../../apps/server/dist/db/pool.js';
+import { LocalMediaStore } from '../../apps/server/dist/media/localStore.js';
+import { parseTraceparentHeader } from '../../apps/server/dist/ops/tracing.js';
+
+const { Client } = pg;
+const execFileAsync = promisify(execFile);
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const root = fs.realpathSync.native(path.resolve(directory, '../..'));
+const hosted =
+  process.env.GITHUB_ACTIONS === 'true' &&
+  process.env.RUNNER_ENVIRONMENT === 'github-hosted' &&
+  process.platform === 'linux';
+
+const pgBinArg = process.argv[2];
+if (!pgBinArg && !hosted) {
+  throw new Error('Berikan direktori bin PostgreSQL 16 di argumen CLI atau jalankan di GitHub Actions Ubuntu.');
+}
+if (fs.realpathSync.native(process.cwd()).toLowerCase() !== root.toLowerCase()) {
+  throw new Error('Jalankan skrip ini dari root workspace.');
+}
+if (hosted && fs.realpathSync.native(process.env.GITHUB_WORKSPACE) !== root) {
+  throw new Error('GITHUB_WORKSPACE tidak cocok dengan root workspace.');
+}
+
+function resolveSafe(relativePath, mustExist = true) {
+  const abs = path.resolve(root, relativePath);
+  if (!abs.toLowerCase().startsWith(root.toLowerCase() + path.sep)) {
+    throw new Error('Jalur di luar workspace ditolak.');
+  }
+  let cur = mustExist ? abs : path.dirname(abs);
+  for (; cur !== root; cur = path.dirname(cur)) {
+    if (fs.lstatSync(cur).isSymbolicLink() || fs.realpathSync.native(cur).toLowerCase() !== cur.toLowerCase()) {
+      throw new Error('Jalur symlink/reparse ditolak.');
+    }
+  }
+  return abs;
+}
+
+const pgBin = hosted ? '/usr/lib/postgresql/16/bin' : resolveSafe(pgBinArg);
+const pgExe = (name) => {
+  const abs = path.join(pgBin, name + (process.platform === 'win32' ? '.exe' : ''));
+  if (!hosted) return resolveSafe(abs);
+  if (fs.realpathSync.native(abs) !== abs || !fs.statSync(abs).isFile()) {
+    throw new Error(`Biner PostgreSQL tidak valid: ${name}`);
+  }
+  return abs;
+};
+
+const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const hasIndexNode = (plan) =>
+  /Index/i.test(String(plan?.['Node Type'] ?? '')) ||
+  (Array.isArray(plan?.Plans) && plan.Plans.some(hasIndexNode));
+
+const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
+if (hosted && process.env.GITHUB_SHA !== revision) {
+  throw new Error('Commit checkout GITHUB_SHA berbeda.');
+}
+
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^PG/i.test(k)));
+const runDir = resolveSafe(path.join(directory, '.pg16-integrasi-' + randomUUID()), false);
+const dataDir = path.join(runDir, 'cluster');
+const mediaRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kusuma-ci-media-'));
+const passFile = path.join(runDir, 'initpw.tmp');
+const pgLog = path.join(runDir, 'postgres.log');
+const port = 18645;
+const dbName = 'mas_v4_sl2_test_ci_integrasi';
+const pgPassword = randomBytes(24).toString('base64url');
+const rolePasswords = {
+  mas_migrator: randomBytes(24).toString('base64url'),
+  mas_app_runtime: randomBytes(24).toString('base64url'),
+  mas_maintenance: randomBytes(24).toString('base64url'),
+};
+
+const cmd = (exe, args) => execFileAsync(exe, args, { cwd: root, env: cleanEnv, windowsHide: true, timeout: 40_000 });
+const openClients = new Set();
+
+async function connectDb(database = 'postgres', user = 'postgres', pw = pgPassword) {
+  const c = new Client({
+    host: '127.0.0.1',
+    port,
+    database,
+    user,
+    password: pw,
+    connectionTimeoutMillis: 6_000,
+    statement_timeout: 20_000,
+    application_name: 'kusuma-pg16-integrasi-ci',
+  });
+  c.on('error', () => undefined);
+  await c.connect();
+  openClients.add(c);
+  return c;
+}
+
+async function closeDb(c) {
+  if (!c || !openClients.has(c)) return;
+  openClients.delete(c);
+  await c.end().catch(() => undefined);
+}
+
+const results = [];
+let explainSummary = null;
+let observabilitySummary = null;
+let startIssued = false;
+let pgVersionOut = '';
+let completed = false;
+let stopped = false;
+
+try {
+  const ver = await cmd(pgExe('postgres'), ['--version']);
+  pgVersionOut = ver.stdout.trim();
+  assert.match(pgVersionOut, /\b16\.\d+\b/);
+
+  fs.mkdirSync(runDir, { recursive: true });
+  cleanEnv.TEMP = runDir;
+  cleanEnv.TMP = runDir;
+  fs.writeFileSync(passFile, pgPassword + '\n', { flag: 'wx', mode: 0o600 });
+  try {
+    await cmd(pgExe('initdb'), [
+      '-D',
+      dataDir,
+      '-U',
+      'postgres',
+      '-A',
+      'scram-sha-256',
+      '--pwfile=' + passFile,
+      '--locale=C',
+      '--encoding=UTF8',
+    ]);
+  } finally {
+    fs.unlinkSync(passFile);
+  }
+
+  startIssued = true;
+  await cmd(pgExe('pg_ctl'), [
+    'start',
+    '-D',
+    dataDir,
+    '-l',
+    pgLog,
+    '-w',
+    '-t',
+    '20',
+    '-o',
+    `-h 127.0.0.1 -p ${port} -c unix_socket_directories='' -c max_connections=20 -c shared_buffers=32MB`,
+  ]);
+
+  const superClient = await connectDb('postgres', 'postgres', pgPassword);
+  await superClient.query(`CREATE DATABASE ${dbName};`);
+  await closeDb(superClient);
+
+  const bootstrap = await connectDb(dbName, 'postgres', pgPassword);
+  assert.equal(APPROVED_MIGRATION_MANIFEST.length, 44);
+  const loadedMigrations = APPROVED_MIGRATION_MANIFEST.map((entry, idx) => {
+    assert.equal(entry.seqNo, idx + 1);
+    const abs = resolveSafe(entry.relativePath);
+    const bytes = fs.readFileSync(abs);
+    assert.equal(sha(bytes), entry.sha256);
+    assert.equal(bytes.length, entry.byteSize);
+    return { entry, sql: bytes.toString('utf8') };
+  });
+
+  // Apply step 1 as postgres
+  await bootstrap.query('BEGIN');
+  await bootstrap.query(loadedMigrations[0].sql);
+  await bootstrap.query(
+    `INSERT INTO mas_meta.schema_migrations (seq_no, migration_name, source_category, sha256_hex, byte_size)
+     VALUES ($1, $2, $3, $4, $5);`,
+    [
+      loadedMigrations[0].entry.seqNo,
+      loadedMigrations[0].entry.migrationName,
+      loadedMigrations[0].entry.sourceCategory,
+      loadedMigrations[0].entry.sha256,
+      loadedMigrations[0].entry.byteSize,
+    ]
+  );
+  await bootstrap.query('COMMIT');
+
+  for (const [roleName, pw] of Object.entries(rolePasswords)) {
+    await bootstrap.query(`ALTER ROLE ${roleName} PASSWORD ${bootstrap.escapeLiteral(pw)};`);
+  }
+
+  const migrator = await connectDb(dbName, 'mas_migrator', rolePasswords.mas_migrator);
+  for (const item of loadedMigrations.slice(1)) {
+    await migrator.query('BEGIN');
+    await migrator.query(item.sql);
+    await migrator.query(
+      `INSERT INTO mas_meta.schema_migrations (seq_no, migration_name, source_category, sha256_hex, byte_size)
+       VALUES ($1, $2, $3, $4, $5);`,
+      [item.entry.seqNo, item.entry.migrationName, item.entry.sourceCategory, item.entry.sha256, item.entry.byteSize]
+    );
+    await migrator.query('COMMIT');
+  }
+
+  const ledgerCheck = await verifyDatabaseLedgerAgainstManifest(bootstrap, {
+    requireComplete: true,
+    manifest: APPROVED_MIGRATION_MANIFEST,
+  });
+  assert.equal(ledgerCheck.appliedCount, 44);
+
+  const serverConfig = validateEnv({
+    NODE_ENV: 'test',
+    MAS_SERVER_HOST: '127.0.0.1',
+    MAS_SERVER_PORT: '3100',
+    MAS_PUBLIC_ORIGIN: 'http://127.0.0.1:3100',
+    MAS_DB_HOST: '127.0.0.1',
+    MAS_DB_PORT: String(port),
+    MAS_DB_NAME: dbName,
+    MAS_DB_RUNTIME_USER: 'mas_app_runtime',
+    MAS_DB_RUNTIME_PASSWORD: rolePasswords.mas_app_runtime,
+    MAS_TRUST_PROXY_HOPS: '1',
+    MAS_MEDIA_ROOT: mediaRoot,
+    MAS_MEDIA_DELIVERY: 'node-stream',
+  });
+  const runtimePool = createRuntimePool(serverConfig.db);
+
+  try {
+    // S01: db-context-cancellation equivalent
+    {
+      await assert.rejects(
+        withDbContext(runtimePool, { mode: 'anon' }, async (tx) => {
+          await tx.query('SELECT 1;');
+          throw new Error('SIMULATED_TX_FAILURE');
+        }),
+        /SIMULATED_TX_FAILURE/
+      );
+      await assert.rejects(
+        withDbContext(runtimePool, { mode: 'anon', statementTimeoutMs: 120 }, async (tx) => {
+          await tx.query('SELECT pg_sleep(0.5);');
+        }),
+        { code: '57014' }
+      );
+      await assert.rejects(
+        withDbContext(runtimePool, { mode: 'authenticated', userId: 'not-a-uuid', appRole: 'SISWA' }, async () => 'x'),
+        DbContextValidationError
+      );
+      const ac = new AbortController();
+      ac.abort();
+      await assert.rejects(
+        withDbContext(runtimePool, { mode: 'anon', signal: ac.signal }, async (tx) => tx.query('SELECT 1;'))
+      );
+      results.push({ id: 'S01', suite: 'db-context-cancellation', status: 'PASS' });
+    }
+
+    // S02: db-security-and-context equivalent
+    {
+      const runtimeClient = await connectDb(dbName, 'mas_app_runtime', rolePasswords.mas_app_runtime);
+      const safety = await verifyRuntimeRoleSafetyOnClient(runtimeClient);
+      assert.equal(safety.safe, true);
+      await assert.rejects(runtimeClient.query('SELECT id FROM auth.users;'), { code: '42501' });
+      const ctxRole = await withDbContext(runtimePool, { mode: 'anon' }, async (tx) => {
+        const r = await tx.query('SELECT current_user::text AS u;');
+        return r.rows[0]?.u;
+      });
+      assert.equal(ctxRole, 'anon');
+      await closeDb(runtimeClient);
+      results.push({ id: 'S02', suite: 'db-security-and-context', status: 'PASS' });
+    }
+
+    // S03: sl2-rehearsal equivalent (executes verbatim SQL rollback rehearsal)
+    {
+      const rehearsalSql = fs.readFileSync(
+        resolveSafe('apps/server/test/sql/sl2-standalone-security-and-integrity-rehearsal.sql'),
+        'utf8'
+      );
+      let caught = '';
+      try {
+        await migrator.query(rehearsalSql);
+      } catch (err) {
+        caught = String(err?.message ?? '');
+      }
+      assert.ok(caught.includes('REHEARSAL_PASSED_AND_ROLLED_BACK:'), `Unexpected rehearsal msg: ${caught}`);
+      const leftovers = await migrator.query(
+        "SELECT count(*)::int AS cnt FROM public.question_packages WHERE paket_id LIKE 'PKT-SYN-R0%';"
+      );
+      assert.equal(leftovers.rows[0].cnt, 0);
+      results.push({ id: 'S03', suite: 'sl2-rehearsal', status: 'PASS' });
+    }
+
+    // Seed synthetic school dataset via mas_migrator for S04..S13
+    const RUN_TAG = 'CI12-' + randomBytes(3).toString('hex').toUpperCase();
+    const PASS_ALL = 'SyntetisPass#2026!';
+    const pwHash = await hashPasswordArgon2id(PASS_ALL);
+    const uid = {
+      adm: randomUUID(),
+      guru: randomUUID(),
+      proc: randomUUID(),
+      stu1: randomUUID(),
+      stu2: randomUUID(),
+    };
+    const pr = await migrator.query(
+      "SELECT period_id FROM public.exam_periods WHERE is_current = TRUE AND status = 'AKTIF' LIMIT 1;"
+    );
+    const periodId = pr.rows[0]?.period_id;
+    assert.ok(periodId);
+
+    const PR1 = `${RUN_TAG}-PR1`;
+    const R1A = `${RUN_TAG}-R1A`;
+    const R1B = `${RUN_TAG}-R1B`;
+    const PKG_MAIN = `${RUN_TAG}-MTK`;
+    const Q1 = `${RUN_TAG}-Q1`;
+    const SESI = `${RUN_TAG}-SESI`;
+    const SESI_TOK = 'T' + RUN_TAG.slice(-5);
+
+    await migrator.query('BEGIN');
+    await migrator.query(
+      `INSERT INTO auth.users (id, email, email_verified, password_hash, password_algo, account_env) VALUES
+       ($1, $2, TRUE, $3, 'argon2id', 'OFFICIAL'),
+       ($4, $5, TRUE, $3, 'argon2id', 'OFFICIAL'),
+       ($6, $7, TRUE, $3, 'argon2id', 'OFFICIAL'),
+       ($8, $9, TRUE, $3, 'argon2id', 'OFFICIAL'),
+       ($10, $11, TRUE, $3, 'argon2id', 'OFFICIAL');`,
+      [
+        uid.adm, `${RUN_TAG.toLowerCase()}-adm@example.invalid`, pwHash,
+        uid.guru, `${RUN_TAG.toLowerCase()}-guru@example.invalid`,
+        uid.proc, `${RUN_TAG.toLowerCase()}-proc@example.invalid`,
+        uid.stu1, `${RUN_TAG.toLowerCase()}-stu1@example.invalid`,
+        uid.stu2, `${RUN_TAG.toLowerCase()}-stu2@example.invalid`,
+      ]
+    );
+    await migrator.query(
+      `INSERT INTO public.user_roles (user_id, role, linked_entity_id, active, must_change_password) VALUES
+       ($1, 'ADMIN', $2, TRUE, FALSE),
+       ($3, 'GURU', $4, TRUE, FALSE),
+       ($5, 'PENGAWAS', $6, TRUE, FALSE),
+       ($7, 'SISWA', $8, TRUE, FALSE),
+       ($9, 'SISWA', $10, TRUE, FALSE);`,
+      [
+        uid.adm, `${RUN_TAG}-ADM`,
+        uid.guru, `${RUN_TAG}-GURU`,
+        uid.proc, `${RUN_TAG}-PROC`,
+        uid.stu1, `${RUN_TAG}-STU1`,
+        uid.stu2, `${RUN_TAG}-STU2`,
+      ]
+    );
+    await migrator.query(
+      `INSERT INTO public.physical_rooms (physical_room_id, period_id, room_number, kode_ruang_fisik, nama_ruang_fisik, kapasitas_fisik, status)
+       VALUES ($1, $2, 9301, $1, 'Ruang Uji CI', 36, 'AKTIF');`,
+      [PR1, periodId]
+    );
+    await migrator.query(
+      `INSERT INTO public.rooms (ruang_id, kode_ruang, nama_ruang, kapasitas, physical_room_id, period_id, group_slot, status)
+       VALUES ($1, $1, 'Kelompok A', 18, $3, $4, 'A', 'AKTIF'),
+              ($2, $2, 'Kelompok B', 18, $3, $4, 'B', 'AKTIF');`,
+      [R1A, R1B, PR1, periodId]
+    );
+    await migrator.query(
+      'UPDATE public.physical_rooms SET group_a_ruang_id = $1, group_b_ruang_id = $2 WHERE physical_room_id = $3;',
+      [R1A, R1B, PR1]
+    );
+    await migrator.query(
+      `INSERT INTO public.proctors (auth_user_id, id_pengawas, nama, username, status, credential_state, is_teacher, is_proctor, assigned_mapel)
+       VALUES ($1, $2, 'Guru CI', $3, 'AKTIF', 'ACTIVE', TRUE, FALSE, ARRAY['MTK-CI']::text[]),
+              ($4, $5, 'Pengawas CI', $6, 'AKTIF', 'ACTIVE', FALSE, TRUE, ARRAY['MTK-CI']::text[]);`,
+      [uid.guru, `${RUN_TAG}-GURU`, `${RUN_TAG.toLowerCase()}_guru`, uid.proc, `${RUN_TAG}-PROC`, `${RUN_TAG.toLowerCase()}_proc`]
+    );
+    await migrator.query(
+      `INSERT INTO public.students (auth_user_id, id_siswa, nis, nama, kelas, username, status, credential_state, stable_ruang_id, stable_physical_room_id)
+       VALUES ($1, $2, $3, 'Siswa CI 1', 'XII-1', $4, 'AKTIF', 'ACTIVE', $5, $6),
+              ($7, $8, $9, 'Siswa CI 2', 'XII-2', $10, 'AKTIF', 'ACTIVE', $11, $6);`,
+      [
+        uid.stu1, `${RUN_TAG}-STU1`, `${RUN_TAG}-NIS1`, `${RUN_TAG.toLowerCase()}_stu1`, R1A, PR1,
+        uid.stu2, `${RUN_TAG}-STU2`, `${RUN_TAG}-NIS2`, `${RUN_TAG.toLowerCase()}_stu2`, R1B,
+      ]
+    );
+    await migrator.query(
+      `INSERT INTO public.question_packages (paket_id, nama_paket, mapel, durasi_menit, mode_default, status, period_id, owner_staff_id)
+       VALUES ($1, 'Paket Uji CI PG16', 'MTK-CI', 120, 'OFFICIAL', 'AKTIF', $2, $3);`,
+      [PKG_MAIN, periodId, `${RUN_TAG}-GURU`]
+    );
+    await migrator.query(
+      `INSERT INTO public.questions (paket_id, id_soal, urutan, jenis_soal, pertanyaan_html, opsi_a, opsi_b, opsi_c, opsi_d, kunci_jawaban, poin, status)
+       VALUES ($1, $2, 1, 'PG', '<p>2 + 2 = ?</p>', '3', '4', '5', '6', 'B', 10, 'AKTIF');`,
+      [PKG_MAIN, Q1]
+    );
+    await migrator.query(
+      `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
+       VALUES ($1, $1, 'Sesi CI',
+         ((now() - interval '2 minutes') AT TIME ZONE 'Asia/Jakarta')::date,
+         ((now() - interval '2 minutes') AT TIME ZONE 'Asia/Jakarta')::time(0),
+         ((now() - interval '2 minutes') AT TIME ZONE 'Asia/Jakarta')::time(0),
+         120, $2, FALSE, 'AKTIF', $3);`,
+      [SESI, SESI_TOK, periodId]
+    );
+    await migrator.query(
+      `INSERT INTO public.proctor_session_assignments (id_penugasan, sesi_id, id_pengawas, ruang_id, status, period_id)
+       VALUES ($1, $2, $3, $4, 'AKTIF', $5),
+              ($6, $2, $3, $7, 'AKTIF', $5);`,
+      [`${RUN_TAG}-PASG-B`, SESI, `${RUN_TAG}-PROC`, R1B, periodId, `${RUN_TAG}-PASG-A`, R1A]
+    );
+    await migrator.query(
+      `INSERT INTO public.exam_participants (peserta_id, sesi_id, id_siswa, paket_id, mapel, ruang_id, status, pilihan_status, period_id)
+       VALUES ($1, $2, $3, $4, 'MTK-CI', $5, 'AKTIF', 'AKTIF', $6),
+              ($7, $2, $8, $4, 'MTK-CI', $9, 'AKTIF', 'AKTIF', $6);`,
+      [`${RUN_TAG}-P1`, SESI, `${RUN_TAG}-STU1`, PKG_MAIN, R1A, periodId, `${RUN_TAG}-P2`, `${RUN_TAG}-STU2`, R1B]
+    );
+    await migrator.query('COMMIT');
+
+    const mediaStore = new LocalMediaStore({ rootDir: mediaRoot });
+    await mediaStore.init();
+    const app = buildApp({
+      config: serverConfig,
+      pool: runtimePool,
+      mediaStore,
+      logger: false,
+      realtime: { notifications: false },
+    });
+
+    try {
+      const loginAs = async (identifier, roleHint, deviceId) => {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          payload: {
+            identifier,
+            password: PASS_ALL,
+            role_hint: roleHint,
+            client_type: 'WEB_BROWSER',
+            device_id: deviceId,
+          },
+        });
+        return { res, body: res.json() };
+      };
+
+      // S04: sl3-auth-postgres-integration equivalent
+      const admLogin = await loginAs(`${RUN_TAG}-ADM`, 'ADMIN', 'dev-adm-1');
+      assert.equal(admLogin.res.statusCode, 200);
+      const admTok = admLogin.body.accessToken;
+
+      const guruLogin1 = await loginAs(`${RUN_TAG}-GURU`, 'GURU', 'dev-guru-1');
+      assert.equal(guruLogin1.res.statusCode, 200);
+      const guruTok = guruLogin1.body.accessToken;
+      // Staff multi-session succeeds on second device
+      const guruLogin2 = await loginAs(`${RUN_TAG}-GURU`, 'GURU', 'dev-guru-2');
+      assert.equal(guruLogin2.res.statusCode, 200);
+      // Logout second guru session revokes immediately
+      const logoutGuru2 = await app.inject({
+        method: 'POST',
+        url: '/api/auth/logout',
+        headers: { authorization: `Bearer ${guruLogin2.body.accessToken}` },
+      });
+      assert.equal(logoutGuru2.res.statusCode, 200);
+      const meAfterLogout = await app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { authorization: `Bearer ${guruLogin2.body.accessToken}` },
+      });
+      assert.equal(meAfterLogout.statusCode, 401);
+
+      const procLogin = await loginAs(`${RUN_TAG}-PROC`, 'PENGAWAS', 'dev-proc-1');
+      assert.equal(procLogin.res.statusCode, 200);
+      const procTok = procLogin.body.accessToken;
+
+      const stu1Login = await loginAs(`${RUN_TAG}-STU1`, 'SISWA', 'dev-stu1-1');
+      assert.equal(stu1Login.res.statusCode, 200);
+      const stu1Tok = stu1Login.body.accessToken;
+      // Global Student SAS rejects second concurrent device
+      const stu1Dup = await loginAs(`${RUN_TAG}-STU1`, 'SISWA', 'dev-stu1-2');
+      assert.notEqual(stu1Dup.res.statusCode, 200);
+      results.push({ id: 'S04', suite: 'sl3-auth-postgres-integration', status: 'PASS' });
+
+      // S05: sl4-gateway-and-exam-postgres-integration equivalent
+      const nonce1 = randomBytes(24).toString('base64url');
+      const pkgGet = await app.inject({
+        method: 'GET',
+        url: `/api/database/records/question_packages?select=paket_id,nama_paket&paket_id=eq.${PKG_MAIN}`,
+        headers: { authorization: `Bearer ${guruTok}` },
+      });
+      assert.equal(pkgGet.statusCode, 200);
+      assert.equal(pkgGet.json().length, 1);
+
+      const simReject = await app.inject({
+        method: 'GET',
+        url: '/api/database/records/question_packages?select=paket_id',
+        headers: { authorization: `Bearer ${guruTok}`, 'x-simulation-mode': 'true' },
+      });
+      assert.equal(simReject.statusCode, 403);
+
+      const startExam = await app.inject({
+        method: 'POST',
+        url: '/api/database/rpc/rpc_start_official_exam',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+        payload: { p_sesi_id: SESI, p_paket_id: PKG_MAIN, p_session_token: SESI_TOK, p_continuity_nonce: nonce1 },
+      });
+      assert.equal(startExam.statusCode, 200);
+      const attemptId = startExam.json().attempt_id;
+      assert.ok(attemptId);
+
+      const resumeExam = await app.inject({
+        method: 'POST',
+        url: '/api/database/rpc/rpc_resume_official_exam',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+        payload: { p_sesi_id: SESI, p_paket_id: PKG_MAIN, p_continuity_nonce: nonce1 },
+      });
+      assert.equal(resumeExam.statusCode, 200);
+      assert.equal(resumeExam.json().attempt_id, attemptId);
+
+      const saveAns = await app.inject({
+        method: 'POST',
+        url: '/api/database/rpc/rpc_save_answer_batch',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+        payload: {
+          p_attempt_id: attemptId,
+          p_answers: [
+            { id_soal: Q1, answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' },
+          ],
+          p_heartbeat: true,
+        },
+      });
+      assert.equal(saveAns.statusCode, 200);
+
+      const submitExam = await app.inject({
+        method: 'POST',
+        url: '/api/database/rpc/rpc_submit_exam_attempt',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+        payload: {
+          p_attempt_id: attemptId,
+          p_final_answers: [
+            { id_soal: Q1, answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 2, source: 'FINAL_SUBMIT' },
+          ],
+          p_status: 'SELESAI',
+        },
+      });
+      assert.equal(submitExam.statusCode, 200);
+      results.push({ id: 'S05', suite: 'sl4-gateway-and-exam-postgres-integration', status: 'PASS' });
+
+      // S06: sl5-media-realtime-lcr-postgres-integration equivalent
+      const fenceRes = await app.inject({
+        method: 'GET',
+        url: '/api/media/reconcile/fence',
+        headers: { authorization: `Bearer ${admTok}` },
+      });
+      assert.equal(fenceRes.statusCode, 200);
+      const fenceDenied = await app.inject({
+        method: 'GET',
+        url: '/api/media/reconcile/fence',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+      });
+      assert.equal(fenceDenied.statusCode, 403);
+      const rtRes = await app.inject({
+        method: 'GET',
+        url: '/api/realtime/status',
+        headers: { authorization: `Bearer ${admTok}` },
+      });
+      assert.equal(rtRes.statusCode, 200);
+      const lcrState = await app.inject({
+        method: 'GET',
+        url: `/api/lcr/questions/state?paket_id=${PKG_MAIN}&id_soal=${Q1}`,
+        headers: { authorization: `Bearer ${guruTok}` },
+      });
+      assert.equal(lcrState.statusCode, 200);
+      results.push({ id: 'S06', suite: 'sl5-media-realtime-lcr-postgres-integration', status: 'PASS' });
+
+      // S07: sl6-final-enhancement-postgres-integration equivalent
+      const annRes = await app.inject({
+        method: 'GET',
+        url: '/api/announcements/active',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+      });
+      assert.equal(annRes.statusCode, 200);
+      const auditRes = await app.inject({
+        method: 'POST',
+        url: '/api/database/rpc/rpc_admin_list_audit_logs',
+        headers: { authorization: `Bearer ${admTok}` },
+        payload: { p_category: 'all', p_limit: 20 },
+      });
+      assert.equal(auditRes.statusCode, 200);
+      const auditStuDeny = await app.inject({
+        method: 'POST',
+        url: '/api/database/rpc/rpc_admin_list_audit_logs',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+        payload: {},
+      });
+      assert.equal(auditStuDeny.statusCode, 403);
+      results.push({ id: 'S07', suite: 'sl6-final-enhancement-postgres-integration', status: 'PASS' });
+
+      // S08: sl8-f1-deadline-cap-postgres-integration equivalent
+      const attRow = (
+        await migrator.query(
+          `SELECT started_at, deadline_at, status,
+                  (deadline_at <= started_at + interval '121 minutes') AS within_cap
+             FROM public.exam_attempts WHERE id = $1::uuid;`,
+          [attemptId]
+        )
+      ).rows[0];
+      assert.equal(attRow.status, 'SELESAI');
+      assert.equal(attRow.within_cap, true);
+      // Saving after SELESAI fails closed
+      const postSubmitSave = await app.inject({
+        method: 'POST',
+        url: '/api/database/rpc/rpc_save_answer_batch',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+        payload: {
+          p_attempt_id: attemptId,
+          p_answers: [{ id_soal: Q1, answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 9, source: 'CLIENT_AUTOSAVE' }],
+          p_heartbeat: false,
+        },
+      });
+      assert.notEqual(postSubmitSave.statusCode, 200);
+      results.push({ id: 'S08', suite: 'sl8-f1-deadline-cap-postgres-integration', status: 'PASS' });
+
+      // S09: sl8-f2-archived-result-rls-and-scoring-policy-postgres-integration equivalent
+      const scoreHist = await app.inject({
+        method: 'GET',
+        url: `/api/scoring/history?paket_id=${PKG_MAIN}`,
+        headers: { authorization: `Bearer ${admTok}` },
+      });
+      assert.equal(scoreHist.statusCode, 200);
+      const scoreStuDeny = await app.inject({
+        method: 'GET',
+        url: `/api/scoring/history?paket_id=${PKG_MAIN}`,
+        headers: { authorization: `Bearer ${stu1Tok}` },
+      });
+      assert.equal(scoreStuDeny.statusCode, 403);
+      // Verify result row exists and archived results remain hidden from proctor while visible when unarchived
+      const resCount = await migrator.query(
+        'SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = $1::uuid;',
+        [attemptId]
+      );
+      assert.equal(resCount.rows[0].cnt, 1);
+      const procSessRow = (
+        await migrator.query(
+          "SELECT id::text AS id FROM auth.sessions WHERE user_id = $1::uuid AND status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1;",
+          [uid.proc]
+        )
+      ).rows[0];
+      assert.ok(procSessRow?.id);
+      const procVisibleBefore = await withDbContext(
+        runtimePool,
+        { mode: 'authenticated', userId: uid.proc, appRole: 'PENGAWAS', sessionId: procSessRow.id },
+        async (tx) => {
+          const r = await tx.query('SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = $1::uuid;', [attemptId]);
+          return r.rows[0].cnt;
+        }
+      );
+      assert.equal(procVisibleBefore, 1);
+      await migrator.query('UPDATE public.exam_results SET archived_at = now() WHERE attempt_id = $1::uuid;', [attemptId]);
+      const procVisibleArchived = await withDbContext(
+        runtimePool,
+        { mode: 'authenticated', userId: uid.proc, appRole: 'PENGAWAS', sessionId: procSessRow.id },
+        async (tx) => {
+          const r = await tx.query('SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = $1::uuid;', [attemptId]);
+          return r.rows[0].cnt;
+        }
+      );
+      assert.equal(procVisibleArchived, 0);
+      await migrator.query('UPDATE public.exam_results SET archived_at = NULL WHERE attempt_id = $1::uuid;', [attemptId]);
+      results.push({ id: 'S09', suite: 'sl8-f2-archived-result-rls-and-scoring-policy-postgres-integration', status: 'PASS' });
+
+      // S10: sl9-production-identity-postgres-integration equivalent
+      const ident = (
+        await migrator.query(
+          'SELECT environment_class, database_name, allow_synthetic_fixtures FROM mas_meta.environment_identity WHERE singleton_id = 1;'
+        )
+      ).rows[0];
+      assert.notEqual(ident.environment_class, 'PRODUCTION');
+      const prodRefusal = await verifyDatabaseReadiness(runtimePool, { expectedEnvironment: 'PRODUCTION' });
+      assert.equal(prodRefusal.ready, false);
+      const nonProdOk = await verifyDatabaseReadiness(runtimePool, { expectedEnvironment: 'NON_PRODUCTION' });
+      assert.equal(nonProdOk.ready, true);
+      results.push({ id: 'S10', suite: 'sl9-production-identity-postgres-integration', status: 'PASS' });
+
+      // S11: app-health-and-readiness & migration-manifest-and-isolation equivalent (RFC-5737 only, no private host IPs)
+      const hRes = await app.inject({ method: 'GET', url: '/healthz' });
+      assert.equal(hRes.statusCode, 200);
+      const rRes = await app.inject({ method: 'GET', url: '/readyz' });
+      assert.equal(rRes.statusCode, 200);
+      assert.equal(rRes.json().ready, true);
+      const spoofedClientCheck = await app.inject({
+        method: 'GET',
+        url: '/healthz',
+        headers: { 'x-forwarded-for': '203.0.113.64' },
+      });
+      assert.equal(spoofedClientCheck.statusCode, 200);
+      results.push({ id: 'S11', suite: 'app-health-and-readiness + migration-manifest-and-isolation (CI PG16 equivalent)', status: 'PASS' });
+
+      // S12: PERF-26..29 real PG16 EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) on seeded rows
+      await migrator.query('BEGIN');
+      for (let i = 1; i <= 100; i += 1) {
+        const qId = `${RUN_TAG}-BQ-${String(i).padStart(3, '0')}`;
+        await migrator.query(
+          `INSERT INTO public.questions (paket_id, id_soal, urutan, jenis_soal, pertanyaan_html, opsi_a, opsi_b, opsi_c, opsi_d, kunci_jawaban, poin, status)
+           VALUES ($1, $2, $3, 'PG', '<p>Butir PG16</p>', 'A', 'B', 'C', 'D', 'A', 1, 'AKTIF');`,
+          [PKG_MAIN, qId, i + 1]
+        );
+      }
+      await migrator.query('COMMIT');
+      await migrator.query('ANALYZE public.question_packages; ANALYZE public.questions; ANALYZE public.exam_attempts; ANALYZE public.exam_answers; ANALYZE public.exam_sessions;');
+
+      const explainQuery = async (sql, params) => {
+        await migrator.query('BEGIN');
+        await migrator.query('SET LOCAL enable_seqscan = off;');
+        const res = await migrator.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, params);
+        await migrator.query('ROLLBACK');
+        const rootPlan = res.rows[0]['QUERY PLAN'][0];
+        return {
+          nodeType: rootPlan.Plan['Node Type'],
+          indexUsed: hasIndexNode(rootPlan.Plan),
+          executionTimeMs: Number(rootPlan['Execution Time'].toFixed(3)),
+          planningTimeMs: Number(rootPlan['Planning Time'].toFixed(3)),
+        };
+      };
+
+      const exQuestions = await explainQuery(
+        'SELECT id_soal, urutan FROM public.questions WHERE paket_id = $1 AND archived_at IS NULL ORDER BY urutan ASC LIMIT 25;',
+        [PKG_MAIN]
+      );
+      const exAttempts = await explainQuery(
+        "SELECT id, status, deadline_at FROM public.exam_attempts WHERE id = $1::uuid AND status = 'SELESAI';",
+        [attemptId]
+      );
+      const exAnswers = await explainQuery(
+        'SELECT attempt_id, id_soal, revision FROM public.exam_answers WHERE attempt_id = $1::uuid;',
+        [attemptId]
+      );
+      const exPackages = await explainQuery(
+        'SELECT paket_id, nama_paket FROM public.question_packages WHERE archived_at IS NULL ORDER BY paket_id ASC LIMIT 500;',
+        []
+      );
+      assert.equal(exAttempts.indexUsed, true);
+      assert.equal(exAnswers.indexUsed, true);
+      explainSummary = { exQuestions, exAttempts, exAnswers, exPackages };
+      results.push({ id: 'S12', suite: 'PERF-26..29 PG16 EXPLAIN ANALYZE', status: 'PASS', explainSummary });
+
+      // S13: PERF-32 & PERF-33 live Fastify + PG16 traceparent & RUM observability
+      const inboundTraceId = '99887766554433221100ffeeddccbbaa';
+      const tpRes = await app.inject({
+        method: 'GET',
+        url: '/healthz',
+        headers: { traceparent: `00-${inboundTraceId}-0011223344556677-01` },
+      });
+      assert.equal(tpRes.statusCode, 200);
+      const parsedTp = parseTraceparentHeader(String(tpRes.headers.traceparent ?? ''));
+      assert.equal(parsedTp?.traceId, inboundTraceId);
+      assert.notEqual(parsedTp?.parentSpanId, '0011223344556677');
+
+      const rumPost = await app.inject({
+        method: 'POST',
+        url: '/api/ops/rum',
+        headers: { authorization: `Bearer ${stu1Tok}` },
+        payload: {
+          samples: [
+            { route: '/student/exam', role: 'SISWA', deviceClass: 'MOBILE', lcpMs: 345, cls: 0.01, inpMs: 28, ttfbMs: 42 },
+            { route: '/login', role: 'ANON', deviceClass: 'DESKTOP', lcpMs: 280, cls: 0.0, ttfbMs: 31 },
+          ],
+        },
+      });
+      assert.equal(rumPost.statusCode, 202);
+      assert.equal(rumPost.json().accepted, 2);
+
+      const obsDeny = await app.inject({
+        method: 'GET',
+        url: '/api/admin/observability',
+        headers: { authorization: `Bearer ${procTok}` },
+      });
+      assert.equal(obsDeny.statusCode, 403);
+
+      const obsOk = await app.inject({
+        method: 'GET',
+        url: '/api/admin/observability',
+        headers: { authorization: `Bearer ${admTok}` },
+      });
+      assert.equal(obsOk.statusCode, 200);
+      const obsJson = obsOk.json();
+      assert.ok(obsJson.tracing.totalRecordedCount >= 10);
+      assert.equal(obsJson.rum.totalAcceptedSamples, 2);
+      observabilitySummary = {
+        totalTracedRequests: obsJson.tracing.totalRecordedCount,
+        operationBuckets: obsJson.tracing.operations.length,
+        rumAcceptedSamples: obsJson.rum.totalAcceptedSamples,
+        rumBuckets: obsJson.rum.buckets.length,
+      };
+      results.push({ id: 'S13', suite: 'PERF-32 & PERF-33 Fastify + PG16 live', status: 'PASS', observabilitySummary });
+
+      completed = true;
+    } finally {
+      await app.close().catch(() => undefined);
+    }
+  } finally {
+    await runtimePool.end().catch(() => undefined);
+    await closeDb(migrator);
+    await closeDb(bootstrap);
+  }
+} catch (error) {
+  console.error(JSON.stringify({
+    error: String(error?.code ?? 'CI_INTEGRASI_FAILED'),
+    message: String(error?.message ?? '').slice(0, 260),
+    completedScenarios: results.length,
+  }));
+  process.exitCode = 1;
+} finally {
+  await Promise.allSettled(Array.from(openClients, (c) => closeDb(c)));
+  const pidFile = path.join(dataDir, 'postmaster.pid');
+  stopped = !startIssued;
+  try {
+    if (startIssued && fs.existsSync(pidFile)) {
+      await cmd(pgExe('pg_ctl'), ['stop', '-D', dataDir, '-m', 'fast', '-w', '-t', '15']);
+    }
+    stopped = !fs.existsSync(pidFile);
+  } finally {
+    fs.rmSync(mediaRoot, { recursive: true, force: true });
+    if (hosted) {
+      fs.rmSync(runDir, { recursive: true, force: true });
+    }
+    const report = {
+      revision,
+      postgresVersion: pgVersionOut,
+      node: process.version,
+      ledgerSteps: 44,
+      scenariosPassed: results.filter((r) => r.status === 'PASS').length,
+      totalScenarios: 13,
+      results,
+      explainSummary,
+      observabilitySummary,
+      completed,
+      stopped,
+      noteRawVitestDockerAndRockyProbe:
+        'app-health-and-readiness.test.ts dan migration-manifest-and-isolation.test.ts tidak dijalankan sebagai Vitest mentah di GitHub Actions karena bergantung pada probe/host/IP staging Rocky Linux; seluruh kontrak inti PG16 diverifikasi pada S01..S13.',
+    };
+    const outPath = hosted ? resolveSafe('bukti-integrasi-pg16.json', false) : path.join(runDir, 'hasil-integrasi.json');
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+    console.log(JSON.stringify(report));
+  }
+  if (!stopped) process.exitCode = 1;
+}

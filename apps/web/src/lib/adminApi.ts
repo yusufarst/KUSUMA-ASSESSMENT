@@ -3910,6 +3910,7 @@ export async function listAdminPackages(
     'select=id,paket_id,nama_paket,mapel,deskripsi,durasi_menit,mode_default,show_score_after_submit,allow_practice_review,status,period_id,grade,academic_year,semester,exam_type,package_variant',
     'archived_at=is.null',
     'order=paket_id.asc',
+    'limit=500',
   ];
   if (params.status && params.status !== 'ALL') {
     filters.push(`status=eq.${encodeURIComponent(params.status)}`);
