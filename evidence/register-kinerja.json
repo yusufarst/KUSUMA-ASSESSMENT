@@ -388,7 +388,8 @@
     "buktiV14": "regresi-backend-unit-v14.log (24/24 unit server) & hasil-ci-pg16-47638587046.json (3 pekerja SIGKILL)",
     "buktiV16": "regresi-backend-unit-v16.log (26/26, 224/224), CI PG16 run 47665182423 (14/14), sl10-rc6 mock-test 20 skenario (MOCK_ONLY_NOT_HOST_ACCEPTANCE)",
     "buktiSl10Rc6R2Ci": "hasil-smoke-sl10-rc6-r2-47673304984.json (CI PG16.16 run 47673304984 S01..S20 smoke terautentikasi PASS_CI_SMOKE, usesRealAppEndpoints=true, hostExecutionOccurred=false, acceptanceEligible=false; host staging A10 tetap NOT VERIFIED)",
-    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158: maxCls/smoke PASS & worker batas host sama + continuityRouteRegression; host staging A10 tetap NOT VERIFIED)"
+    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158: maxCls/smoke PASS & worker batas host sama + continuityRouteRegression; host staging A10 tetap NOT VERIFIED)",
+    "buktiSl10Rc7R2Ci": "hasil-smoke-sl10-rc7-r2-47692767106.json (CI PG16 run 47692767106: runSl10Rc7R2SessionCore nyata 20/20 + 4 StudentOnly, achievedUsers=18, peakInFlight=9, MemoryMax=1536M/CPUQuota=200%/max_connections=40/poolMax=24; host staging A10 tetap NOT VERIFIED)"
   },
   {
     "id": "PERF-23",
@@ -402,7 +403,8 @@
     "buktiUji": null,
     "buktiV16": "CI PG16 run 47665182423 S01 & sl10-rc6-extreme-engine.mjs RC6_SAFETY_THRESHOLDS",
     "buktiSl10Rc6R2Ci": "hasil-smoke-sl10-rc6-r2-47673304984.json (CI PG16 run 47673304984 S17 proxy fault proxy + S18 SIGKILL 260.6ms + 0 timeouts; staging A10 tetap NOT VERIFIED)",
-    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 S17 net fault + S18 SIGKILL 262.7ms + 0 lost answers; host staging A10 tetap NOT VERIFIED)"
+    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 S17 net fault + S18 SIGKILL 262.7ms + 0 lost answers; host staging A10 tetap NOT VERIFIED)",
+    "buktiSl10Rc7R2Ci": "hasil-smoke-sl10-rc7-r2-47692767106.json (CI PG16 run 47692767106 S17 net fault + S18 SIGKILL 252.6ms + sesi JWT/cookie konsisten lintas restart + 0 lost answers; host staging A10 tetap NOT VERIFIED)"
   },
   {
     "id": "PERF-24",
@@ -417,7 +419,8 @@
     "buktiV14": "hasil-ci-pg16-47638587046.json (pekerja media & penanda 0024 lulus terisolasi) & bukti-kolektor-lokal-v14.json (emulasi)",
     "buktiV16": "CI PG16 run 47665182423 (Step 5 + Step 6 14/14 PASS)",
     "buktiSl10Rc6R2Ci": "hasil-smoke-sl10-rc6-r2-47673304984.json (CI PG16 run 47673304984 S13 POST /api/media/reconcile aktif ditolak aman & /api/realtime/stream SSE PASS; host staging A10 tetap NOT VERIFIED)",
-    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 S13 POST /api/media/reconcile aktif ditolak aman & /api/realtime/stream SSE PASS; host staging A10 tetap NOT VERIFIED)"
+    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 S13 POST /api/media/reconcile aktif ditolak aman & /api/realtime/stream SSE PASS; host staging A10 tetap NOT VERIFIED)",
+    "buktiSl10Rc7R2Ci": "hasil-smoke-sl10-rc7-r2-47692767106.json (CI PG16 run 47692767106 S13 reconcile & SSE PASS lewat bootstrap 0->44 nyata; host staging A10 tetap NOT VERIFIED)"
   },
   {
     "id": "PERF-25",
@@ -443,7 +446,8 @@
     "buktiV14": "hasil-ci-pg16-47638587046.json (0->44, 42->44, pg_dump/psql pada PG 16.16)",
     "buktiV16": "hasil-ci-pg16-rc6-47665182423.json (14/14 skenario PG 16.16)",
     "buktiSl10Rc6R2Ci": "hasil-smoke-sl10-rc6-r2-47673304984.json (CI PG16 run 47673304984 S04..S09, S16, S19 transaksi penuh & 0 lost answers PG 16.16; p95/p99 host 1.000U A10 tetap NOT VERIFIED)",
-    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 S04..S09, S16, S19 + Dual-Ledger L42/L44 read-only 2-step TX; p95/p99 host 1.000U A10 tetap NOT VERIFIED)"
+    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 S04..S09, S16, S19 + Dual-Ledger L42/L44 read-only 2-step TX; p95/p99 host 1.000U A10 tetap NOT VERIFIED)",
+    "buktiSl10Rc7R2Ci": "hasil-smoke-sl10-rc7-r2-47692767106.json (CI PG16 run 47692767106 S04..S09, S16, S19 + tolak L35_STAGING_LEGACY + L42/L44 TX; p95/p99 host 1.000U A10 tetap NOT VERIFIED)"
   },
   {
     "id": "PERF-27",
@@ -459,7 +463,8 @@
     "buktiV15": "hasil-integrasi-pg16-rc5-47656672513.json (EXPLAIN ANALYZE S12: exAttempts Index Scan 0.009 ms, exAnswers Index Scan 0.007 ms, exQuestions Limit indexUsed=true 0.019 ms; host staging A10 masih terbuka)",
     "buktiV16": "hasil-integrasi-pg16-rc6-47665182423.json (EXPLAIN S12+S14: exQuestions 0.019 ms, exAttempts 0.009 ms, exAnswers 0.009 ms, exPackages 0.007 ms, exS14PackagesPage 0.26 ms, exS14QuestionsPage 0.211 ms, semua indexUsed=true; staging A10 terbuka)",
     "buktiSl10Rc6R2Ci": "hasil-ci-pg16-sl10-rc6-r2-47673304984.json (EXPLAIN S12+S14 tetap semua indexUsed=true, exS14PackagesPage=0.332 ms, exS14QuestionsPage=0.293 ms pada run 47673304984; staging A10 tetap NOT VERIFIED)",
-    "buktiSl10Rc7Ci": "bukti-ci-pg16-sl10-rc7-47682936158.json (EXPLAIN S12+S14 semua indexUsed=true: exQuestions 0.02ms, exAttempts 0.009ms, exAnswers 0.008ms, exPackages 0.008ms, exS14PackagesPage 0.319ms, exS14QuestionsPage 0.267ms pada run 47682936158; staging A10 tetap NOT VERIFIED)"
+    "buktiSl10Rc7Ci": "bukti-ci-pg16-sl10-rc7-47682936158.json (EXPLAIN S12+S14 semua indexUsed=true: exQuestions 0.02ms, exAttempts 0.009ms, exAnswers 0.008ms, exPackages 0.008ms, exS14PackagesPage 0.319ms, exS14QuestionsPage 0.267ms pada run 47682936158; staging A10 tetap NOT VERIFIED)",
+    "buktiSl10Rc7R2Ci": "bukti-ci-pg16-sl10-rc7-r2-47692767106.json (EXPLAIN S12+S14 tetap semua indexUsed=true: exQuestions 0.02ms, exAttempts 0.008ms, exAnswers 0.008ms, exPackages 0.008ms, exS14PackagesPage 0.345ms, exS14QuestionsPage 0.288ms pada run 47692767106; staging A10 tetap NOT VERIFIED)"
   },
   {
     "id": "PERF-28",
@@ -484,7 +489,8 @@
     "metrikSesudah": null,
     "buktiUji": null,
     "buktiSl10Rc6R2Ci": "hasil-smoke-sl10-rc6-r2-47673304984.json (CI PG16 run 47673304984 worker MAS_DB_POOL_MAX=12 pada PG max_connections=40 & driver mempertahankan poolMax=24/max_connections=40; saturasi pool host 1.000U A10 tetap NOT VERIFIED)",
-    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 worker MAS_DB_POOL_MAX=12 pada PG max_connections=40 & driver mempertahankan poolMax=24/max_connections=40; saturasi pool host 1.000U A10 tetap NOT VERIFIED)"
+    "buktiSl10Rc7Ci": "hasil-smoke-sl10-rc7-47682936158.json (CI PG16 run 47682936158 worker MAS_DB_POOL_MAX=12 pada PG max_connections=40 & driver mempertahankan poolMax=24/max_connections=40; saturasi pool host 1.000U A10 tetap NOT VERIFIED)",
+    "buktiSl10Rc7R2Ci": "hasil-smoke-sl10-rc7-r2-47692767106.json (CI PG16 run 47692767106 worker MAS_DB_POOL_MAX=24 pada PG max_connections=40 dengan achievedPeakInFlightRequests=9 & concurrencyShortfallDetected=false; saturasi pool host 1.000U A10 tetap NOT VERIFIED)"
   },
   {
     "id": "PERF-30",

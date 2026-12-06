@@ -1,0 +1,193 @@
+{
+  "runnerId": "MAS-V4-SL10-RC7-R2-1000U-7200S",
+  "releaseId": "MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7",
+  "revision": "c7a55c52dc0e69cd82c090b0ab2ef20480c95419",
+  "postgresVersion": "postgres (PostgreSQL) 16.16 (Ubuntu 16.16-1.pgdg24.04+1)",
+  "node": "v24.22.3",
+  "usesRealAppEndpoints": true,
+  "hostExecutionOccurred": false,
+  "acceptanceEligible": false,
+  "enduranceAccepted": false,
+  "sustained500_90m": "OWNER WAIVED / NOT TESTED",
+  "scaleLimitNote": "Bounded CI PG16 native verification of corrected SL10-RC7-R2 host-session bootstrap/cleanup lifecycle, L35/L42/L44 continuity contracts, and 20 real-app scenarios; NOT 1,000-user or 7,200s staging acceptance.",
+  "continuitySafetyBoundary": {
+    "transactionMode": "READ_ONLY_BOUNDED",
+    "unsupportedLedgersFailClosedAs": "UNKNOWN",
+    "periodicWatchdogIsAtomicExclusion": false,
+    "explanation": "Inspeksi awal dan watchdog berkala 60 detik hanya mendeteksi aktivitas/guard yang sudah ada saat kueri dieksekusi dan menghentikan uji staging; mekanisme ini BUKAN penguncian atomik yang mencegah admin memulai ujian resmi baru di antara dua siklus polling. Koordinasi atomik lintas cluster tetap membutuhkan kebijakan operasional sekolah."
+  },
+  "emptyDbDefectReproduction": {
+    "reproduced": true,
+    "errorCode": "MIGRATION_LEDGER_MISSING",
+    "errorMessage": "Tabel ledger migrasi mas_meta.schema_migrations tidak ditemukan."
+  },
+  "unsafeTargetRejections": {
+    "rejectedTargets": [
+      {
+        "target": "mas_v4_prod:5432",
+        "code": "UNAPPROVED_DB_PORT"
+      },
+      {
+        "target": "mas_v4_prod:55432",
+        "code": "DISPOSABLE_DB_NAME_NOT_RUN_SCOPED"
+      },
+      {
+        "target": "mas_v4_sl2_dev:55432",
+        "code": "DISPOSABLE_DB_NAME_NOT_RUN_SCOPED"
+      },
+      {
+        "target": "mas_v4_sl2_test:55432",
+        "code": "DISPOSABLE_DB_NAME_NOT_RUN_SCOPED"
+      },
+      {
+        "target": "postgres:55432",
+        "code": "DISPOSABLE_DB_NAME_NOT_RUN_SCOPED"
+      }
+    ],
+    "dropDevRejected": "DISPOSABLE_DB_DROP_FORBIDDEN",
+    "allRejected": true
+  },
+  "existingCollisionRejection": {
+    "rejected": true,
+    "errorCode": "DISPOSABLE_DB_ALREADY_EXISTS",
+    "existingDbPreserved": true
+  },
+  "bootstrapFailureCleanup": {
+    "failureTriggered": true,
+    "droppedDb": true,
+    "removedMediaRoot": true,
+    "cleanupOk": true
+  },
+  "cleanupFailurePropagation": {
+    "explicitlyThrown": true,
+    "errorPrefix": "SL10_RC7_R2_CLEANUP_FAILED"
+  },
+  "mixedLifecycleResult": {
+    "databaseName": "mas_v4_sl2_test_run_34da53074eb7",
+    "bootstrapSteps": {
+      "clusterValidatedBeforeDbCreate": true,
+      "disposableDbCreated": true,
+      "migrationsAppliedCount": 44,
+      "migrationsTotalSteps": 44,
+      "ledgerVerifiedCount": 44,
+      "ledgerSqlSha256": "7d2963d418a7c603ae3a067da0a4d6298058ffd3a95522a4037cbeb12c56e426",
+      "ledgerPsqlSha256": "d457b5ed29b2a4a86f11602e8668feb2aacc6b95927119444796e5ebe0200a4b",
+      "fixturesSeeded": true,
+      "workerStarted": true
+    },
+    "cleanupReport": {
+      "databaseName": "mas_v4_sl2_test_run_34da53074eb7",
+      "droppedDb": true,
+      "removedMediaRoot": true,
+      "errors": [],
+      "ok": true
+    },
+    "scenariosExecuted": 20,
+    "ordinaryScenarios": 18,
+    "faultSeparated": 2,
+    "concurrencyTelemetry": {
+      "configuredAccounts": 18,
+      "offeredUsers": 18,
+      "targetPoolConcurrency": 6,
+      "achievedActiveAuthenticatedUsers": 18,
+      "achievedPeakInFlightRequests": 9,
+      "concurrencyShortfallDetected": false,
+      "note": "CI smoke bounded run: mengukur konkurensi in-flight aktual vs pool terbatas; BUKAN klaim kapasitas 1.000 pengguna simultan."
+    },
+    "generatorSaturation": {
+      "maxEventLoopP99Ms": 22.69,
+      "eventLoopSaturated": false,
+      "rssStartBytes": 108793856,
+      "rssPeakBytes": 144609280,
+      "rssEndBytes": 144609280,
+      "rssGrowthPct": 32.92,
+      "observedPgMetricsS16": {
+        "max_connections": 40,
+        "active_db_connections": 11,
+        "waiting_locks": 0,
+        "deadlocks": "0"
+      }
+    },
+    "integrity": {
+      "lostAnswers": 0,
+      "crossUserExposure": 0,
+      "duplicateAcceptedSubmissions": 0,
+      "falseSavedOrSubmittedIndicators": 0,
+      "unauthorizedOperations": 0,
+      "unplannedRestarts": 0
+    },
+    "s18RecoveryTimeMs": 252.6
+  },
+  "studentOnlyLifecycleResult": {
+    "databaseName": "mas_v4_sl2_test_run_a9ef86691b18",
+    "scenariosExecuted": 4,
+    "cleanupOk": true,
+    "achievedActiveAuthenticatedUsers": 4
+  },
+  "ledger35RejectionProof": {
+    "masV4Sl2Dev": {
+      "state": "UNKNOWN",
+      "reason": "UNSUPPORTED_LEDGER_35",
+      "profile": "L35_STAGING_LEGACY",
+      "steps": 35
+    },
+    "masV4Sl2Test": {
+      "state": "UNKNOWN",
+      "reason": "UNSUPPORTED_LEDGER_35",
+      "profile": "L35_STAGING_LEGACY",
+      "steps": 35
+    },
+    "allRejectedAsUnknown": true
+  },
+  "ledger42Compatibility": {
+    "stagingCleanState": "INACTIVE",
+    "prodTwinCleanState": "INACTIVE",
+    "stale3hState": "ACTIVE",
+    "advisoryLockState": "UNKNOWN",
+    "connectionFailureState": "UNKNOWN",
+    "allPassed": true
+  },
+  "ledger44Compatibility": {
+    "cleanState": "INACTIVE",
+    "fenceActiveState": "UNKNOWN",
+    "missingFenceNoSilentFallbackState": "UNKNOWN",
+    "missingFenceReasonCode": "MISSING_REQUIRED_OBJECT",
+    "malformedNullRejected": true,
+    "malformedNegativeRejected": true,
+    "allPassed": true
+  },
+  "persistentL35Unchanged": {
+    "dev35": {
+      "steps": 35,
+      "sql_digest": "6814316c37a78e9a0974817aa822b674e50be6f75525928271d155255b1cd0cc",
+      "attempts": 0,
+      "students": 0
+    },
+    "test35": {
+      "steps": 35,
+      "sql_digest": "6814316c37a78e9a0974817aa822b674e50be6f75525928271d155255b1cd0cc",
+      "attempts": 0,
+      "students": 0
+    },
+    "unchanged": true
+  },
+  "isolationVerification": {
+    "isolated": true,
+    "checkedSurfaceCount": 8,
+    "surfaces": [
+      "httpApiTraffic",
+      "authentication",
+      "mediaDelivery",
+      "realtimeSse",
+      "serviceWorkerScope",
+      "postgresqlPortAndDb",
+      "backgroundRequestsAllowlist",
+      "syntheticIdentityAndMediaRoot"
+    ]
+  },
+  "stopConditionOverCeiling": true,
+  "failureDetail": null,
+  "cleanupVerified": true,
+  "completed": true,
+  "stopped": true
+}
