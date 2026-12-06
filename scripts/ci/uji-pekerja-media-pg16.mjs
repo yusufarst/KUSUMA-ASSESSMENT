@@ -360,7 +360,7 @@ export async function runMultiWorkerMediaAcceptance({
         'idempotency-key': 'mw-w1-rec-1',
       },
       body: '{}',
-    });
+    }).catch(() => null);
     await b1;
 
     // Proof: fence committed BEFORE any file moved; Worker 2 rejected (409); Student admission blocked (55P03)
@@ -389,7 +389,7 @@ export async function runMultiWorkerMediaAcceptance({
     w1.releaseBarrier('before_first_rename');
     await bAfter1;
     await w1.killHard();
-    await w1ReconcilePromise.catch(() => null);
+    await w1ReconcilePromise;
 
     // Proof of partial FS effect + persistent fence surviving crash
     assert.equal(fs.existsSync(store.livePath(retKey1)), false);

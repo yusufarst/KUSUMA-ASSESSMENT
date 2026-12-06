@@ -1,9 +1,9 @@
 {
   "lastVerified": "2026-12-06 WIB",
   "previousVerifiedPublication": {
-    "commit": "36126390240750bc3aa6c76a80e56b6330da1305",
-    "tree": "39c124141537bd9b4dfcd85e36d018d433afbde0",
-    "manifestSha256": "1b0dfe4f670eebc7ff4ffc0cb3fe2f8a33f91c36cc5c9e60a02de6dde1a3d308"
+    "commit": "fc2930e967246772615279b6c402f691d1140ba6",
+    "tree": "7b2102bf5453d58bea7117d439ecf97261bb9a89",
+    "manifestSha256": "09c5a656053464c75b6fe7b036ab49715939b66c5b8fb1b2255401ace99fb02d"
   },
   "workstreams": [
     {
@@ -120,7 +120,7 @@
       "buktiImplementasi": "Publikasi awal dan satu sinkronisasi rutin sudah berhasil. Pemeriksaan baca-saja mengonfirmasi HEAD main.",
       "kekurangan": "Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.",
       "ujiWajib": "Periksa target, konteks, rahasia, manifest, pohon Git, hasil remote dan keterbatasan alur CI.",
-      "hasilUji": "Referensi publikasi terverifikasi sebelumnya (induk): 36126390240750bc3aa6c76a80e56b6330da1305 (369 blob, manifest 1b0dfe4f670eebc7ff4ffc0cb3fe2f8a33f91c36cc5c9e60a02de6dde1a3d308). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.",
+      "hasilUji": "Referensi publikasi terverifikasi sebelumnya (induk): fc2930e967246772615279b6c402f691d1140ba6 (369 blob, manifest 09c5a656053464c75b6fe7b036ab49715939b66c5b8fb1b2255401ace99fb02d). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.",
       "dependensi": [],
       "perbaikan": "Gunakan manifest tersendiri dengan SHA induk terpin. Proyeksikan ringkasan tanpa artefak privat.",
       "penghalang": "Gerbang publikasi harus diterapkan saat konten baru disiapkan.",

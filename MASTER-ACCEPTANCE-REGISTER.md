@@ -50,7 +50,7 @@ Aksi berikutnya. Verifikasi status sumber dan batas akses pada pengujian lokal s
 
 ## A05 — Sinkronisasi GitHub publik tersanitasi
 
-Referensi publikasi terverifikasi sebelumnya (induk): 36126390240750bc3aa6c76a80e56b6330da1305 (369 blob, manifest 1b0dfe4f670eebc7ff4ffc0cb3fe2f8a33f91c36cc5c9e60a02de6dde1a3d308). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.
+Referensi publikasi terverifikasi sebelumnya (induk): fc2930e967246772615279b6c402f691d1140ba6 (369 blob, manifest 09c5a656053464c75b6fe7b036ab49715939b66c5b8fb1b2255401ace99fb02d). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.
 
 Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.
 

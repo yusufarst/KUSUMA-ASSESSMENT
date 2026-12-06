@@ -1,4 +1,4 @@
-# Progres Terverifikasi KUSUMA ASSESSMENT (agy-pg16-mw3)
+# Progres Terverifikasi KUSUMA ASSESSMENT (agy-pg16-mw4)
 
-- Perbaikan resolusi modul `pg` pada pekerja anak rekonsiliasi media terisolasi (`scripts/ci/pekerja-media-child.mjs`).
+- Penambahan penangan galat langsung pada `w1ReconcilePromise` di `scripts/ci/uji-pekerja-media-pg16.mjs` agar skenario SIGKILL pekerja media di Node.js 24 menyelesaikan verifikasi pemulihan lintas proses secara utuh.
 - Seluruh berkas operasional host sekolah dan direktori privat tetap di luar repositori publik.
