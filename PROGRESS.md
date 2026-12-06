@@ -1,9 +1,8 @@
-# Ringkasan Pembaruan Cermin Publik KUSUMA ASSESSMENT (RC6 CI1 — Remediasi CLS, Paginasi Server Nyata & S14 PG16)
+# Ringkasan Pembaruan Cermin Publik KUSUMA ASSESSMENT (RC6 CI2 — Perbaikan Seed Cakupan Guru S14)
 
-Pembaruan kode aplikasi dan integrasi CI PostgreSQL 16 untuk kandidat `RC6` (`L44P`, tanpa migrasi skema baru):
+Perbaikan 1 baris fixture sintetis `S14` pada `scripts/ci/uji-integrasi-pg16-lengkap.mjs`:
 
-- Remediasi pergeseran tata letak (`CLS <= 0.1`): penstabilan metrik font `Inter Fallback`, reservasi tinggi motto & pemindahan peringatan offline di `LoginPage`, inisialisasi grup sidebar aktif & lazy dialog di `RoleShell` / `StudentDashboardPage`, lebar badge konstan di `DataSourceModeBadge`, tombol muat ulang stabil tanpa pergeseran ikon, serta tata letak kolom & tinggi minimum konsisten.
-- Paginasi server-side nyata paket soal dan bank soal (`GET /api/admin/catalog/packages` dan `GET /api/admin/catalog/questions`) dengan penerapan cakupan peran (`ADMIN`/`GURU`) dan periode aktif sebelum `LIMIT`/`OFFSET`, agregasi `facets`/`summary` akurat dari database, serta penghapusan batas 500 baris pada `listAdminPackages`.
-- Penambahan skenario `S14` pada `scripts/ci/uji-integrasi-pg16-lengkap.mjs` untuk memverifikasi `1.020` paket aktif (`+30` paket periode lama terisolasi), `1.050` butir soal, penolakan `SISWA`/`PENGAWAS` (`403`), cakupan `GURU` sesuai mapel, escape `ILIKE`, dan `EXPLAIN ANALYZE` di PostgreSQL 16.
+- Paket non-mapel guru (`INF-CI`, `BIO-CI`) pada benih 1.020 paket aktif kini memakai `owner_staff_id = NULL` (`CASE WHEN g % 3 = 1 THEN $3 ELSE NULL END`) agar sesuai kebijakan RLS guru (`0016`: `owner_staff_id = current_teacher_id() OR mapel IN assigned_mapel`) dan menguji isolasi tepat 340 paket `MTK-CI` serta penegasan `packageMeta === null` untuk paket di luar mapel guru.
+- Zero perubahan pada kode produksi aplikasi atau migrasi database.
 
 Penerapan ke server produksi tetap **NO-GO**.

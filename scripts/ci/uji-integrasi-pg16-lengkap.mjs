@@ -940,7 +940,7 @@ try {
              'BOTH',
              CASE WHEN g % 5 = 0 THEN 'DRAFT' ELSE 'AKTIF' END,
              $2,
-             $3,
+             CASE WHEN g % 3 = 1 THEN $3 ELSE NULL END,
              CASE WHEN g % 3 = 1 THEN 'X' WHEN g % 3 = 2 THEN 'XI' ELSE 'XII' END,
              '2026/2027',
              'GANJIL',
@@ -1119,6 +1119,7 @@ try {
         assert.equal(s14GuruQDenied.statusCode, 200);
         assert.equal(s14GuruQDenied.json().totalCount, 0);
         assert.equal(s14GuruQDenied.json().rows.length, 0);
+        assert.equal(s14GuruQDenied.json().packageMeta, null);
 
         // 5. EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) for paginated catalog queries (< 500ms)
         const exS14PackagesPage = await explainQuery(
