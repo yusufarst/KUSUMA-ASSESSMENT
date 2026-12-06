@@ -48,7 +48,7 @@ let phase = 'persiapan';
 let completed = false;
 const password = randomBytes(24).toString('base64url');
 const port = 18644;
-const clients = [];
+const clients = new Set();
 const cases = [];
 const { Client } = createRequire(resolve('apps/server/package.json'))('pg');
 const command = (file, args) => execute(file, args, { cwd: root, env, windowsHide: true, timeout: 30_000 });
@@ -94,8 +94,13 @@ async function connect(database = 'postgres', user = 'postgres', credential = pa
   });
   client.on('error', () => undefined);
   await client.connect();
-  clients.push(client);
+  clients.add(client);
   return client;
+}
+
+async function disconnect(client) {
+  await client.end();
+  clients.delete(client);
 }
 
 const claim = (role, sub = randomUUID(), sid = randomUUID()) => ({ role: 'authenticated', app_role: role, env: 'OFFICIAL', sub, sid });
@@ -214,8 +219,10 @@ try {
   await begin(two, admin);
   await rejected(two, 'SELECT * FROM public.exam_maintenance_fence', [], '42501');
   cases.push('Siswa dilarang memperoleh lindung dan tabel internal tidak dapat dibaca oleh peran aplikasi.');
+  await disconnect(one);
+  await disconnect(two);
   phase = 'ledger';
-  await runLedgerAcceptance({ root, controller, connect, milestones });
+  await runLedgerAcceptance({ root, controller, connect, disconnect, milestones, setPhase: value => { phase = value; } });
   completed = true;
 } catch (error) {
   const code = typeof error?.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : 'ASSERTION_OR_UNCLASSIFIED';
@@ -224,7 +231,7 @@ try {
   console.error(JSON.stringify({ phase, error: code, migrationStep }));
   process.exitCode = 1;
 } finally {
-  await Promise.allSettled(clients.map(client => client.end()));
+  await Promise.allSettled(Array.from(clients, client => disconnect(client)));
   const pidFile = path.join(dataDir, 'postmaster.pid');
   let stopped = !startIssued;
   try {

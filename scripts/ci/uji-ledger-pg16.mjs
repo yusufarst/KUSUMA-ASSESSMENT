@@ -132,7 +132,7 @@ async function verifyOfficialAdmission({ bootstrap, runtime, studentRuntime, adm
   await bootstrap.query("UPDATE public.exam_sessions SET status='SELESAI' WHERE sesi_id='SESI-RESMI-UJI'");
 }
 
-export async function runLedgerAcceptance({ root, controller, connect, milestones }) {
+export async function runLedgerAcceptance({ root, controller, connect, disconnect, milestones, setPhase }) {
   const migrations = verifiedEntries(root);
   const manifest = migrations.map(({ entry }) => entry);
   milestones.push({ test: 'hash input dan ledger historis', count: 43, prefix42, migration43: manifest.at(-1).sha256 });
@@ -154,6 +154,8 @@ export async function runLedgerAcceptance({ root, controller, connect, milestone
 
   const fresh = await database(freshDb, 43);
   assert.equal((await record(fresh.bootstrap, "SELECT to_regclass('public.exam_maintenance_fence') IS NOT NULL AS available")).available, true);
+  await disconnect(fresh.migrator);
+  await disconnect(fresh.bootstrap);
   milestones.push({ test: 'bootstrap database sintetis kosong', applied: 43 });
 
   const { bootstrap, migrator } = await database(upgradeDb, 42);
@@ -192,6 +194,7 @@ export async function runLedgerAcceptance({ root, controller, connect, milestone
   await applyStep(migrator, migrations[42]);
   await verifyLedger(bootstrap, 43, manifest);
   assert.deepEqual(await fixtureRows(), before);
+  await disconnect(migrator);
   milestones.push({ test: 'upgrade 42→43 dengan rollback dan preservasi record sintetis', reapplied: 1, historical: 42 });
 
   const runtime = await connect(upgradeDb, 'mas_app_runtime', credentials.mas_app_runtime);
@@ -204,8 +207,10 @@ export async function runLedgerAcceptance({ root, controller, connect, milestone
   await bootstrap.query("UPDATE public.exam_attempts SET status='STOPPED' WHERE id=$1", [attemptId]);
 
   const studentRuntime = await connect(upgradeDb, 'mas_app_runtime', credentials.mas_app_runtime);
+  setPhase('rpc_ujian_resmi');
   await verifyOfficialAdmission({ bootstrap, runtime, studentRuntime, admin, student });
   milestones.push({ test: 'RPC ujian resmi memeriksa token dan kelanjutan serta memblokir pemeliharaan setelah periode aktif berubah', protected: true });
+  setPhase('rpc_latihan');
   await startClaims(studentRuntime, student);
   await studentRuntime.query("SET LOCAL lock_timeout = '400ms'");
   await startClaims(runtime, admin);
@@ -229,7 +234,8 @@ export async function runLedgerAcceptance({ root, controller, connect, milestone
   await assert.rejects(studentRuntime.query(startPractice), { code: '55P03' });
   await studentRuntime.query('ROLLBACK');
   assert.equal((await record(bootstrap, "SELECT count(*)::int AS count FROM public.exam_attempts WHERE mode='PRACTICE'")).count, 1);
-  milestones.push({ test: 'RPC latihan menunggu pengunci, terbuka setelah rollback, dan menolak saat penanda persisten aktif', protected: true });
+  milestones.push({ test: 'RPC latihan ditolak saat pengunci dipegang, terbuka setelah rollback, dan ditolak saat penanda persisten aktif', protected: true });
+  setPhase('pencabutan_sesi');
   await startClaims(runtime, student);
   await assert.rejects(runtime.query('SELECT public.rpc_finish_media_maintenance_fence($1)', [fence]), { code: '42501' });
   await runtime.query('ROLLBACK');
