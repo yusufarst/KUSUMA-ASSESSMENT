@@ -1671,7 +1671,8 @@
       "keputusan": "DISETUJUI",
       "referensiPemeriksaan": "apps/web/src/pages/admin",
       "penerimaan": "Belum diterima kembali secara menyeluruh",
-      "kelas": "FITUR"
+      "kelas": "FITUR",
+      "buktiV16": "fitur-browser-v16/results.json; bukti-kinerja-v16.json; hasil-integrasi-pg16-rc6-47665182423.json (S14)"
     },
     {
       "id": "FD-ADM-08",
@@ -1687,7 +1688,8 @@
       "keputusan": "DISETUJUI",
       "referensiPemeriksaan": "apps/web/src/pages/teacher/TeacherWorkspacePage.tsx",
       "penerimaan": "Belum diterima kembali secara menyeluruh",
-      "kelas": "FITUR"
+      "kelas": "FITUR",
+      "buktiV16": "fitur-browser-v16/results.json; bukti-kinerja-v16.json; hasil-integrasi-pg16-rc6-47665182423.json (S14)"
     },
     {
       "id": "FD-GRU-02",
@@ -1711,7 +1713,8 @@
       "keputusan": "DISETUJUI",
       "referensiPemeriksaan": "apps/web/src/pages/teacher/TeacherWorkspacePage.tsx",
       "penerimaan": "Belum diterima kembali secara menyeluruh",
-      "kelas": "FITUR"
+      "kelas": "FITUR",
+      "buktiV16": "fitur-browser-v16/results.json; bukti-kinerja-v16.json; hasil-integrasi-pg16-rc6-47665182423.json (S14)"
     },
     {
       "id": "FD-GRU-05",
@@ -1719,7 +1722,8 @@
       "keputusan": "DISETUJUI",
       "referensiPemeriksaan": "apps/web/src/pages/teacher/TeacherWorkspacePage.tsx",
       "penerimaan": "Belum diterima kembali secara menyeluruh",
-      "kelas": "FITUR"
+      "kelas": "FITUR",
+      "buktiV16": "fitur-browser-v16/results.json; bukti-kinerja-v16.json; hasil-integrasi-pg16-rc6-47665182423.json (S14)"
     },
     {
       "id": "FD-GRU-06",
@@ -2111,7 +2115,7 @@
         "apps/web/src/components/ui/tabs.tsx",
         "apps/web/src/styles/globals.css"
       ],
-      "penerimaan": "15/15 skenario browser sintetis lulus pada v15 (dan v14/v5 terdahulu). Perangkat fisik dan staging belum diverifikasi.",
+      "penerimaan": "15/15 skenario browser sintetis lulus pada v16 / RC6 (dan v15/v14/v5 terdahulu). Perangkat fisik dan staging belum diverifikasi.",
       "kelas": "ADDENDUM",
       "bukti": [
         "bukti-login-remediasi-v5.json",
@@ -2123,7 +2127,8 @@
         "login-pemulihan-sesi-v5.png"
       ],
       "buktiV14": "bukti-login-remediasi-v14.json",
-      "buktiV15": "bukti-login-remediasi-v15.json"
+      "buktiV15": "bukti-login-remediasi-v15.json",
+      "buktiV16": "bukti-login-remediasi-v16.json"
     },
     {
       "id": "ADD-SIS-04",
@@ -2159,7 +2164,8 @@
       "buktiV14": [
         "fitur-browser-v14/results.json",
         "apps/web/src/__tests__/untested-routes-and-reconciled-features.test.tsx"
-      ]
+      ],
+      "buktiV16": "fitur-browser-v16/results.json; bukti-kinerja-v16.json; hasil-integrasi-pg16-rc6-47665182423.json (S14)"
     },
     {
       "id": "ADD-GRU-06",
@@ -2171,7 +2177,7 @@
         "apps/web/src/lib/packageTemplates.ts",
         "apps/web/src/components/admin/AdminPackagesPanel.tsx"
       ],
-      "penerimaan": "Teruji unit/JSdom dan browser sintetis v15/v14 dalam cakupan lokal (5 templat bawaan + simpan/hapus kustom localStorage, durasiAfterTpl=120); penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan.",
+      "penerimaan": "Teruji unit/JSdom (rc6 & rc5) dan browser sintetis v16/v15/v14 dalam cakupan lokal (paginasi server GET /api/admin/catalog/packages & questions untuk 1.050 butir + templat lokal, durasiAfterTpl=120); penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan.",
       "kelas": "DISTINCT_NEW",
       "fdTerkaitHistoris": [],
       "catatanRekonsiliasi": "Menyediakan templat DOCX/XLSX resmi lokal dan pustaka templat struktur paket soal lokal (ASAS/PTS/Tryout/Latihan/Susulan) tanpa ketergantungan eksternal.",
@@ -2182,6 +2188,12 @@
       "buktiV15": [
         "bukti-kinerja-v15.json",
         "fitur-browser-v15/results.json",
+        "apps/web/src/__tests__/rc5-templates-pagination-rum-perf.test.tsx"
+      ],
+      "buktiV16": [
+        "bukti-kinerja-v16.json",
+        "fitur-browser-v16/results.json",
+        "apps/web/src/__tests__/rc6-server-pagination-and-cls.test.tsx",
         "apps/web/src/__tests__/rc5-templates-pagination-rum-perf.test.tsx"
       ]
     },

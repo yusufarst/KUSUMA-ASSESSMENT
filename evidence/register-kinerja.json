@@ -14,7 +14,8 @@
       "verifikasi": "Status awal tampil sebelum modul dimuat dan hilang saat formulir dirender. Pemulihan sesi tersimpan memakai status tersendiri."
     },
     "buktiV14": "bukti-login-remediasi-v14.json (15/15 PASS)",
-    "buktiV15": "bukti-login-remediasi-v15.json (15/15 PASS)"
+    "buktiV15": "bukti-login-remediasi-v15.json (15/15 PASS)",
+    "buktiV16": "bukti-login-remediasi-v16.json (15/15 PASS, CLS=0 pada /login)"
   },
   {
     "id": "PERF-02",
@@ -31,7 +32,8 @@
       "verifikasi": "Satu pengumpulan dalam skenario 320 px. Tanda terima muncul setelah satu respons final sintetis. Tidak ada galat browser atau fixture."
     },
     "buktiV14": "uji-ujian-dan-pwa-remediasi-v14.json (6/6 PASS)",
-    "buktiV15": "uji-ujian-dan-pwa-remediasi-v15.json (6/6 PASS)"
+    "buktiV15": "uji-ujian-dan-pwa-remediasi-v15.json (6/6 PASS)",
+    "buktiV16": "uji-ujian-dan-pwa-remediasi-v16.json (6/6 PASS, 0 galat halaman/fixture)"
   },
   {
     "id": "PERF-03",
@@ -61,7 +63,8 @@
       "bukti": "bukti-render-jadwal-v6.json",
       "catatan": "Hitungan panggilan timer kala jadwal kosong. Hitung mundur dan perpindahan ke riwayat tetap lolos.",
       "pembanding": "pembanding-remediasi-lokal-successor-rc4-browser-v5--successor-rc4-browser-v6-6-putaran-seimbang-siswa.json"
-    }
+    },
+    "buktiV16": "bukti-kinerja-v16.json (latensi tautan/tajuk 152-336 ms, LCP lab 148-540 ms, INP lab 16 ms; perangkat nyata terbuka)"
   },
   {
     "id": "PERF-04",
@@ -79,8 +82,8 @@
     "id": "PERF-05",
     "aspek": "Pencarian",
     "bukti": "apps/web/src/components/admin/AdminQuestionBankPanel.tsx",
-    "implementasi": "Indeks teks lokal, filter 140 ms, pengabaian muatan usang dan pratinjau rumus saat diminta.",
-    "verifikasi": "Fixture sintetis lulus. Pencarian tidak menambah permintaan daftar. Parse DOM turun 4→0 terhadap pengerjaan pertama pada fixture yang sama. Paket besar dan perangkat lambat masih terbuka.",
+    "implementasi": "Indeks teks lokal + plainTextCacheRef (stripHtmlToPlainText) di AdminQuestionBankPanel, filter 140 ms, pengabaian muatan usang, escape wildcard %/_ server, & pratinjau rumus saat diminta.",
+    "verifikasi": "Teruji unit (rc6-server-pagination-and-cls.test.tsx), PG16 CI run 47665182423 S14 (escape 100%_Uji = 1/1), dan Edge v16 sintetis 1.050 soal (search1050Ms=237 ms tanpa fallback limit=500); perangkat lambat fisik & beban server nyata tetap menunggu A10/A11.",
     "status": "NOT VERIFIED",
     "metrikSebelum": {
       "jumlahParseDomSaatInteraksi": 4
@@ -90,23 +93,31 @@
       "permintaanDaftarTambahan": 0
     },
     "buktiUji": "regresi-pencarian-bank-soal-v3.log",
-    "buktiSebelum": "regresi-pencarian-bank-soal.log"
+    "buktiSebelum": "regresi-pencarian-bank-soal.log",
+    "buktiV16": "bukti-kinerja-v16.json (search1050Ms=237, legacyLimit500Calls=0); hasil-integrasi-pg16-rc6-47665182423.json (S14 ILIKE escape)"
   },
   {
     "id": "PERF-06",
     "aspek": "Daftar besar",
-    "bukti": "apps/web/src/components/patterns/ResponsiveDataTable.tsx; apps/web/src/components/admin/AdminPackagesPanel.tsx; apps/web/src/components/admin/AdminQuestionBankPanel.tsx",
-    "implementasi": "AdminPaginationBar 25/50/100 + batas 500 pada daftar paket soal (adminApi.ts) serta bank soal (AdminQuestionBankPanel)",
-    "verifikasi": "Teruji unit/JSdom rc5-templates-pagination-rum-perf.test.tsx (500 paket & 500 butir soal) dan Edge v15 sintetis (rowsPage1=25, rowsSize50=50, search500Ms=86).",
+    "bukti": "apps/web/src/components/patterns/ResponsiveDataTable.tsx; apps/web/src/components/admin/AdminPackagesPanel.tsx; apps/web/src/components/admin/AdminQuestionBankPanel.tsx; apps/web/src/lib/adminApi.ts",
+    "implementasi": "Paginasi sisi server 25/50/100 (AdminPaginationBar) melalui GET /api/admin/catalog/packages dan GET /api/admin/catalog/questions dengan penghapusan batas client limit=500 serta seleksi lintas halaman.",
+    "verifikasi": "Teruji unit/JSdom (rc6-server-pagination-and-cls.test.tsx & rc5-templates-pagination-rum-perf.test.tsx), PG16 CI S14 (1.020 paket aktif + 30 legacy + 1.050 soal, halaman 41/41 & 42/42 tercapai), dan Edge v16 sintetis (rowsPage1=25, rowsSize100=100, legacyLimit500Calls=0, crossPageSelectedVisible=true, reachedQ1050=true, search1050Ms=237).",
     "status": "PASS",
     "metrikSebelum": null,
     "metrikSesudah": {
       "rowsPage1": 25,
-      "rowsSize50": 50,
-      "search500Ms": 86,
-      "limitPaket": 500
+      "rowsSize100": 100,
+      "search1050Ms": 237,
+      "legacyLimit500Calls": 0,
+      "crossPageSelectedVisible": true,
+      "reachedQ1050": true,
+      "totalActivePackagesTested": 1020,
+      "totalLegacyPackagesExcludedByActiveOnly": 30,
+      "totalQuestionsTested": 1050
     },
-    "buktiUji": "evidence-local/bukti-kinerja-v15.json; apps/web/src/__tests__/rc5-templates-pagination-rum-perf.test.tsx"
+    "buktiUji": "evidence-local/bukti-kinerja-v16.json; apps/web/src/__tests__/rc6-server-pagination-and-cls.test.tsx",
+    "buktiV15": "bukti-kinerja-v15.json (rowsPage1=25, rowsSize50=50, search500Ms=86, masih limit=500 pra-RC6)",
+    "buktiV16": "bukti-kinerja-v16.json (1.050 dataset, legacyLimit500Calls=0, crossPageSelectedVisible=true)"
   },
   {
     "id": "PERF-07",
@@ -130,7 +141,8 @@
     "metrikSebelum": null,
     "metrikSesudah": null,
     "buktiUji": null,
-    "buktiV14": "bukti-kinerja-v14.json & fitur-browser-v14/results.json (80 sel 0 overflow)"
+    "buktiV14": "bukti-kinerja-v14.json & fitur-browser-v14/results.json (80 sel 0 overflow)",
+    "buktiV16": "fitur-browser-v16/results.json (80 sel 0 overflow, 53/53 fungsi PASS)"
   },
   {
     "id": "PERF-09",
@@ -142,7 +154,8 @@
     "metrikSebelum": null,
     "metrikSesudah": null,
     "buktiUji": null,
-    "buktiV14": "fitur-browser-v14/results.json (decoding lazy/nonkritis terverifikasi)"
+    "buktiV14": "fitur-browser-v14/results.json (decoding lazy/nonkritis terverifikasi)",
+    "buktiV16": "fitur-browser-v16/results.json (80 sel 0 overflow, 53/53 fungsi PASS)"
   },
   {
     "id": "PERF-10",
@@ -154,7 +167,8 @@
     "metrikSebelum": null,
     "metrikSesudah": null,
     "buktiUji": null,
-    "buktiV14": "fitur-browser-v14/results.json (gambar soal ujian aktif lolos)"
+    "buktiV14": "fitur-browser-v14/results.json (gambar soal ujian aktif lolos)",
+    "buktiV16": "fitur-browser-v16/results.json (80 sel 0 overflow, 53/53 fungsi PASS)"
   },
   {
     "id": "PERF-11",
@@ -170,7 +184,8 @@
       "berkas": "bukti-login-remediasi-v5.json",
       "verifikasi": "Uji browser membatasi permintaan ke loopback. Logo dan modul disajikan dari build lokal."
     },
-    "buktiV14": "bukti-kinerja-v14.json (135 berkas lokal tanpa host pihak ketiga)"
+    "buktiV14": "bukti-kinerja-v14.json (135 berkas lokal tanpa host pihak ketiga)",
+    "buktiV16": "release-web-rc6 (141 berkas dikirim lokal, external: [])"
   },
   {
     "id": "PERF-12",
@@ -199,7 +214,8 @@
       "verifikasi": "Modul pemeriksaan perangkat: 0 permintaan saat panel tertutup dan 1 saat panel pertama dibuka."
     },
     "buktiV14": "bukti-kinerja-v14.json (index-DPqq8tP8.js 724.488 B raw / 213.361 B gzip-9)",
-    "buktiV15": "bukti-kinerja-v15.json & vite-v15.log (index-D3Cz2SKm.js 727.897 B raw / 214.472 B gzip-9)"
+    "buktiV15": "bukti-kinerja-v15.json & vite-v15.log (index-D3Cz2SKm.js 727.897 B raw / 214.472 B gzip-9)",
+    "buktiV16": "bukti-kinerja-v16.json & release-web-rc6 (dialog/observability malas terpisah; index-B-dgPjd5.js 629.369 B raw / 189.355 B gzip-9, CSS index-a08lWbgu.css 58.712 B raw / 12.665 B gzip-9)"
   },
   {
     "id": "PERF-14",
@@ -216,7 +232,8 @@
       "verifikasi": "Pemuatan ulang dengan service worker aktif menemukan tiga entri aset dan tidak menemukan respons API pada cache aset."
     },
     "buktiV14": "uji-ujian-dan-pwa-remediasi-v14.json & bukti-login-remediasi-v14.json (sw.js l41p-r2-ea5802179dbe3a0f)",
-    "buktiV15": "uji-ujian-dan-pwa-remediasi-v15.json & bukti-login-remediasi-v15.json (sw.js l41p-r2-3d6a69cc235dba17)"
+    "buktiV15": "uji-ujian-dan-pwa-remediasi-v15.json & bukti-login-remediasi-v15.json (sw.js l41p-r2-3d6a69cc235dba17)",
+    "buktiV16": "uji-ujian-dan-pwa-remediasi-v16.json & bukti-login-remediasi-v16.json (sw.js l41p-r2-d39d1644af761ecc)"
   },
   {
     "id": "PERF-15",
@@ -234,7 +251,8 @@
       "gzipKB": 209.47
     },
     "buktiUji": "build-rc2.log",
-    "buktiV14": "fitur-browser-v14/results.json (external: [])"
+    "buktiV14": "fitur-browser-v14/results.json (external: [])",
+    "buktiV16": "fitur-browser-v16/results.json (external: [])"
   },
   {
     "id": "PERF-16",
@@ -250,7 +268,8 @@
       "loadedInter": true
     },
     "buktiUji": "bukti-panel-pasang-v7.json",
-    "buktiV14": "bukti-kinerja-v14.json (7 Inter WOFF2 218.512 B lokal + 19 KaTeX WOFF2)"
+    "buktiV14": "bukti-kinerja-v14.json (7 Inter WOFF2 218.512 B lokal + 19 KaTeX WOFF2)",
+    "buktiV16": "release-web-rc6 (Inter & KaTeX WOFF2 lokal)"
   },
   {
     "id": "PERF-17",
@@ -280,7 +299,8 @@
       },
       "verifikasi": "Pembanding memakai gzip Node tingkat 9 untuk aset JS dan CSS yang direferensikan langsung oleh HTML. Pengujian ini mengukur ukuran berkas dan bukan latensi atau penggunaan CPU."
     },
-    "buktiV14": "regresi-frontend-lengkap-v14.log & vite-v14.log (build bersih)"
+    "buktiV14": "regresi-frontend-lengkap-v14.log & vite-v14.log (build bersih)",
+    "buktiV16": "regresi-frontend-lengkap-v16.log (42/42 berkas, 314/314 PASS)"
   },
   {
     "id": "PERF-18",
@@ -293,7 +313,8 @@
     "metrikSesudah": null,
     "buktiUji": null,
     "buktiV14": "bukti-kinerja-v14.json (gzip-9 lokal 2.320.630 B dari 4.190.593 B; kompresi Nginx/Brotli host tetap NOT VERIFIED)",
-    "buktiV15": "bukti-kinerja-v15.json & vite-v15.log (gzip-9 lokal 2.324.488 B dari 4.205.897 B [134 berkas]; kompresi Nginx/Brotli host tetap NOT VERIFIED)"
+    "buktiV15": "bukti-kinerja-v15.json & vite-v15.log (gzip-9 lokal 2.324.488 B dari 4.205.897 B [134 berkas]; kompresi Nginx/Brotli host tetap NOT VERIFIED)",
+    "buktiV16": "release-web-rc6 (141 berkas: 4.218.717 B raw / 2.331.109 B gzip-9) & bukti-kinerja-v16.json (390px gzip: /login & /siswa 204.515 B, /admin/beranda 319.833 B; kompresi Nginx/Brotli host tetap NOT VERIFIED)"
   },
   {
     "id": "PERF-19",
@@ -319,18 +340,28 @@
       "verifikasi": "Paket terpilih ditampilkan pada kedua build. Permintaan hasil, tugas latihan dan pengaturan sekolah turun dari tiga ke nol. Jumlah permintaan 11 menjadi 8 dalam fixture sesi yang sudah memiliki NIS."
     },
     "buktiV14": "bukti-login-remediasi-v14.json (baru median 1.761 ms, ulang median 1.640 ms)",
-    "buktiV15": "bukti-login-remediasi-v15.json (baru median 1.509 ms, ulang median 1.510 ms, 938.873 B)"
+    "buktiV15": "bukti-login-remediasi-v15.json (baru median 1.509 ms, ulang median 1.510 ms, 938.873 B)",
+    "buktiV16": "bukti-login-remediasi-v16.json (baru median 1.152 ms / p95 1.248 ms, ulang median 974 ms / p95 1.023 ms, 689.524 B)"
   },
   {
     "id": "PERF-20",
     "aspek": "Paginasi server",
-    "bukti": "apps/server/src/gateway/queryParser.ts; apps/web/src/lib/adminApi.ts",
-    "implementasi": "Batas parameter gateway REST & keyset audit terpasang; listAdminPackages meminta limit=500 dan S12 menguji EXPLAIN index PG16.",
-    "verifikasi": "Uji beban & latensi p95 server nyata di staging A10 masih terbuka",
+    "bukti": "apps/server/src/catalog/routes.ts; apps/server/src/gateway/queryParser.ts; apps/web/src/lib/adminApi.ts",
+    "implementasi": "Endpoint paginasi sisi server sejati GET /api/admin/catalog/packages dan GET /api/admin/catalog/questions: menerapkan RBAC (403 SISWA/PROKTOR, pembatasan assigned_mapel GURU), filter periodScope (ACTIVE_ONLY vs ALL), pencarian LIKE ter-escape, pengurutan stabil, LIMIT/OFFSET, COUNT(*) totalCount, dan facets sebelum pemotongan halaman.",
+    "verifikasi": "Teruji PG16 CI run 47665182423 S14 (1.020 aktif + 30 non-aktif paket + 1.050 soal, exS14PackagesPage=0.26 ms / exS14QuestionsPage=0.211 ms, indexUsed=true), unit backend admin-catalog-pagination.unit.test.ts, serta Edge v16; uji beban & latensi p95 server nyata di staging A10 tetap NOT VERIFIED.",
     "status": "NOT VERIFIED",
     "metrikSebelum": null,
-    "metrikSesudah": null,
-    "buktiUji": "hasil-integrasi-pg16-rc5-47656672513.json (exQuestions Limit indexUsed=true, executionTimeMs=0.019)"
+    "metrikSesudah": {
+      "exS14PackagesPageMs": 0.26,
+      "exS14QuestionsPageMs": 0.211,
+      "indexUsed": true,
+      "s14TotalActivePackages": 1020,
+      "s14TotalLegacyPackages": 30,
+      "s14GuruMTKPackages": 340,
+      "s14TotalQuestions": 1050
+    },
+    "buktiUji": "hasil-integrasi-pg16-rc6-47665182423.json (S14 PG16 + EXPLAIN ANALYZE); apps/server/test/admin-catalog-pagination.unit.test.ts",
+    "buktiV16": "hasil-integrasi-pg16-rc6-47665182423.json (S14 PASS, exS14PackagesPage=0.26ms, exS14QuestionsPage=0.211ms) & bukti-kinerja-v16.json (legacyLimit500Calls=0)"
   },
   {
     "id": "PERF-21",
@@ -354,7 +385,8 @@
     "metrikSebelum": null,
     "metrikSesudah": null,
     "buktiUji": "server-unit-akhir.log",
-    "buktiV14": "regresi-backend-unit-v14.log (24/24 unit server) & hasil-ci-pg16-47638587046.json (3 pekerja SIGKILL)"
+    "buktiV14": "regresi-backend-unit-v14.log (24/24 unit server) & hasil-ci-pg16-47638587046.json (3 pekerja SIGKILL)",
+    "buktiV16": "regresi-backend-unit-v16.log (26/26, 224/224), CI PG16 run 47665182423 (14/14), sl10-rc6 mock-test 20 skenario (MOCK_ONLY_NOT_HOST_ACCEPTANCE)"
   },
   {
     "id": "PERF-23",
@@ -365,7 +397,8 @@
     "status": "NOT VERIFIED",
     "metrikSebelum": null,
     "metrikSesudah": null,
-    "buktiUji": null
+    "buktiUji": null,
+    "buktiV16": "CI PG16 run 47665182423 S01 & sl10-rc6-extreme-engine.mjs RC6_SAFETY_THRESHOLDS"
   },
   {
     "id": "PERF-24",
@@ -377,7 +410,8 @@
     "metrikSebelum": null,
     "metrikSesudah": null,
     "buktiUji": null,
-    "buktiV14": "hasil-ci-pg16-47638587046.json (pekerja media & penanda 0024 lulus terisolasi) & bukti-kolektor-lokal-v14.json (emulasi)"
+    "buktiV14": "hasil-ci-pg16-47638587046.json (pekerja media & penanda 0024 lulus terisolasi) & bukti-kolektor-lokal-v14.json (emulasi)",
+    "buktiV16": "CI PG16 run 47665182423 (Step 5 + Step 6 14/14 PASS)"
   },
   {
     "id": "PERF-25",
@@ -400,7 +434,8 @@
     "metrikSebelum": null,
     "metrikSesudah": null,
     "buktiUji": null,
-    "buktiV14": "hasil-ci-pg16-47638587046.json (0->44, 42->44, pg_dump/psql pada PG 16.16)"
+    "buktiV14": "hasil-ci-pg16-47638587046.json (0->44, 42->44, pg_dump/psql pada PG 16.16)",
+    "buktiV16": "hasil-ci-pg16-rc6-47665182423.json (14/14 skenario PG 16.16)"
   },
   {
     "id": "PERF-27",
@@ -413,7 +448,8 @@
     "metrikSesudah": null,
     "buktiUji": null,
     "buktiV14": "hasil-ci-pg16-47638587046.json (totalIndexes: 37, examAnswersNode: Index Scan, examAttemptsNode: Index Scan)",
-    "buktiV15": "hasil-integrasi-pg16-rc5-47656672513.json (EXPLAIN ANALYZE S12: exAttempts Index Scan 0.009 ms, exAnswers Index Scan 0.007 ms, exQuestions Limit indexUsed=true 0.019 ms; host staging A10 masih terbuka)"
+    "buktiV15": "hasil-integrasi-pg16-rc5-47656672513.json (EXPLAIN ANALYZE S12: exAttempts Index Scan 0.009 ms, exAnswers Index Scan 0.007 ms, exQuestions Limit indexUsed=true 0.019 ms; host staging A10 masih terbuka)",
+    "buktiV16": "hasil-integrasi-pg16-rc6-47665182423.json (EXPLAIN S12+S14: exQuestions 0.019 ms, exAttempts 0.009 ms, exAnswers 0.009 ms, exPackages 0.007 ms, exS14PackagesPage 0.26 ms, exS14QuestionsPage 0.211 ms, semua indexUsed=true; staging A10 terbuka)"
   },
   {
     "id": "PERF-28",
@@ -424,7 +460,8 @@
     "status": "NOT VERIFIED",
     "metrikSebelum": null,
     "metrikSesudah": null,
-    "buktiUji": null
+    "buktiUji": null,
+    "buktiV16": "CI PG16 run 47665182423 S03/S09/S14"
   },
   {
     "id": "PERF-29",
@@ -465,7 +502,7 @@
     "aspek": "Tracing",
     "bukti": "apps/server/src/ops/tracing.ts; apps/server/src/app.ts; apps/web/src/components/admin/AdminServerHealthPanel.tsx",
     "implementasi": "Korelasi W3C traceparent + OperationTracer ring buffer lokal berbiaya IDR 0 dan kartu malas Observabilitas & RUM Lokal (tanpa SaaS berbayar).",
-    "verifikasi": "Lulus unit backend ops-tracing-and-rum.unit.test.ts, S13 live Fastify + PG16 CI 47656672513 (33 request terlacak / 14 bucket), serta Edge v15 (0 -> 1 panggilan saat dibuka).",
+    "verifikasi": "Lulus unit backend ops-tracing-and-rum.unit.test.ts, S13 live Fastify + PG16 CI 47665182423 (33 request terlacak / 14 bucket), serta Edge v16 (0 -> 1 panggilan saat dibuka).",
     "status": "PASS",
     "metrikSebelum": null,
     "metrikSesudah": {
@@ -474,14 +511,15 @@
       "obsCallsBeforeExpand": 0,
       "obsCallsAfterExpand": 1
     },
-    "buktiUji": "hasil-integrasi-pg16-rc5-47656672513.json; bukti-kinerja-v15.json; ops-tracing-and-rum.unit.test.ts"
+    "buktiUji": "hasil-integrasi-pg16-rc6-47665182423.json; bukti-kinerja-v16.json; ops-tracing-and-rum.unit.test.ts",
+    "buktiV16": "hasil-integrasi-pg16-rc6-47665182423.json (33 request / 14 bucket) & bukti-kinerja-v16.json (obsCallsBeforeExpand=0, obsCallsAfterExpand=1)"
   },
   {
     "id": "PERF-33",
     "aspek": "RUM privat",
     "bukti": "apps/web/src/lib/localRum.ts; apps/server/src/ops/rumRoutes.ts; apps/server/src/ops/tracing.ts",
     "implementasi": "Pengumpul Web Vitals lokal pasif di browser mengirim batch ke POST /api/ops/rum dan agregasi p75 24 jam di GET /api/admin/observability.",
-    "verifikasi": "Lulus unit server + Vitest frontend, S13 live Fastify + PG16 CI 47656672513 (2 sampel diterima / 2 bucket), serta Edge v15 (12 sampel dikirim aman).",
+    "verifikasi": "Lulus unit server + Vitest frontend, S13 live Fastify + PG16 CI 47665182423 (2 sampel diterima / 2 bucket), serta Edge v16 (14 sampel dikirim aman).",
     "status": "PASS",
     "metrikSebelum": null,
     "metrikSesudah": {
@@ -489,7 +527,8 @@
       "ciRumBuckets": 2,
       "edgeRumIngestedCount": 12
     },
-    "buktiUji": "hasil-integrasi-pg16-rc5-47656672513.json; bukti-kinerja-v15.json; rc5-templates-pagination-rum-perf.test.tsx"
+    "buktiUji": "hasil-integrasi-pg16-rc6-47665182423.json; bukti-kinerja-v16.json; rc5-templates-pagination-rum-perf.test.tsx",
+    "buktiV16": "hasil-integrasi-pg16-rc6-47665182423.json (2 sampel / 2 bucket) & bukti-kinerja-v16.json (rumIngestedCount=14)"
   },
   {
     "id": "PERF-34",
@@ -500,12 +539,16 @@
     "status": "NOT VERIFIED",
     "metrikSebelum": null,
     "metrikSesudah": {
-      "lcpP75LabMs": 316,
-      "clsP75Lab": 0.03670805340885953
+      "lcpP75LabMs": 276,
+      "clsP75Lab": 0.0007,
+      "maxClsRoute": 0.0131,
+      "inpP75LabMs": 16,
+      "v15BaselineClsP75Lab": 0.1285
     },
-    "buktiUji": "perbandingan-kinerja.json",
+    "buktiUji": "perbandingan-kinerja.json; bukti-kinerja-v15.json; bukti-kinerja-v16.json",
     "buktiV14": "Tetap NOT VERIFIED (pengukuran CWV/INP lapangan nyata belum tersedia)",
-    "buktiV15": "Tetap NOT VERIFIED (lab Edge v15 terukur di bukti-kinerja-v15.json: lcpP75LabMs=280, clsP75Lab=0.1285, inpP75LabMs=80; CWV lapangan produksi belum tersedia)"
+    "buktiV15": "Tetap NOT VERIFIED (lab Edge v15 terukur di bukti-kinerja-v15.json: lcpP75LabMs=280, clsP75Lab=0.1285, inpP75LabMs=80; CWV lapangan produksi belum tersedia)",
+    "buktiV16": "Tetap NOT VERIFIED (lab Edge v16 terukur di bukti-kinerja-v16.json: lcpP75LabMs=276, clsP75Lab=0.0007 [turun dari v15 0.1285], maxClsRoute=0.0131 [/siswa 1440px], seluruh 14 sel <= 0.1, inpP75LabMs=16; CWV lapangan produksi belum tersedia)"
   },
   {
     "id": "PERF-35",
@@ -576,6 +619,7 @@
       }
     },
     "buktiV14": "Tetap NOT VERIFIED (profil perangkat fisik Android/iOS nyata menunggu A11; browser sintetis v14 80/80 + 12/12 + 15/15 PASS)",
-    "buktiV15": "Tetap NOT VERIFIED (profil perangkat fisik Android/iOS nyata menunggu A11; Edge v15 terbatas 4xCPU/150ms terukur 4946/5159/7212 ms + 5/5 suite PASS)"
+    "buktiV15": "Tetap NOT VERIFIED (profil perangkat fisik Android/iOS nyata menunggu A11; Edge v15 terbatas 4xCPU/150ms terukur 4946/5159/7212 ms + 5/5 suite PASS)",
+    "buktiV16": "Tetap NOT VERIFIED (perangkat fisik Android/iOS nyata menunggu A11; Edge v16 terbatas 4xCPU/150ms/200KBps/390px: uncompressed readyMs 4418/4519/6793 ms [693.916 B / 1.106.321 B], simulasi gzip Nginx readyMs 1932/2027/2721 ms [204.515 B / 319.833 B], + 5/5 suite Edge v16 PASS)"
   }
 ]
