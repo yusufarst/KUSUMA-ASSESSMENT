@@ -1707,7 +1707,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         setCurrentIdx((i) => Math.min(Math.max(0, act.totalQuestions - 1), i + 1));
         return;
       }
-      if (lower === 'f') {
+      if (lower === 'r' || lower === 'f') {
         e.preventDefault();
         act.toggleDoubt();
         return;
@@ -1717,14 +1717,13 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         setShortcutHelpOpen(true);
         return;
       }
-      if (
-        act.activeQ.jenis_soal === 'PG' &&
-        (lower === 'a' || lower === 'b' || lower === 'c' || lower === 'd' || lower === 'e')
-      ) {
-        const upper = lower.toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
-        if (act.optionLetters.has(upper)) {
+      if (act.activeQ.jenis_soal === 'PG') {
+        const option = (['A', 'B', 'C', 'D', 'E'] as const).find(
+          (letter, index) => letter.toLowerCase() === lower || String(index + 1) === lower
+        );
+        if (option && act.optionLetters.has(option)) {
           e.preventDefault();
-          act.selectPg(upper);
+          act.selectPg(option);
         }
       }
     };
@@ -3019,11 +3018,11 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             </li>
             <li className="flex items-center justify-between gap-2">
               <span>Pilih jawaban Pilihan Ganda (PG)</span>
-              <span className="font-mono font-semibold text-[var(--fg-primary)]">A / B / C / D / E</span>
+              <span className="font-mono font-semibold text-[var(--fg-primary)]">A–E atau 1–5</span>
             </li>
             <li className="flex items-center justify-between gap-2">
               <span>Tandai atau hapus tanda Ragu-ragu</span>
-              <span className="font-mono font-semibold text-[var(--fg-primary)]">F</span>
+              <span className="font-mono font-semibold text-[var(--fg-primary)]">R atau F</span>
             </li>
             <li className="flex items-center justify-between gap-2">
               <span>Buka panduan pintasan</span>

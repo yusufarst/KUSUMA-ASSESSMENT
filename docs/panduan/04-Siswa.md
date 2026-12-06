@@ -10,6 +10,6 @@ Tombol Panduan Pasang Aplikasi ada di halaman masuk. Gunakan panduan tersebut bi
 
 ## Menggunakan keyboard dan menangani sambungan putus
 
-Tekan Tab untuk mencapai judul soal. Saat judul mendapat fokus, tekan tanda tanya untuk membuka panduan pintasan. Tekan Tab lagi untuk berpindah ke pilihan jawaban dan gunakan Espasi untuk memilih pada kontrol yang sesuai.
+Tekan Tab untuk mencapai judul soal. Saat judul mendapat fokus, tekan tanda tanya untuk membuka panduan pintasan. Untuk pilihan ganda, gunakan A–E atau 1–5 ketika judul soal mendapat fokus. Tekan R untuk menandai ragu-ragu. Tekan Tab untuk berpindah ke pilihan jawaban dan gunakan Espasi untuk memilih pada kontrol yang sesuai.
 
 Jika muncul keterangan bahwa jawaban tersimpan di perangkat, biarkan tab yang sama terbuka sampai server mengonfirmasi. Hindari menghapus penyimpanan peramban saat jawaban masih menunggu. Bila ada masalah setelah berpindah perangkat atau kode masuk ditolak, minta bantuan pengawas dan sampaikan nama sesi serta pesan pada layar.

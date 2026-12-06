@@ -26,7 +26,7 @@ Aksi berikutnya. Verifikasi pekerja media nyata, penutupan penanda dengan kepemi
 
 ## A02 — Seluruh 35 persyaratan kinerja
 
-8 PASS, 0 FAIL, 23 NOT VERIFIED, 4 NOT APPLICABLE. Regresi bank soal lulus 6/6. Saat pencarian, jumlah parse DOM pada fixture yang sama berkurang dari 4 ke 0 antara dua revisi remediasi dan tiada permintaan daftar tambahan.
+8 PASS, 0 FAIL, 23 NOT VERIFIED, 4 NOT APPLICABLE. Regresi bank soal lulus 6/6. Saat pencarian, jumlah parse DOM pada fixture yang sama berkurang dari 4 ke 0 antara dua revisi remediasi dan tiada permintaan daftar tambahan. Entri JS v7→v12 berubah dari 210.092 ke 210.234 byte gzip pada pembandingan lokal yang sama.
 
 23 butir belum terverifikasi dan pemeriksaan lintas peran untuk PERF-03 terbuka.
 
@@ -34,7 +34,7 @@ Aksi berikutnya. Uji pencarian dan permintaan yang terdampak pada rute terpilih.
 
 ## A03 — Penerimaan fitur empat peran
 
-Matriks punya 38/42 rute dengan bukti parsial. Uji web terdahulu mencakup 15 alur autentikasi dan 6 alur ujian/PWA. Regresi v9 lulus 25/25 dalam cakupan autentikasi, navigasi, konfirmasi pengumpulan dan fitur terkait. Belum ada penerimaan lengkap untuk 50 persyaratan yang berlaku.
+Sebanyak 34/34 pemeriksaan fungsional browser sintetis build v12 lulus setelah perbaikan referensi runner dan pencarian kontrol. Cakupan meliputi konfirmasi Admin 4, impor Guru 11, media koreksi Guru 5, ujian Siswa 10, dan Pengawas 4. Penerimaan penuh 0 dari 50 persyaratan, dengan satu addendum lulus lokal. Bukti rute 38/42 masih parsial.
 
 49 persyaratan belum diterima menyeluruh dan 1 addendum lulus lokal dengan gerbang fisik/staging tersisa. Empat pola rute belum diuji.
 
@@ -50,7 +50,7 @@ Aksi berikutnya. Verifikasi status sumber dan batas akses pada pengujian lokal s
 
 ## A05 — Sinkronisasi GitHub publik tersanitasi
 
-GitHub main terverifikasi pada 7ca2a5b6333dfe711b3b65646094fe44298b5204. Sebanyak 358 blob cocok dengan manifest yang dipindai. Dua pemindaian menerima satu pengecualian terklasifikasi yang sudah disetujui.
+GitHub main terverifikasi pada 2079725b89ab8af9413f5cc0c14cf86997f3f427. Sebanyak 364 blob diperiksa terhadap manifest. Snapshot dan blob lolos dengan satu pengecualian yang telah diklasifikasi. Panduan dan hasil CI terpilih sudah dipublikasikan.
 
 Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.
 
@@ -58,7 +58,7 @@ Aksi berikutnya. Sinkronkan hasil CI yang telah diverifikasi bersama perubahan b
 
 ## A06 — Aksesibilitas empat peran
 
-Edge v12 menyelesaikan 12/12 kombinasi empat peran pada 320/768/1440 px, skala 125%, tanpa temuan axe, overflow atau pageerror pada cakupan ini. Judul dialog konfirmasi pengumpulan terlihat dan menerima fokus pada tiga lebar. Pada v11 judul terpotong di 320 px. Regresi v12 lulus 24/24.
+Edge v13 lulus 12/12 kombinasi empat peran pada 320/768/1440 px dan skala teks 125% tanpa temuan axe dalam cakupan, overflow atau pageerror. Pada tiga lebar siswa, angka 1–5, R dan F bekerja sesuai fokus, sedangkan judul dialog terlihat serta menerima fokus. Regresi konfirmasi dan tanda terima akhir lulus 7/7.
 
 Pembaca layar pada perangkat nyata, semua alur setiap peran, kontras manual, serta kombinasi media, aksara, orientasi dan gerakan belum selesai diuji.
 
