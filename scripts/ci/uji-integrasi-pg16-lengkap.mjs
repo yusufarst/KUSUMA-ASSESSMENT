@@ -555,7 +555,7 @@ try {
         url: '/api/auth/logout',
         headers: { authorization: `Bearer ${guruLogin2.body.accessToken}` },
       });
-      assert.equal(logoutGuru2.res.statusCode, 200);
+      assert.equal(logoutGuru2.statusCode, 200);
       const meAfterLogout = await app.inject({
         method: 'GET',
         url: '/api/auth/me',
@@ -705,7 +705,7 @@ try {
           [attemptId]
         )
       ).rows[0];
-      assert.equal(attRow.status, 'SELESAI');
+      assert.equal(attRow.status, 'SUBMITTED');
       assert.equal(attRow.within_cap, true);
       // Saving after SELESAI fails closed
       const postSubmitSave = await app.inject({
@@ -791,7 +791,8 @@ try {
       assert.equal(hRes.statusCode, 200);
       const rRes = await app.inject({ method: 'GET', url: '/readyz' });
       assert.equal(rRes.statusCode, 200);
-      assert.equal(rRes.json().ready, true);
+      assert.equal(rRes.json().readiness, 'ready');
+      assert.equal(rRes.json().database, 'ok');
       const spoofedClientCheck = await app.inject({
         method: 'GET',
         url: '/healthz',
@@ -833,7 +834,7 @@ try {
         [PKG_MAIN]
       );
       const exAttempts = await explainQuery(
-        "SELECT id, status, deadline_at FROM public.exam_attempts WHERE id = $1::uuid AND status = 'SELESAI';",
+        "SELECT id, status, deadline_at FROM public.exam_attempts WHERE id = $1::uuid AND status = 'SUBMITTED';",
         [attemptId]
       );
       const exAnswers = await explainQuery(
