@@ -81,6 +81,13 @@ import type { ProctorParticipantStatus } from '@/types/domain';
 type StatusQuickFilter = 'ALL' | 'NEED_HELP' | 'IN_PROGRESS' | 'NOT_STARTED' | 'SUBMITTED' | 'STOPPED';
 type PracticeFilter = 'ALL' | 'IN_PROGRESS' | 'SUBMITTED' | 'NOT_STARTED';
 
+const PROCTOR_CHECKLIST_ITEMS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'identity', label: 'Periksa kartu peserta & kesesuaian denah kursi ruang.' },
+  { id: 'token', label: 'Siapkan token sesi 6 karakter / proyektor layar jika diperlukan.' },
+  { id: 'attendance', label: 'Catat status kehadiran manual di tab Administrasi Ruang.' },
+  { id: 'handover', label: 'Lengkapi catatan kejadian atau serah terima sebelum finalisasi Berita Acara.' },
+];
+
 interface UnifiedParticipantRow {
   rowKey: string;
   attempt_id: string | null;
@@ -251,6 +258,36 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   }, [selectedSesiId]);
   const [selectedLiveRoom, setSelectedLiveRoom] = useState<string>('');
   const [selectedPracticeAssignmentId, setSelectedPracticeAssignmentId] = useState<string>('');
+  const [checklistState, setChecklistState] = useState<Record<string, boolean>>({});
+  const proctorChecklistScope = session?.userId && selectedSesiId && selectedLiveRoom
+    ? `mas-v4-pgw-checklist-v1:${session.userId}:${selectedSesiId}:${selectedLiveRoom}`
+    : '';
+  useEffect(() => {
+    if (!proctorChecklistScope || typeof window === 'undefined') {
+      setChecklistState({});
+      return;
+    }
+    try {
+      const raw = window.localStorage?.getItem(proctorChecklistScope);
+      setChecklistState(raw ? (JSON.parse(raw) as Record<string, boolean>) : {});
+    } catch {
+      setChecklistState({});
+    }
+  }, [proctorChecklistScope]);
+  const toggleChecklistItem = (itemId: string) => {
+    setChecklistState((prev) => {
+      const next = { ...prev, [itemId]: !prev[itemId] };
+      if (proctorChecklistScope && typeof window !== 'undefined') {
+        try {
+          window.localStorage?.setItem(proctorChecklistScope, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      return next;
+    });
+  };
+  const checkedChecklistCount = PROCTOR_CHECKLIST_ITEMS.filter((item) => Boolean(checklistState[item.id])).length;
 
   const [liveParticipants, setLiveParticipants] = useState<LiveProctorParticipantRow[]>([]);
   const [liveRoomSummaries, setLiveRoomSummaries] = useState<LiveProctorRoomSummary[]>([]);
@@ -1424,6 +1461,29 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                 />
               ) : (
               <>
+              <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-3.5 py-2.5 text-xs">
+                <summary className="flex cursor-pointer select-none flex-wrap items-center justify-between gap-2 font-semibold text-[var(--fg-primary)]">
+                  <span>Daftar Periksa Persiapan Pengawas ({checkedChecklistCount}/{PROCTOR_CHECKLIST_ITEMS.length})</span>
+                  <Badge variant={checkedChecklistCount === PROCTOR_CHECKLIST_ITEMS.length ? 'success' : 'neutral'}>
+                    {checkedChecklistCount === PROCTOR_CHECKLIST_ITEMS.length ? 'Siap Memulai' : 'Opsional · Lokal Perangkat'}
+                  </Badge>
+                </summary>
+                <ul className="mt-2.5 space-y-1.5 text-[var(--fg-secondary)]">
+                  {PROCTOR_CHECKLIST_ITEMS.map((item) => (
+                    <li key={item.id}>
+                      <label className="flex min-h-[28px] cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-[var(--border-control)] accent-[var(--brand-primary)]"
+                          checked={Boolean(checklistState[item.id])}
+                          onChange={() => toggleChecklistItem(item.id)}
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </details>
               <div className="space-y-3">
               <div
                 className="flex flex-wrap items-center justify-between gap-2"

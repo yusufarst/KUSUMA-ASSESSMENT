@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useId, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
+  Bell,
   BookOpen,
   CalendarClock,
   ChevronDown,
@@ -36,6 +37,7 @@ import { ActionMenu, type ActionMenuItem } from '@/components/patterns/ActionMen
 import { DataSourceModeBadge } from '@/components/patterns/DataSourceModeBadge';
 import { SkipLink } from '@/components/patterns/SkipLink';
 import { PwaInstallControl } from '@/components/pwa/PwaInstallControl';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { NativeDialog } from '@/components/ui/dialog';
 import { NativeSheet } from '@/components/ui/sheet';
@@ -43,13 +45,36 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useI18n } from '@/i18n/I18nContext';
 import { runWithStaffConfirmation } from '@/lib/acx/acxClient';
 import { checkLocalPendingOriginState } from '@/lib/examStorage';
+import { fetchActiveAnnouncements, type ActiveSchoolAnnouncementItem } from '@/lib/l41Api';
+import { clearLastNonExamRoute, recordLastNonExamRoute } from '@/lib/lastNonExamRoute';
 import { cn } from '@/lib/utils';
 import { QuickNavPaletteDialog, type QuickNavEntry } from './QuickNavPaletteDialog';
 
 const LazyRoleHelpSheet = React.lazy(() => import('@/components/help/RoleHelpSheet'));
 
 export type SidebarMode = 'expanded' | 'collapsed' | 'hidden';
+export type UiTextSize = 'normal' | 'large';
 export const SIDEBAR_STORAGE_KEY = 'mas-v4-sidebar-mode-v1';
+const TEXT_SIZE_PREFIX = 'mas-v4-text-size-v1:';
+
+function makeNoticeReadKey(
+  userId: string | undefined,
+  role: string | undefined,
+  item: ActiveSchoolAnnouncementItem
+): string {
+  return `mas-v4-ann-dismissed:${userId || 'anon'}:${role || 'GUEST'}:${item.id}:${item.updated_at}`;
+}
+
+function readUiTextSize(userId?: string): UiTextSize {
+  if (typeof window === 'undefined') return 'normal';
+  try {
+    return window.localStorage?.getItem(`${TEXT_SIZE_PREFIX}${userId || 'guest'}`) === 'large'
+      ? 'large'
+      : 'normal';
+  } catch {
+    return 'normal';
+  }
+}
 
 export interface SidebarLeaf {
   type: 'link';
@@ -360,9 +385,72 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [helpOpen, setHelpOpen] = useState(false);
   const [switchingRole, setSwitchingRole] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [textSize, setTextSize] = useState<UiTextSize>(() => readUiTextSize(session?.userId));
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
+  const [notifItems, setNotifItems] = useState<ActiveSchoolAnnouncementItem[]>([]);
+  const [readVersion, setReadVersion] = useState(0);
 
   const sidebarId = useId();
   const isExamWorkspace = location.pathname.startsWith('/siswa/ujian');
+
+  useEffect(() => {
+    setTextSize(readUiTextSize(session?.userId));
+  }, [session?.userId]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.uiTextSize = isExamWorkspace ? 'normal' : textSize;
+  }, [isExamWorkspace, textSize]);
+
+  useEffect(() => {
+    if (!session?.userId || session.mustChangePassword || isExamWorkspace) return;
+    recordLastNonExamRoute(session.userId, session.role, `${location.pathname}${location.search}`);
+  }, [isExamWorkspace, location.pathname, location.search, session?.mustChangePassword, session?.role, session?.userId]);
+
+  const updateTextSize = (next: UiTextSize) => {
+    setTextSize(next);
+    try {
+      window.localStorage?.setItem(`${TEXT_SIZE_PREFIX}${session?.userId || 'guest'}`, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const openNotificationCenter = () => {
+    setNotificationsOpen(true);
+    if (!session?.accessToken) return;
+    setNotifLoading(true);
+    setNotifError(null);
+    void fetchActiveAnnouncements(session.accessToken)
+      .then((res) => setNotifItems(res.enabled ? res.items : []))
+      .catch(() => setNotifError('Belum dapat memuat daftar pemberitahuan sekolah saat ini.'))
+      .finally(() => setNotifLoading(false));
+  };
+
+  const isNoticeRead = (item: ActiveSchoolAnnouncementItem): boolean => {
+    void readVersion;
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage?.getItem(makeNoticeReadKey(session?.userId, session?.role, item)) === '1';
+    } catch {
+      return false;
+    }
+  };
+
+  const setNoticeRead = (item: ActiveSchoolAnnouncementItem, read: boolean) => {
+    if (typeof window !== 'undefined') {
+      try {
+        const key = makeNoticeReadKey(session?.userId, session?.role, item);
+        if (read) window.localStorage?.setItem(key, '1');
+        else window.localStorage?.removeItem(key);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setReadVersion((v) => v + 1);
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -518,6 +606,7 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     } catch {
       // Proceed cleanly if IndexedDB check is unavailable
     }
+    clearLastNonExamRoute(session?.userId, session?.role);
     logout();
     navigate('/login');
   };
@@ -898,17 +987,30 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 )}
 
                 {session && !session.mustChangePassword && !isExamWorkspace && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label="Buka pusat bantuan"
-                    onClick={() => setHelpOpen(true)}
-                    className="shrink-0 whitespace-nowrap"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="hidden lg:inline">Bantuan</span>
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Buka pusat notifikasi"
+                      onClick={openNotificationCenter}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      <Bell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="hidden lg:inline">Notifikasi</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Buka pusat bantuan"
+                      onClick={() => setHelpOpen(true)}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="hidden lg:inline">Bantuan</span>
+                    </Button>
+                  </>
                 )}
 
                 {showSidebar && !isExamWorkspace && (
@@ -957,6 +1059,18 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           </header>
 
+          {location.pathname === '/siswa' && (session?.role === 'SISWA' || session?.role === 'STUDENT_PORTAL') && (
+            <nav
+              aria-label="Navigasi siswa"
+              className="grid grid-cols-4 border-b border-[var(--border)] bg-white text-center text-xs font-semibold md:hidden"
+            >
+              <a className="grid min-h-11 place-items-center" href="#main-content">Beranda</a>
+              <a className="grid min-h-11 place-items-center" href="#official-exams-heading">Jadwal</a>
+              <a className="grid min-h-11 place-items-center" href="#practice-history-heading">Hasil</a>
+              <button type="button" className="min-h-11" onClick={openSettings}>Akun</button>
+            </nav>
+          )}
+
           <main
             id="main-content"
             className={cn(
@@ -966,14 +1080,6 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
           >
             {children}
           </main>
-          {location.pathname === '/siswa' && (session?.role === 'SISWA' || session?.role === 'STUDENT_PORTAL') && (
-            <nav aria-label="Navigasi siswa" className="sticky bottom-0 z-20 grid grid-cols-4 border-t border-[var(--border)] bg-white pb-[env(safe-area-inset-bottom)] text-center text-xs font-semibold md:hidden">
-              <a className="grid min-h-11 place-items-center" href="#main-content">Beranda</a>
-              <a className="grid min-h-11 place-items-center" href="#official-exams-heading">Jadwal</a>
-              <a className="grid min-h-11 place-items-center" href="#practice-history-heading">Hasil</a>
-              <button type="button" className="min-h-11" onClick={openSettings}>Akun</button>
-            </nav>
-          )}
         </div>
       </div>
 
@@ -1017,14 +1123,88 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
         title="Profil saya"
         closedBy="any"
       >
-        {session && <dl className="space-y-2 break-words text-sm">
-          <dt className="text-[var(--fg-muted)]">Nama akun</dt><dd className="font-semibold">{session.displayName}</dd>
-          <dt>Peran</dt><dd>{t.roleLabels[session.role]}</dd>
-          {(session.role === 'SISWA' || session.role === 'STUDENT_PORTAL') && <>
-            <dt>NIS</dt><dd>{session.studentNis || 'Belum tersedia'}</dd><dt>Kelas</dt><dd>{session.kelas || 'Belum tersedia'}</dd>
-          </>}
-          <dt>Sekolah</dt><dd>{t.schoolName}</dd>
-        </dl>}
+        {session && (
+          <div className="space-y-4">
+            <dl className="space-y-2 break-words text-sm">
+              <dt className="text-[var(--fg-muted)]">Nama akun</dt><dd className="font-semibold">{session.displayName}</dd>
+              <dt>Peran</dt><dd>{t.roleLabels[session.role]}</dd>
+              {(session.role === 'SISWA' || session.role === 'STUDENT_PORTAL') && <>
+                <dt>NIS</dt><dd>{session.studentNis || 'Belum tersedia'}</dd><dt>Kelas</dt><dd>{session.kelas || 'Belum tersedia'}</dd>
+              </>}
+              <dt>Sekolah</dt><dd>{t.schoolName}</dd>
+            </dl>
+            <div className="border-t border-[var(--border-subtle)] pt-3">
+              <p className="text-xs font-semibold text-[var(--fg-primary)]">Ukuran Teks Antarmuka (Non-Ujian)</p>
+              <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                Disimpan khusus untuk akun Anda di perangkat ini. Layar ujian tetap memakai pengatur huruf A-/A+ tersendiri.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Pilih ukuran teks antarmuka">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={textSize === 'normal' ? 'primary' : 'outline'}
+                  aria-pressed={textSize === 'normal'}
+                  onClick={() => updateTextSize('normal')}
+                >
+                  Normal (100%)
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={textSize === 'large' ? 'primary' : 'outline'}
+                  aria-pressed={textSize === 'large'}
+                  onClick={() => updateTextSize('large')}
+                >
+                  Besar (112%)
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </NativeDialog>
+      <NativeDialog
+        open={notificationsOpen}
+        onOpenChange={setNotificationsOpen}
+        title="Pusat Notifikasi Sekolah"
+        description="Daftar pengumuman resmi aktif beserta status baca per akun."
+        closedBy="any"
+      >
+        <div className="space-y-3 text-xs">
+          {notifLoading ? (
+            <p className="text-[var(--fg-secondary)]">Memuat pemberitahuan terbaru…</p>
+          ) : notifError ? (
+            <p className="text-[var(--status-danger)]">{notifError}</p>
+          ) : notifItems.length === 0 ? (
+            <p className="text-[var(--fg-secondary)]">Belum ada pengumuman aktif dari panitia sekolah saat ini.</p>
+          ) : (
+            <ul className="max-h-80 space-y-2 overflow-auto">
+              {notifItems.map((item) => {
+                const alreadyRead = isNoticeRead(item);
+                return (
+                  <li key={item.id} className="rounded-lg border border-[var(--border-subtle)] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-[var(--fg-primary)]">{item.title}</p>
+                      <Badge variant={alreadyRead ? 'neutral' : 'info'}>
+                        {alreadyRead ? 'Sudah dibaca' : 'Belum dibaca'}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-[var(--fg-secondary)]">{item.body_text}</p>
+                    <div className="mt-2 flex justify-end">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setNoticeRead(item, !alreadyRead)}
+                      >
+                        {alreadyRead ? 'Tampilkan Lagi di Beranda' : 'Tandai Sudah Dibaca'}
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </NativeDialog>
       <ChangeOwnPasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
       {!isExamWorkspace && quickNavEntries.length > 0 && (

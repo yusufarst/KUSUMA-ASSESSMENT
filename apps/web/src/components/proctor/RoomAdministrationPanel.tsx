@@ -60,10 +60,13 @@ export const RoomAdministrationPanel: React.FC<RoomAdministrationPanelProps> = (
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<{ title: string; hint: string } | null>(null);
 
-  // Minutes state
+  // Minutes & handover state
   const [roomCondition, setRoomCondition] = useState('TERTIB');
   const [generalNotes, setGeneralNotes] = useState('');
   const [proctorOverride, setProctorOverride] = useState('');
+  const [handoverFrom, setHandoverFrom] = useState('');
+  const [handoverTo, setHandoverTo] = useState('');
+  const [handoverSummary, setHandoverSummary] = useState('');
 
   // Incident modal state
   const [incidentOpen, setIncidentOpen] = useState(false);
@@ -468,6 +471,61 @@ export const RoomAdministrationPanel: React.FC<RoomAdministrationPanelProps> = (
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--fg-primary)]"
               />
             </div>
+
+            <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-3">
+              <summary className="cursor-pointer select-none font-semibold text-[var(--fg-primary)]">
+                Catatan Serah Terima Pengawas (Opsional)
+              </summary>
+              <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor={`${baseId}-ho-from`}>Pengawas Pemberi Tugas</Label>
+                  <Input
+                    id={`${baseId}-ho-from`}
+                    value={handoverFrom}
+                    onChange={(e) => setHandoverFrom(e.target.value)}
+                    placeholder="Nama pengawas sebelumnya"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${baseId}-ho-to`}>Pengawas Penerima Tugas</Label>
+                  <Input
+                    id={`${baseId}-ho-to`}
+                    value={handoverTo}
+                    onChange={(e) => setHandoverTo(e.target.value)}
+                    placeholder="Nama pengawas pengganti"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <Label htmlFor={`${baseId}-ho-summary`}>Ringkasan Kondisi Ruang / Token / Kendala</Label>
+                  <Input
+                    id={`${baseId}-ho-summary`}
+                    value={handoverSummary}
+                    onChange={(e) => setHandoverSummary(e.target.value)}
+                    placeholder="Contoh: 32 peserta aktif, 1 pindah perangkat selesai, ruang tertib"
+                  />
+                </div>
+              </div>
+              <div className="mt-2 flex justify-end">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!handoverFrom.trim() || !handoverTo.trim()}
+                  onClick={() => {
+                    const waktuWib = new Intl.DateTimeFormat('id-ID', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                      timeZone: 'Asia/Jakarta',
+                    }).format(new Date());
+                    const entry = `[Serah Terima Pengawas · ${waktuWib} WIB] Dari: ${handoverFrom.trim()} -> Kepada: ${handoverTo.trim()}${handoverSummary.trim() ? ` | Catatan: ${handoverSummary.trim()}` : ''}`;
+                    setGeneralNotes((prev) => (prev.trim() ? `${prev.trim()}\n${entry}` : entry));
+                    setHandoverSummary('');
+                  }}
+                >
+                  Sisipkan ke Berita Acara
+                </Button>
+              </div>
+            </details>
 
             <div className="flex flex-wrap justify-end gap-2">
               <Button

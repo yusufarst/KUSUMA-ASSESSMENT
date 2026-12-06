@@ -1,10 +1,11 @@
 # Panduan Pengawas KUSUMA ASSESSMENT
 
-Masuk lewat Staf Sekolah. Jika akun juga dipakai mengajar, pilih peran Pengawas. Periksa ruang dan sesi yang ditugaskan.
+Masuk lewat Staf Sekolah. Jika akun juga dipakai mengajar, pilih peran Pengawas. Periksa ruang dan sesi yang ditugaskan. Tombol Notifikasi dan Profil saya di header memberi akses cepat ke pengumuman sekolah, panduan peran, serta pilihan ukuran teks antarmuka.
 
-- Buka ruang pengawasan untuk memeriksa peserta. Gunakan denah dan filter untuk menemukan peserta yang masih perlu bantuan.
-- Berikan kode masuk untuk sesi yang benar. Sebelum memberi kode bantuan atau menyetujui pindah perangkat, cocokkan nama, kelas, ruang dan sesi peserta.
-- Catat kehadiran dan kejadian pada ruang yang ditugaskan. Tinjau berita acara sebelum mencetak atau menyerahkan.
+- Gunakan Daftar Periksa Persiapan Pengawas di bagian atas pemantauan untuk memastikan kesiapan ruang sebelum sesi dimulai.
+- Buka ruang pengawasan untuk memeriksa peserta. Gunakan denah kursi, ringkasan status, proyektor token kontras tinggi, dan filter cepat (termasuk Peserta Butuh Bantuan) untuk menemukan peserta yang perlu dibantu.
+- Berikan kode masuk atau QR buka blokir untuk sesi yang benar. Sebelum memberi kode bantuan atau menyetujui pindah perangkat, cocokkan nama, kelas, ruang dan sesi peserta.
+- Catat kehadiran manual (terpisah dari status ujian server) dan kejadian pada tab Administrasi Ruang. Saat terjadi pergantian pengawas jaga, lengkapi formulir Catatan Serah Terima Pengawas dan sisipkan ke Berita Acara sebelum meninjau dan mencetak ringkasan.
 - Bedakan jawaban yang menunggu pengiriman dengan ujian yang telah dikumpulkan. Jika ada kendala jaringan, minta siswa menjaga perangkat semula dan laporkan ke panitia.
 - Bila penerimaan ujian tertahan karena pemeliharaan, catat ruang, sesi, dan waktu kejadian lalu hubungi panitia. Peserta yang sudah mengerjakan tetap mengikuti panduan penyimpanan jawaban pada layar ujiannya.
 

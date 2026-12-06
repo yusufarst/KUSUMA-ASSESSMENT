@@ -151,7 +151,12 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
                 </Button>
               </Link>
             ) : activePeriodLabel ? (
-              <Badge variant="brand">Periode: {activePeriodLabel}</Badge>
+              <Badge
+                variant="brand"
+                className="max-w-full whitespace-normal rounded-xl text-left sm:whitespace-nowrap sm:rounded-full"
+              >
+                Periode: {activePeriodLabel}
+              </Badge>
             ) : undefined
           }
         />
@@ -170,7 +175,11 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
                     <h2 className="text-sm font-semibold text-[var(--fg-primary)]">
                       Status Kesiapan Ujian
                     </h2>
-                    <Badge variant={readiness.isFullyReady ? 'success' : 'warning'} dot>
+                    <Badge
+                      variant={readiness.isFullyReady ? 'success' : 'warning'}
+                      dot
+                      className="max-w-full whitespace-normal rounded-xl text-left sm:whitespace-nowrap sm:rounded-full"
+                    >
                       {readiness.statusLabel} ({readiness.completionPct}%)
                     </Badge>
                   </div>

@@ -167,6 +167,82 @@ export async function triggerAdminMediaReconcile(
   return parsed;
 }
 
+export interface MediaMaintenanceFenceStatus {
+  ok?: boolean;
+  active: boolean;
+  fence_id: string | null;
+  actor_user_id?: string | null;
+  actor_session_id?: string | null;
+  started_at?: string | null;
+  actor_session_active?: boolean;
+  owned_by_caller_session?: boolean;
+  owned_by_caller_user?: boolean;
+  server_now?: string;
+}
+
+export async function fetchMediaMaintenanceFenceStatus(
+  accessToken: string
+): Promise<MediaMaintenanceFenceStatus> {
+  const { res, refreshOutcome } = await fetchWithSingleFlightAuthRetry(accessToken, (bearer) =>
+    fetch(`${INSFORGE_PUBLIC_CONFIG.baseUrl}/api/media/reconcile/fence`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${bearer}` },
+      signal: AbortSignal.timeout(10_000),
+    })
+  );
+  const body = await decodeJsonSafe(res);
+  if (!res.ok) {
+    throwApiErrorFromResponse(res, body, refreshOutcome);
+  }
+  return body as unknown as MediaMaintenanceFenceStatus;
+}
+
+export async function recoverMediaMaintenanceFence(
+  accessToken: string,
+  payload: {
+    expected_fence_id: string;
+    reason: string;
+    takeover_revoked_session: boolean;
+  },
+  options: {
+    reauthPassword: string;
+    idempotencyKey?: string;
+  }
+): Promise<Record<string, unknown>> {
+  const endpoint = '/api/media/reconcile/recover';
+  const idempotencyKey =
+    options.idempotencyKey?.trim() ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `media-recover-${crypto.randomUUID()}`
+      : `media-recover-${Date.now()}`);
+  const { res, refreshOutcome } = await fetchWithSingleFlightAuthRetry(accessToken, (bearer) =>
+    fetch(`${INSFORGE_PUBLIC_CONFIG.baseUrl}${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${bearer}`,
+        'X-Action-Confirmed': 'true',
+        'Idempotency-Key': idempotencyKey,
+        'X-Reauth-Password': options.reauthPassword,
+      },
+      body: JSON.stringify({
+        expected_fence_id: payload.expected_fence_id,
+        reason: payload.reason,
+        takeover_revoked_session: payload.takeover_revoked_session,
+        _confirm: true,
+        _idempotency_key: idempotencyKey,
+        _reauth_password: options.reauthPassword,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    })
+  );
+  const parsed = await decodeJsonSafe(res);
+  if (!res.ok) {
+    throwApiErrorFromResponse(res, parsed, refreshOutcome);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 export type AnnouncementSeverity = 'INFO' | 'IMPORTANT' | 'URGENT';
 export type AnnouncementStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type AnnouncementTargetRole = 'ADMIN' | 'GURU' | 'PENGAWAS' | 'SISWA';

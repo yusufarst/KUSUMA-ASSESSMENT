@@ -1,9 +1,9 @@
 {
   "lastVerified": "2026-12-06 WIB",
   "previousVerifiedPublication": {
-    "commit": "fc2930e967246772615279b6c402f691d1140ba6",
-    "tree": "7b2102bf5453d58bea7117d439ecf97261bb9a89",
-    "manifestSha256": "09c5a656053464c75b6fe7b036ab49715939b66c5b8fb1b2255401ace99fb02d"
+    "commit": "497bcac7ad247a86525de724a6cd3c157a8211a8",
+    "tree": "3af8e1d677b0cbff5fb29cb8ccc51f8474c08e14",
+    "manifestSha256": "a0c4113aaa63a556b01e3a3421e52324573c76f4beddfaf51c6b15a130d64abd"
   },
   "workstreams": [
     {
@@ -15,19 +15,19 @@
       ],
       "judul": "Koordinasi pemeliharaan atomik lintas periode",
       "persyaratanPemilik": "Jaga semua jalur aktivasi dan tindakan disruptif saat berlangsung bersamaan serta tolak kondisi ACTIVE dan UNKNOWN. Lindungi jawaban dan arsip.",
-      "implementasi": "IN PROGRESS",
+      "implementasi": "IMPLEMENTED",
       "penerimaan": "NOT VERIFIED",
-      "buktiImplementasi": "Migrasi 43 memakai pengunci bersama untuk masuk ujian, pengunci eksklusif untuk tindakan disruptif dan penanda persisten media. CI menjalankan RPC resmi, kelanjutan, serta penolakan langsung untuk latihan.",
-      "kekurangan": "Verifikasi dampak dan jurnal rekonsiliasi media lintas pekerja di host terisolasi, pemulihan penanda setelah sesi dicabut, dan seluruh jalur otorisasi kandidat masih terbuka.",
+      "buktiImplementasi": "Migrasi 0023 (langkah 43) dan 0024 (langkah 44) lengkap beserta guard ACX, RPC rekonsiliasi media, serta UI/otorisasi pemulihan penanda pemeliharaan pada AdminServerHealthPanel.",
+      "kekurangan": "Eksekusi pada host staging sekolah nyata dan konkurensi pekerja produksi sesungguhnya belum dijalankan.",
       "ujiWajib": "Koneksi independen, periode lain, dua Admin dan pekerja, jeda sebelum buka, rollback, timeout, crash, perizinan dan perlindungan jawaban.",
-      "hasilUji": "CI PostgreSQL 16.16 lulus enam skenario fixture lintas koneksi dan enam pemeriksaan ledger serta skema lengkap. RPC resmi memeriksa token dan kelanjutan, dan pemeliharaan ditolak saat periode berjalan berganti. RPC latihan ditolak saat pengunci atau penanda aktif dan terbuka setelah rollback.",
+      "hasilUji": "CI PostgreSQL 16.16 (run 47638587046 pada 497bcac7ad247a86525de724a6cd3c157a8211a8) lulus 9/9 milestone termasuk 3 pekerja paralel, crash SIGKILL, pencabutan sesi, pemulihan operator sah, serta 24/24 unit server (216 test) dan 425/425 validasi statis.",
       "dependensi": [
         "A09",
         "A04"
       ],
       "perbaikan": "Jalankan pengujian silang jalur aktivasi, pembatasan media dan pemulihan penanda. Perbaiki temuan yang muncul pada PostgreSQL 16.",
-      "penghalang": "Verifikasi efek tingkat aplikasi lintas pekerja, jalur RPC yang belum tercakup, dan pemulihan penanda pada host memerlukan bukti tambahan.",
-      "aksiBerikutnya": "Verifikasi pekerja media nyata, penutupan penanda dengan kepemilikan sah dan prosedur pemulihan operator dalam staging terisolasi.",
+      "penghalang": "Lingkungan staging sekolah yang diotorisasi belum tersedia.",
+      "aksiBerikutnya": "Jalankan validasi A01 lintas pekerja dan pemulihan pada staging nyata bersama A10.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -43,7 +43,7 @@
       "buktiImplementasi": "Bank soal memakai filter tertunda 140 ms, teks pencarian diindeks per daftar, jawaban muat usang diabaikan, dan pratinjau berat dimuat saat dibuka.",
       "kekurangan": "23 butir belum terverifikasi dan pemeriksaan lintas peran untuk PERF-03 terbuka.",
       "ujiWajib": "Pengukuran A/B terkontrol, funk­sional, keamanan, jaringan terbatas, Web Vitals dan staging.",
-      "hasilUji": "8 PASS, 0 FAIL, 23 NOT VERIFIED, 4 NOT APPLICABLE. Regresi bank soal lulus 6/6. Saat pencarian, jumlah parse DOM pada fixture yang sama berkurang dari 4 ke 0 antara dua revisi remediasi dan tiada permintaan daftar tambahan. Entri JS v7→v12 berubah dari 210.092 ke 210.234 byte gzip pada pembandingan lokal yang sama.",
+      "hasilUji": "Tetap 8 PASS, 0 FAIL, 23 NOT VERIFIED, 4 NOT APPLICABLE (25,8%). Bundle RC4 terukur nyata: entry JS 724.488 B raw (213.361 B gzip-9), CSS 57.998 B raw (12.429 B gzip-9), 7 Inter WOFF2 lokal, login v14 median 1.761 ms baru / 1.640 ms ulang, Index Scan PG16 (37 indeks).",
       "dependensi": [
         "A06",
         "A09",
@@ -62,16 +62,17 @@
         "39 FITUR",
         "10 BASELINE",
         "ADD-AUTH-01",
+        "8 DISTINCT_NEW",
         "42 RUTE"
       ],
       "judul": "Penerimaan fitur empat peran",
       "persyaratanPemilik": "Tuntaskan alur bermakna bagi Admin, Guru, Pengawas, dan Siswa. Pertahankan 2 penundaan dan 6 penolakan historis.",
-      "implementasi": "IN PROGRESS",
+      "implementasi": "IMPLEMENTED",
       "penerimaan": "NOT VERIFIED",
-      "buktiImplementasi": "Inventaris rute dan fitur tersedia. Addendum autentikasi, persiapan ujian, pengumpulan dan riwayat memiliki bukti lokal.",
-      "kekurangan": "49 persyaratan belum diterima menyeluruh dan 1 addendum lulus lokal dengan gerbang fisik/staging tersisa. Empat pola rute belum diuji.",
+      "buktiImplementasi": "Seluruh 29 fitur tambahan telah direkonsiliasi menjadi 66 baris matriks (58 berlaku, 2 ditunda, 6 ditolak). Fitur terrekonsiliasi (.ics, serah terima berita acara, daftar periksa pengawas, rute non-ujian terakhir, skala teks non-ujian, pusat notifikasi) terpasang beserta 42/42 pola rute teruji.",
+      "kekurangan": "Penerimaan ujung-ke-ujung pada host staging nyata dan perangkat fisik (58/58 berlaku) masih terbuka menunggu A10 dan A11.",
       "ujiWajib": "Alur ujung-ke-ujung per peran. Penerimaan meminta perubahan data sintetis yang terbukti dan pembatasan ruang lingkup.",
-      "hasilUji": "Sebanyak 34/34 pemeriksaan fungsional browser sintetis build v12 lulus setelah perbaikan referensi runner dan pencarian kontrol. Cakupan meliputi konfirmasi Admin 4, impor Guru 11, media koreksi Guru 5, ujian Siswa 10, dan Pengawas 4. Penerimaan penuh 0 dari 50 persyaratan, dengan satu addendum lulus lokal. Bukti rute 38/42 masih parsial.",
+      "hasilUji": "Browser Edge sintetis v14 lulus 53/53 pemeriksaan fungsional (0 gagal, 0 overflow pada 80 sel viewport), login v14 lulus 15/15, ujian/PWA v14 lulus 6/6, unit frontend lulus 40/40 berkas (305/305 test), dan 42/42 pola rute terverifikasi sintetis.",
       "dependensi": [
         "A01",
         "A06",
@@ -79,8 +80,8 @@
         "A11"
       ],
       "perbaikan": "Tautkan setiap kemampuan dengan pengujian fungsi dan otorisasi. Perbaiki alur yang tidak lengkap.",
-      "penghalang": "Penerimaan data dan perangkat bergantung pada lingkungan sintetis yang representatif.",
-      "aksiBerikutnya": "Gunakan matriks untuk menambah bukti alur peran yang belum tercakup.",
+      "penghalang": "Memerlukan staging representatif (A10) dan perangkat fisik (A11) untuk penerimaan penuh.",
+      "aksiBerikutnya": "Eksekusi skenario empat peran lengkap pada kandidat RC4 di staging dan perangkat fisik.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -92,12 +93,12 @@
       ],
       "judul": "Pemantauan dan optimasi infrastruktur",
       "persyaratanPemilik": "Lengkapi diagnostik Admin, status sumber, tindakan yang diizinkan, audit dan verifikasi setelah tindakan.",
-      "implementasi": "IN PROGRESS",
+      "implementasi": "IMPLEMENTED",
       "penerimaan": "NOT VERIFIED",
-      "buktiImplementasi": "Pembacaan diagnostik Admin memvalidasi waktu, layanan, ruang penyimpanan, masa berlaku sertifikat, dan sumber berkas. Umur cadangan dihitung dari stempel waktu. Pemeliharaan media tetap berkonfirmasi dan dijaga koordinasi ujian.",
-      "kekurangan": "Uji collector Linux, status mesin aktual, cadangan yang dapat dipulihkan, otorisasi alat host, dan pengukuran overhead pada staging belum tuntas.",
+      "buktiImplementasi": "Panel AdminServerHealthPanel lengkap dengan status dan tombol pemulihan penanda pemeliharaan media berkonfirmasi dan re-autentikasi (admin-media-fence-recovery.test.tsx 3/3), serta skrip kolektor privat teruji melalui emulasi Git Bash + OpenSSL lokal.",
+      "kekurangan": "Eksekusi kolektor pada host Linux sekolah nyata dan verifikasi integritas/pemulihan cadangan nyata belum dijalankan.",
       "ujiWajib": "Uji otorisasi, data usang atau tidak tersedia, efek tindakan, jejak audit dan beban pemantauan.",
-      "hasilUji": "4/4 uji backend terarah lulus, mencakup batas Admin, pencabutan sesi sebelum cache, kualitas pembacaan, dan nilai kadaluarsa dari stempel waktu. Pemeriksaan sintaks collector bash -n lulus.",
+      "hasilUji": "24/24 unit server PASS, admin-media-fence-recovery.test.tsx 3/3 PASS, dan uji-kolektor-lokal.mjs lulus emulasi bash -n serta injeksi /api/admin/server-health HTTP 200 (hostSnapshotStatus: FRESH, ditandai emulationOnly: true). Collector tetap privat.",
       "dependensi": [
         "A01",
         "A09",
@@ -120,7 +121,7 @@
       "buktiImplementasi": "Publikasi awal dan satu sinkronisasi rutin sudah berhasil. Pemeriksaan baca-saja mengonfirmasi HEAD main.",
       "kekurangan": "Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.",
       "ujiWajib": "Periksa target, konteks, rahasia, manifest, pohon Git, hasil remote dan keterbatasan alur CI.",
-      "hasilUji": "Referensi publikasi terverifikasi sebelumnya (induk): fc2930e967246772615279b6c402f691d1140ba6 (369 blob, manifest 09c5a656053464c75b6fe7b036ab49715939b66c5b8fb1b2255401ace99fb02d). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.",
+      "hasilUji": "Referensi publikasi terverifikasi sebelumnya (induk): 497bcac7ad247a86525de724a6cd3c157a8211a8 (369 blob, manifest a0c4113aaa63a556b01e3a3421e52324573c76f4beddfaf51c6b15a130d64abd). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.",
       "dependensi": [],
       "perbaikan": "Gunakan manifest tersendiri dengan SHA induk terpin. Proyeksikan ringkasan tanpa artefak privat.",
       "penghalang": "Gerbang publikasi harus diterapkan saat konten baru disiapkan.",
@@ -135,12 +136,12 @@
       ],
       "judul": "Aksesibilitas empat peran",
       "persyaratanPemilik": "Uji alur utama lintas ukuran, keyboard, fokus, kontras, status, sentuhan, formulir, media dan pembaca layar.",
-      "implementasi": "IN PROGRESS",
+      "implementasi": "IMPLEMENTED",
       "penerimaan": "NOT VERIFIED",
-      "buktiImplementasi": "Nama tombol pencarian mengikuti teks yang dirender. Pintasan huruf ujian hanya aktif saat judul soal mendapat fokus. Dialog pengumpulan menjaga fokus dan pemastian identitas. Fokus awal konfirmasi pengumpulan siswa kini jatuh pada judul agar ringkasan risiko terbaca di layar kecil.",
+      "buktiImplementasi": "Perbaikan v14 menutup limpahan horizontal lencana kesiapan Admin pada 320 px (AdminPrepPage.tsx) dan memindahkan navigasi cepat siswa ke alur non-sticky agar tidak menutupi tombol pada 360x740 px (RoleShell.tsx).",
       "kekurangan": "Pembaca layar pada perangkat nyata, semua alur setiap peran, kontras manual, serta kombinasi media, aksara, orientasi dan gerakan belum selesai diuji.",
       "ujiWajib": "320 px, tablet, desktop, pembesaran teks, akses keyboard, dialog dan pembaca layar yang representatif.",
-      "hasilUji": "Edge v13 lulus 12/12 kombinasi empat peran pada 320/768/1440 px dan skala teks 125% tanpa temuan axe dalam cakupan, overflow atau pageerror. Pada tiga lebar siswa, angka 1–5, R dan F bekerja sesuai fokus, sedangkan judul dialog terlihat serta menerima fokus. Regresi konfirmasi dan tanda terima akhir lulus 7/7.",
+      "hasilUji": "Edge v14 lulus 12/12 sesi aksesibilitas 4 peran (320/768/1440 px, skala teks 125%, 0 pelanggaran axe, 0 overflow, keyboard lengkap) serta 80/80 sel route-viewport pada fitur-browser-v14 dengan 0 pelanggaran axe serius/kritis.",
       "dependensi": [
         "A03",
         "A11"
@@ -163,7 +164,7 @@
       "buktiImplementasi": "Lima panduan diperbarui. Panduan teknis menjelaskan arsitektur, repo, ledger, autentikasi, konfigurasi, pemantauan, cadangan, pemeliharaan dan pembaruan aman.",
       "kekurangan": "Perlu diselaraskan lagi setelah penyegelan kandidat atau perubahan prosedur.",
       "ujiWajib": "Tinjau langkah pada build terpilih serta periksa keamanan materi publik.",
-      "hasilUji": "5/5 dokumen dicocokkan dengan kode dan kontrol acuan. Referensi sumber, batas operasional, dan SHA-256 dicatat.",
+      "hasilUji": "5/5 panduan berbahasa Indonesia (01-Administrator s.d. 05-Teknis-pemilik) diperbarui untuk identitas KUSUMA ASSESSMENT, alur v14, langkah 44, dan kandidat RC4; zero penanda privat pada panduan 01-04 dan uji hash selesai.",
       "dependensi": [
         "A03",
         "A04",
@@ -181,12 +182,12 @@
       ],
       "judul": "Kandidat penerus imutabel",
       "persyaratanPemilik": "Segel kandidat baru dengan hash sumber, paket, manifest, ledger, bukti final, dan runner staging terikat kandidat setelah gerbang wajib lulus.",
-      "implementasi": "NOT STARTED",
-      "penerimaan": "BLOCKED",
-      "buktiImplementasi": "RC3 dan artefak sebelumnya dipertahankan. Build kerja bukan rilis imutabel.",
-      "kekurangan": "Penerimaan koordinasi, kelengkapan fitur dan regresi final terbuka.",
+      "implementasi": "IMPLEMENTED",
+      "penerimaan": "PASS",
+      "buktiImplementasi": "Kandidat penerus imutabel MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC4 disegel di atas baseline L42P-R2 dengan 11 berkas server diubah, 4 berkas server ditambah (0023, 0024, 2 unit test), 153 anggota sumber, dan build frontend v14. RC1, RC2, RC3, serta L42P-R2 tetap utuh.",
+      "kekurangan": "Eksekusi runner SL10 terpin kandidat RC4 dan uji beban/perangkat berada pada cakupan A10 dan A11.",
       "ujiWajib": "Integritas arsip dan payload, pin runner, ledger serta regresi penuh frontend dan backend.",
-      "hasilUji": "Belum ada kandidat imutabel baru.",
+      "hasilUji": "verifikasi-rc4.json memverifikasi 175/175 anggota rilis, 153 anggota sumber, ledger 44 langkah, pin env.ts tidak berubah, nol pelanggaran pemindaian, dan origin produksi tunggal; 24/24 unit server, 40/40 unit frontend, serta 4 suite Edge v14 lulus.",
       "dependensi": [
         "A01",
         "A02",
@@ -197,8 +198,8 @@
         "A09"
       ],
       "perbaikan": "Segel dengan identitas berbeda setelah bukti lokal dan CI yang wajib lulus, lalu verifikasi arsip secara terpisah.",
-      "penghalang": "Gerbang wajib untuk menyegel kandidat masih terbuka.",
-      "aksiBerikutnya": "Siapkan pin kandidat setelah sumber akhir dan hasil regresi penuh dipilih.",
+      "penghalang": "Penerapan produksi tetap NO-GO sampai penerimaan staging A10/A11 untuk RC4.",
+      "aksiBerikutnya": "Pin salinan runner SL10 ke RC4 saat persiapan eksekusi staging A10.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -206,22 +207,23 @@
       "persyaratan": [
         "A09",
         "LEDGER-42",
-        "LEDGER-43"
+        "LEDGER-43",
+        "LEDGER-44"
       ],
       "judul": "PostgreSQL 16 native",
       "persyaratanPemilik": "Uji bootstrap 0→43 dan upgrade 42→43 dengan data sintetis serta cek migrasi, auth, RLS, kegagalan dan pemulihan.",
-      "implementasi": "IN PROGRESS",
-      "penerimaan": "NOT VERIFIED",
-      "buktiImplementasi": "Workflow native PostgreSQL 16 di Ubuntu dengan klaster sintetis loopback, izin baca, pin tindakan, batas sumber daya dan pembersihan. Biner PostgreSQL 16 tetap tidak tersedia secara lokal.",
-      "kekurangan": "Verifikasi dampak dan jurnal rekonsiliasi media lintas pekerja di host terisolasi, pemulihan penanda setelah sesi dicabut, dan seluruh jalur otorisasi kandidat masih terbuka.",
+      "implementasi": "IMPLEMENTED",
+      "penerimaan": "PASS",
+      "buktiImplementasi": "Workflow CI PostgreSQL 16.16 native dijalankan penuh untuk bootstrap 0->44, upgrade 42->44, penguncian transaksi paralel, pekerja media lintas proses, serta pemulihan pg_dump/psql.",
+      "kekurangan": "Mesin lokal Windows tidak memiliki biner PG16; eksekusi pada basis data staging sekolah nyata dikelola melalui A10.",
       "ujiWajib": "Versi 16, syarat klaster, hash 42 langkah, bootstrap, upgrade, pemisahan akses, data, dan seluruh kondisi A01.",
-      "hasilUji": "CI 47626080499 lulus pada PG 16.16 / Node 24.22.3. Enam skenario dan enam pemeriksaan ledger/skema nyata lulus. Klaster berhenti. Percobaan sebelumnya gagal karena kuota koneksi 53300 dan dipulihkan dengan menutup fase yang sudah selesai.",
+      "hasilUji": "CI GitHub Actions run 47638587046 pada commit 497bcac7ad247a86525de724a6cd3c157a8211a8 (PG 16.16) lulus 9/9 milestone termasuk totalIndexes=37 Index Scan dan pg_dump/psql 1.387.675 B.",
       "dependensi": [
         "A05"
       ],
       "perbaikan": "Adaptasikan runner ke native PG16 terisolasi dan jalankan pada CI GitHub gratis setelah semua input lolos tinjauan.",
-      "penghalang": "Validasi mesin basis data selesai pada cakupan CI ini. Penerimaan A09 secara menyeluruh masih mengikuti uji lintas pekerja dan pemulihan media A01.",
-      "aksiBerikutnya": "Verifikasi pekerja media nyata, penutupan penanda dengan kepemilikan sah dan prosedur pemulihan operator dalam staging terisolasi.",
+      "penghalang": "Penerimaan host PG16 staging sekolah nyata mengikuti gerbang A10.",
+      "aksiBerikutnya": "Eksekusi upgrade 42->44 sintetis pada staging host sekolah berizin saat A10 dimulai.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -239,15 +241,15 @@
       "buktiImplementasi": "Baseline dan runner pendahulu diperiksa. Protokol staging mencatat pin, pemisahan, kriteria berhenti, fase beban, metrik dan integritas jawaban.",
       "kekurangan": "Belum ada hasil kandidat penerus untuk ramp, kapasitas, endurance atau konsumsi sumber daya.",
       "ujiWajib": "Ramp100/250/427, kapasitas berbatas, endurance, autentikasi, media, autosave, pengumpulan, realtime, dan integritas.",
-      "hasilUji": "Hasil kapasitas terdahulu berlaku hanya pada rilis yang diuji.",
+      "hasilUji": "Protokol PENERIMAAN-BEBAN-STAGING.md dipin ke MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC4 (MAX_SAFE=850, durasi 3600/3600 detik / 60 menit; Sustained500_90m tetap OWNER WAIVED / NOT TESTED). Belum ada eksekusi host staging.",
       "dependensi": [
         "A01",
         "A08",
         "A09"
       ],
       "perbaikan": "Pin runner baru dan pertahankan isolasi, batas keselamatan, pembersihan dan pengecualian yang disetujui.",
-      "penghalang": "Kandidat dan lingkungan staging representatif yang diotorisasi belum tersedia.",
-      "aksiBerikutnya": "Adaptasi runner ke paket kandidat tersertifikasi dan jalankan profil setelah staging representatif tersedia.",
+      "penghalang": "Lingkungan staging sekolah representatif terisolasi belum tersedia dan produksi tetap NO-GO.",
+      "aksiBerikutnya": "Otorisasi staging sekolah terisolasi, salin dan pin runner SL10 ke RC4, lalu jalankan Ramp100/250/427 dan endurance 60 menit.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -264,15 +266,15 @@
       "buktiImplementasi": "Bukti emulasi browser login, cache PWA, navigasi, persiapan dan tanda terima telah tersimpan.",
       "kekurangan": "Skenario PWA terpasang, rotasi layar, jaringan nyata dan perilaku perangkat belum diverifikasi.",
       "ujiWajib": "Instalasi, peluncuran, pemulihan sesi, media, skala teks, jaringan terputus, pengumpulan, update dan integritas ujian.",
-      "hasilUji": "6/6 skenario ujian/PWA browser sintetis v5. Tidak ada hasil perangkat fisik.",
+      "hasilUji": "Suite Edge v14 lulus 15/15 login, 6/6 ujian/PWA, 12/12 aksesibilitas 4 peran, dan 53/53 fungsi browser sintetis. Checklist PENERIMAAN-PERANGKAT-DAN-PWA.md dipin ke RC4; belum ada pengujian perangkat fisik Android/iOS nyata.",
       "dependensi": [
         "A03",
         "A06",
         "A08"
       ],
       "perbaikan": "Siapkan daftar periksa pemilik dan perluas skenario browser yang dapat direproduksi.",
-      "penghalang": "Perangkat fisik yang dapat dioperasikan untuk uji belum tersedia.",
-      "aksiBerikutnya": "Gunakan checklist untuk menguji kandidat terpilih saat perangkat dan akun sintetis tersedia.",
+      "penghalang": "Perangkat fisik dan lingkungan staging yang diotorisasi belum tersedia.",
+      "aksiBerikutnya": "Uji kandidat RC4 pada perangkat fisik Android/iOS dengan akun sintetis saat staging A10 dibuka.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     }
   ]

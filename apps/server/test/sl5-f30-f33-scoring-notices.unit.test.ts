@@ -381,7 +381,7 @@ describe('SL5 F33 — truthful continuity in every ACX audit (verified ACTIVE/IN
                 rowCount: 1,
               } as never;
             }
-            if (sqlText.includes('public.rpc_get_exam_continuity_status')) {
+            if (sqlText.includes('public.rpc_get_exam_continuity_status') || sqlText.includes('public.rpc_lock_exam_maintenance')) {
               if (mode === 'DB_ERROR') throw new Error('SIMULATED_CONTINUITY_FAILURE');
               return { ...ok, rows: [{ status: {
                 continuity_state: mode,

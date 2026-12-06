@@ -31,6 +31,7 @@ import {
   type BackendPublicConfigStatus,
 } from '@/lib/insforge';
 import { normalizeTransferTicket } from '@/lib/sl6/recoveryApi';
+import { resolvePostLoginDestination } from '@/lib/lastNonExamRoute';
 import { cn } from '@/lib/utils';
 import type { UserRole } from '@/types/domain';
 
@@ -44,12 +45,8 @@ const description = 'Platform asesmen digital terpadu yang mendukung penyelengga
 
 type LoginDoor = 'student' | 'staff';
 
-function resolvePostLoginHome(role: UserRole, mustChangePassword: boolean): string {
-  if (mustChangePassword) return '/ubah-sandi-awal';
-  if (role === 'ADMIN') return '/admin/beranda';
-  if (role === 'GURU') return '/guru';
-  if (role === 'PENGAWAS') return '/pengawas/ruang';
-  return '/siswa';
+function resolvePostLoginHome(role: UserRole, mustChangePassword: boolean, userId?: string): string {
+  return resolvePostLoginDestination(role, mustChangePassword, userId);
 }
 
 export const LoginPage: React.FC = () => {
@@ -125,7 +122,7 @@ export const LoginPage: React.FC = () => {
   }
 
   if (!restoringSession && session?.mode === 'INSFORGE_LIVE' && session.accessToken) {
-    return <Navigate to={resolvePostLoginHome(session.role, session.mustChangePassword)} replace />;
+    return <Navigate to={resolvePostLoginHome(session.role, session.mustChangePassword, session.userId)} replace />;
   }
 
   const trimmedIdent = identifier.trim();
@@ -247,7 +244,7 @@ export const LoginPage: React.FC = () => {
         activeAttemptSelection: null,
       });
 
-      navigate(resolvePostLoginHome(res.session.role, res.session.mustChangePassword), {
+      navigate(resolvePostLoginHome(res.session.role, res.session.mustChangePassword, res.session.userId), {
         replace: true,
       });
     } catch {

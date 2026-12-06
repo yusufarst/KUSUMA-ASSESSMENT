@@ -1,7 +1,8 @@
 import React from 'react';
-import { Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { NativeDialog } from '@/components/ui/dialog';
+import { downloadOfficialScheduleIcs } from '@/lib/icsExport';
 import type { LiveOfficialAssignment } from '@/types/domain';
 
 export interface StudentExamCardDialogProps {
@@ -128,6 +129,21 @@ export const StudentExamCardDialog: React.FC<StudentExamCardDialogProps> = ({
         </div>
 
         <div className="no-print flex flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={assignments.length === 0}
+            onClick={() =>
+              downloadOfficialScheduleIcs(assignments, {
+                schoolName,
+                studentLabel: `${studentName} (${studentNisOrId})`,
+              })
+            }
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Unduh Jadwal (.ics)</span>
+          </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Cetak Kartu</span>

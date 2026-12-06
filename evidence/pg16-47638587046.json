@@ -1,0 +1,67 @@
+{
+  "revision": "497bcac7ad247a86525de724a6cd3c157a8211a8",
+  "version": "postgres (PostgreSQL) 16.16 (Ubuntu 16.16-1.pgdg24.04+1)",
+  "node": "v24.22.3",
+  "cases": [
+    "Pengunci eksklusif menolak admin kedua dan aktivasi siswa, lalu dilepas saat rollback.",
+    "Aktivasi praktikum lintas periode memblokir pemeliharaan saat belum dan sudah commit.",
+    "Lindung persisten bertahan setelah backend terputus dan pelepasan oleh admin berbeda ditolak.",
+    "Jendela ujian periode lain dalam dua menit memblokir pemeliharaan.",
+    "Timeout transaksi pemeliharaan yang belum mendapat lindung persisten melepaskan penguncian transaksional.",
+    "Siswa dilarang memperoleh lindung dan tabel internal tidak dapat dibaca oleh peran aplikasi."
+  ],
+  "milestones": [
+    {
+      "test": "hash input dan ledger historis",
+      "count": 44,
+      "prefix42": "ecfc1f800f065379f94892ce2a58bc50b74d08a1ce69fc69880ca73e606e7795",
+      "migration43": "7325538da66a6939fd6e358f7baba81dfc32823d64702ca426184a38377263f0",
+      "migration44": "21f2392a31aaf452af5ffb75c78e1b1e68431631b5f61513f7acb2f4ef72f89e"
+    },
+    {
+      "test": "bootstrap database sintetis kosong",
+      "applied": 44
+    },
+    {
+      "test": "upgrade 42→44 dengan rollback pada 43/44 dan preservasi record sintetis",
+      "reapplied": 2,
+      "historical": 42
+    },
+    {
+      "test": "RPC ujian resmi memeriksa token dan kelanjutan serta memblokir pemeliharaan setelah periode aktif berubah",
+      "protected": true
+    },
+    {
+      "test": "RPC latihan ditolak saat pengunci dipegang, terbuka setelah rollback, dan ditolak saat penanda persisten aktif",
+      "protected": true
+    },
+    {
+      "test": "peran runtime, aktivitas ujian, penanda, dan pencabutan otorisasi pada skema nyata",
+      "protected": true
+    },
+    {
+      "test": "rencana kueri indeks PostgreSQL 16 (PERF-26/PERF-27)",
+      "totalIndexes": 37,
+      "examAnswersNode": "Index Scan",
+      "examAttemptsNode": "Index Scan"
+    },
+    {
+      "test": "rekonsiliasi media lintas pekerja nyata, crash SIGKILL, pencabutan sesi, pemulihan operator sah, dan keutuhan media/jawaban",
+      "workersSpawned": 3,
+      "retiredMoved": 2,
+      "uncommittedQuarantined": 1,
+      "activeMediaPreserved": true,
+      "auditRecorded": true,
+      "subsequentAdmissionAllowed": true
+    },
+    {
+      "test": "uji pemulihan cadangan pg_dump/psql terisolasi pada PostgreSQL 16.16",
+      "collectorKeptPrivateFromPublicMirror": true,
+      "dumpBytes": 1387675,
+      "dumpSha256": "1a06f6830cc960176c44d9a61069b1708209c6f806a0e879be336531f1ceff01",
+      "restoreVerified": true
+    }
+  ],
+  "completed": true,
+  "stopped": true
+}

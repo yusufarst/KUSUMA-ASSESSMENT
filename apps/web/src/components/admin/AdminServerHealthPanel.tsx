@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Database, HardDrive, Radio, RefreshCw, Server, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Activity, AlertTriangle, Database, HardDrive, KeyRound, Radio, RefreshCw, Server, ShieldCheck } from 'lucide-react';
 import { confirmedStaffHandler } from '@/lib/acx/acxClient';
 import { AdminFeedbackBanner } from '@/components/admin/AdminSharedHelpers';
 import { HumanReadableErrorAlert } from '@/components/patterns/HumanReadableErrorAlert';
@@ -7,11 +7,16 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { NativeDialog } from '@/components/ui/dialog';
+import { Input, Label } from '@/components/ui/input';
 import {
   extractAdminErrorInfo,
   fetchAdminServerHealth,
+  fetchMediaMaintenanceFenceStatus,
+  recoverMediaMaintenanceFence,
   triggerAdminMediaReconcile,
   type AdminServerHealthPayload,
+  type MediaMaintenanceFenceStatus,
 } from '@/lib/adminApi';
 
 export interface AdminServerHealthPanelProps {
@@ -62,8 +67,17 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
   const [data, setData] = useState<AdminServerHealthPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [reconciling, setReconciling] = useState(false);
+  const [fence, setFence] = useState<MediaMaintenanceFenceStatus | null>(null);
+  const [fenceUnavailable, setFenceUnavailable] = useState(false);
+  const [recoverOpen, setRecoverOpen] = useState(false);
+  const [recoverReason, setRecoverReason] = useState('');
+  const [recoverTakeover, setRecoverTakeover] = useState(false);
+  const [recoverPassword, setRecoverPassword] = useState('');
+  const [recovering, setRecovering] = useState(false);
+  const [recoverDialogError, setRecoverDialogError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<{ title: string; hint: string } | null>(null);
+  const fenceFormId = useId();
 
   const tokenRef = useRef(accessToken);
   tokenRef.current = accessToken;
@@ -72,8 +86,22 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
       setLoading(true);
       setFeedbackError(null);
       try {
-        const res = await fetchAdminServerHealth(tokenRef.current, refresh);
-        setData(res);
+        const [healthRes, fenceRes] = await Promise.allSettled([
+          fetchAdminServerHealth(tokenRef.current, refresh),
+          fetchMediaMaintenanceFenceStatus(tokenRef.current),
+        ]);
+        if (healthRes.status === 'fulfilled') {
+          setData(healthRes.value);
+        } else {
+          setFeedbackError(extractAdminErrorInfo(healthRes.reason));
+        }
+        if (fenceRes.status === 'fulfilled') {
+          setFence(fenceRes.value);
+          setFenceUnavailable(false);
+        } else {
+          setFence(null);
+          setFenceUnavailable(true);
+        }
       } catch (err) {
         setFeedbackError(extractAdminErrorInfo(err));
       } finally {
@@ -105,6 +133,59 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
       setFeedbackError(extractAdminErrorInfo(err));
     } finally {
       setReconciling(false);
+    }
+  };
+
+  const openRecoverDialog = () => {
+    setRecoverReason('');
+    setRecoverTakeover(false);
+    setRecoverPassword('');
+    setRecoverDialogError(null);
+    setRecoverOpen(true);
+  };
+
+  const handleRecoverSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fence?.fence_id || recovering) return;
+    const trimmedReason = recoverReason.trim();
+    if (trimmedReason.length < 10 || trimmedReason.length > 300) {
+      setRecoverDialogError('Alasan pemulihan wajib diisi 10–300 karakter.');
+      return;
+    }
+    if (!recoverPassword) {
+      setRecoverDialogError('Masukkan ulang kata sandi Admin untuk tindakan sensitif ini.');
+      return;
+    }
+    if (!fence.owned_by_caller_session && (fence.actor_session_active || !recoverTakeover)) {
+      setRecoverDialogError('Pengambilalihan memerlukan sesi pemilik tidak aktif dan persetujuan eksplisit.');
+      return;
+    }
+    setRecovering(true);
+    setRecoverDialogError(null);
+    setFeedbackSuccess(null);
+    try {
+      const result = await recoverMediaMaintenanceFence(
+        accessToken,
+        {
+          expected_fence_id: fence.fence_id,
+          reason: trimmedReason,
+          takeover_revoked_session: !fence.owned_by_caller_session && recoverTakeover,
+        },
+        { reauthPassword: recoverPassword }
+      );
+      setRecoverOpen(false);
+      setFeedbackSuccess(
+        result.alreadyClear
+          ? 'Penanda pemeliharaan sudah bersih sebelumnya; tidak ada perubahan lanjutan.'
+          : `Penanda pemeliharaan media berhasil dipulihkan (${Number(result.examined ?? 0)} entri jurnal diperiksa).`
+      );
+      await loadHealth(true);
+    } catch (err) {
+      const info = extractAdminErrorInfo(err);
+      setRecoverDialogError(`${info.title} ${info.hint}`.trim());
+    } finally {
+      setRecoverPassword('');
+      setRecovering(false);
     }
   };
 
@@ -274,28 +355,56 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
                 <details className="pt-1 space-y-2">
                   <summary className="cursor-pointer font-semibold">Pemeliharaan media</summary>
                   <p>{data.examState === 'ACTIVE' ? 'Ujian sedang berlangsung.' : data.examState === 'INACTIVE' ? 'Tidak ada ujian aktif pada periode berjalan.' : 'Keadaan ujian belum dapat dipastikan.'}</p>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={!data.media.configured || loading || reconciling || data.examState !== 'INACTIVE'}
-                    loading={reconciling}
-                    onClick={confirmedStaffHandler(
-                      {
-                        kind: 'STATUS',
-                        action: 'Jalankan rekonsiliasi jurnal media lokal',
-                        target: 'Penyimpanan media soal',
-                        consequences: [
-                          'Memeriksa dan menyelaraskan catatan media yang tertunda.',
-                          'Berkas gambar ujian yang sah dan aktif tidak akan dihapus.',
-                        ],
-                      },
-                      handleMediaReconcile
+                  <p className="text-[11px] text-[var(--fg-secondary)]">
+                    Penanda pemeliharaan:{' '}
+                    {fenceUnavailable
+                      ? 'TIDAK TERSEDIA'
+                      : fence?.active
+                        ? `Aktif (${fence.fence_id}) · ${
+                            fence.owned_by_caller_session
+                              ? 'Dimiliki sesi Anda'
+                              : fence.actor_session_active
+                                ? 'Sesi pemilik masih aktif'
+                                : 'Sesi pemilik sudah dicabut/berakhir'
+                          }`
+                        : 'Bersih (tidak ada pengunci tertinggal)'}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={!data.media.configured || loading || reconciling || data.examState !== 'INACTIVE'}
+                      loading={reconciling}
+                      onClick={confirmedStaffHandler(
+                        {
+                          kind: 'STATUS',
+                          action: 'Jalankan rekonsiliasi jurnal media lokal',
+                          target: 'Penyimpanan media soal',
+                          consequences: [
+                            'Memeriksa dan menyelaraskan catatan media yang tertunda.',
+                            'Berkas gambar ujian yang sah dan aktif tidak akan dihapus.',
+                          ],
+                        },
+                        handleMediaReconcile
+                      )}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Periksa dan selaraskan media</span>
+                    </Button>
+                    {fence?.active && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="destructive"
+                        disabled={loading || reconciling || data.examState === 'ACTIVE'}
+                        onClick={openRecoverDialog}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Pulihkan Penanda Media</span>
+                      </Button>
                     )}
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Periksa dan selaraskan media</span>
-                  </Button>
+                  </div>
                 </details>
               </div>
             </div>
@@ -343,6 +452,121 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
           </div>
         ) : null}
       </Card>
+
+      <NativeDialog
+        open={recoverOpen}
+        onOpenChange={(open) => {
+          if (!open && !recovering) {
+            setRecoverPassword('');
+            setRecoverOpen(false);
+          }
+        }}
+        title="Pulihkan Penanda Pemeliharaan Media"
+        description="Gunakan hanya jika proses rekonsiliasi media sebelumnya terhenti dan tidak ada ujian yang aktif."
+        closedBy="any"
+      >
+        <form onSubmit={(e) => void handleRecoverSubmit(e)} className="space-y-3 text-xs">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-2.5 space-y-1">
+            <p className="text-[var(--fg-muted)]">ID Penanda Aktif (Expected Fence ID)</p>
+            <p className="font-mono font-semibold text-[var(--fg-primary)] break-all">
+              {fence?.fence_id ?? '—'}
+            </p>
+            <p className="text-[11px] text-[var(--fg-secondary)]">
+              Status pemilik:{' '}
+              {fence?.owned_by_caller_session
+                ? 'Sesi Admin Anda saat ini'
+                : fence?.actor_session_active
+                  ? 'Sesi Admin lain masih aktif (wajib dicabut dulu di Manajemen Sesi)'
+                  : 'Sesi pemilik sudah dicabut atau kedaluwarsa'}
+            </p>
+          </div>
+
+          {fence && !fence.owned_by_caller_session && fence.actor_session_active && (
+            <Alert variant="warning" title="Sesi Pemilik Penanda Masih Aktif">
+              <span className="inline-flex items-start gap-1.5">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Pengambilalihan diblokir server selama sesi Admin pemilik penanda masih aktif. Cabut sesi pemilik lewat menu Akun &amp; Sesi Aktif terlebih dahulu.
+                </span>
+              </span>
+            </Alert>
+          )}
+
+          {fence && !fence.owned_by_caller_session && !fence.actor_session_active && (
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)]/40 p-2.5">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
+                checked={recoverTakeover}
+                onChange={(e) => setRecoverTakeover(e.target.checked)}
+              />
+              <span className="text-[var(--fg-primary)]">
+                Saya mengonfirmasi pengambilalihan penanda pemeliharaan dari sesi Admin yang telah dicabut/berakhir.
+              </span>
+            </label>
+          )}
+
+          <div className="space-y-1">
+            <Label htmlFor={`${fenceFormId}-reason`} requiredMark>
+              Alasan Pemulihan (10–300 karakter)
+            </Label>
+            <Input
+              id={`${fenceFormId}-reason`}
+              value={recoverReason}
+              onChange={(e) => setRecoverReason(e.target.value)}
+              placeholder="Contoh: Worker media terhenti mendadak pascapemeliharaan offline"
+              maxLength={300}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor={`${fenceFormId}-pass`} requiredMark>
+              Konfirmasi Kata Sandi Admin (Re-autentikasi)
+            </Label>
+            <Input
+              id={`${fenceFormId}-pass`}
+              type="password"
+              autoComplete="current-password"
+              value={recoverPassword}
+              onChange={(e) => setRecoverPassword(e.target.value)}
+              placeholder="Masukkan kata sandi akun Admin Anda"
+            />
+          </div>
+
+          {recoverDialogError && (
+            <p role="alert" className="font-medium text-[var(--status-danger)]">
+              {recoverDialogError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={recovering}
+              onClick={() => {
+                setRecoverPassword('');
+                setRecoverOpen(false);
+              }}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              variant="destructive"
+              loading={recovering}
+              disabled={
+                !fence?.fence_id ||
+                recoverReason.trim().length < 10 ||
+                !recoverPassword ||
+                Boolean(!fence.owned_by_caller_session && (fence.actor_session_active || !recoverTakeover))
+              }
+            >
+              Ya, Pulihkan &amp; Selaraskan Media
+            </Button>
+          </div>
+        </form>
+      </NativeDialog>
     </div>
   );
 };

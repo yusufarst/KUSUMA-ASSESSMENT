@@ -743,3 +743,7 @@ dialog.mas-dialog-xl:modal {
     to { opacity: 1; transform: translateY(0); }
   }
 }
+
+html[data-ui-text-size='large'] {
+  font-size: 112.5%;
+}

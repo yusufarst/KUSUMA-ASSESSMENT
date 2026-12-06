@@ -2,10 +2,15 @@
   "rute": [
     {
       "rute": "/",
-      "peran": [],
-      "komponen": null,
-      "aktual": "Belum diuji",
-      "lebar": []
+      "peran": [
+        "ANONIM",
+        "TERAUTENTIKASI"
+      ],
+      "komponen": "RootRedirect -> /login",
+      "aktual": "Teruji v14: mengalihkan anonim ke /login tanpa galat.",
+      "lebar": [
+        390
+      ]
     },
     {
       "rute": "/login",
@@ -20,10 +25,17 @@
     },
     {
       "rute": "/ubah-sandi-awal",
-      "peran": [],
+      "peran": [
+        "SISWA",
+        "GURU",
+        "PENGAWAS",
+        "ADMIN"
+      ],
       "komponen": "ForcePasswordRoute",
-      "aktual": "Belum diuji",
-      "lebar": []
+      "aktual": "Teruji v14: menampilkan alur wajib ganti kata sandi awal saat mustChangePassword=true.",
+      "lebar": [
+        390
+      ]
     },
     {
       "rute": "/siswa",
@@ -176,10 +188,14 @@
     },
     {
       "rute": "/admin",
-      "peran": [],
-      "komponen": null,
-      "aktual": "Belum diuji",
-      "lebar": []
+      "peran": [
+        "ADMIN"
+      ],
+      "komponen": "Navigate -> /admin/beranda",
+      "aktual": "Teruji v14: mengalihkan admin terautentikasi ke /admin/beranda tanpa galat.",
+      "lebar": [
+        1280
+      ]
     },
     {
       "rute": "/admin/beranda",
@@ -519,10 +535,18 @@
     },
     {
       "rute": "*",
-      "peran": [],
+      "peran": [
+        "ANONIM",
+        "SISWA",
+        "GURU",
+        "PENGAWAS",
+        "ADMIN"
+      ],
       "komponen": "AccessDeniedPage",
-      "aktual": "Belum diuji",
-      "lebar": []
+      "aktual": "Teruji v14: rute tak dikenal ditangani aman tanpa crash maupun limpahan horizontal.",
+      "lebar": [
+        390
+      ]
     }
   ],
   "fitur": [
@@ -872,7 +896,55 @@
       "id": "ADD-AUTH-01",
       "fitur": "Pengalaman masuk seluler dan PWA",
       "keputusan": "DISETUJUI",
-      "penerimaan": "15/15 skenario browser sintetis lulus. Perangkat fisik dan staging belum diverifikasi."
+      "penerimaan": "15/15 skenario browser sintetis lulus pada v14 (dan v5 terdahulu). Perangkat fisik dan staging belum diverifikasi."
+    },
+    {
+      "id": "ADD-SIS-04",
+      "fitur": "Pulihkan halaman terakhir di luar ujian (SISWA)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
+    },
+    {
+      "id": "ADD-GRU-05",
+      "fitur": "Operasi massal paket dan butir soal (GURU)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
+    },
+    {
+      "id": "ADD-GRU-06",
+      "fitur": "Templat paket soal lokal (GURU)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
+    },
+    {
+      "id": "ADD-PGW-01",
+      "fitur": "Daftar periksa persiapan pengawas ruang (PENGAWAS)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
+    },
+    {
+      "id": "ADD-PGW-04",
+      "fitur": "Serah terima pengawasan terdokumentasi (PENGAWAS)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
+    },
+    {
+      "id": "ADD-ADM-01",
+      "fitur": "Alur penyiapan periode ujian terpandu (ADMIN)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
+    },
+    {
+      "id": "ADD-UNI-01",
+      "fitur": "Preferensi ukuran teks antarmuka non-ujian (UNIVERSAL)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
+    },
+    {
+      "id": "ADD-UNI-04",
+      "fitur": "Pusat notifikasi dan status baca per akun (UNIVERSAL)",
+      "keputusan": "DISETUJUI",
+      "penerimaan": "Teruji unit/JSdom dan browser sintetis v14 dalam cakupan lokal; penerimaan menyeluruh pada host staging dan perangkat fisik belum dilakukan."
     }
   ]
 }
