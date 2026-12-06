@@ -1116,10 +1116,8 @@ try {
           url: `/api/admin/catalog/questions?paketId=${encodeURIComponent(s14Pkg2)}&page=1&pageSize=25`,
           headers: { authorization: `Bearer ${guruTok}` },
         });
-        assert.equal(s14GuruQDenied.statusCode, 200);
-        assert.equal(s14GuruQDenied.json().totalCount, 0);
-        assert.equal(s14GuruQDenied.json().rows.length, 0);
-        assert.equal(s14GuruQDenied.json().packageMeta, null);
+        assert.equal(s14GuruQDenied.statusCode, 403);
+        assert.equal(s14GuruQDenied.body.includes('Pembahasan rahasia'), false);
 
         // 5. EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) for paginated catalog queries (< 500ms)
         const exS14PackagesPage = await explainQuery(
