@@ -1,13 +1,15 @@
 {
   "format": "KUSUMA-master-acceptance-v1",
-  "lastVerified": "2026-12-06 WIB",
-  "kandidat": "MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6",
-  "kandidatSha256": "963562dadc116704163d23e51593a75a2b9aa8a81c2755aa00bae32f5be32376",
-  "ciPg16RunId": 47665182423,
-  "ciPg16Commit": "ad3cc10dbbb6978675b417867baa4edf6df8d222",
+  "lastVerified": "2026-12-07 WIB",
+  "kandidat": "MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7",
+  "kandidatSha256": "b6a785131e8f3c51123036892a38cba348806fafdf8329979bdc0904b13a5bed",
+  "ciPg16RunId": 47682936158,
+  "ciPg16Commit": "a7e77ffcecc98591a23c2344bdb962206629db14",
+  "sl10Rc7CiSmokeRunId": 47682936158,
+  "sl10Rc7CiSmokeCommit": "a7e77ffcecc98591a23c2344bdb962206629db14",
+  "sl10Rc7RunnerId": "MAS-V4-SL10-RC7-1000U-7200S",
+  "preservedRc6Sha256": "963562dadc116704163d23e51593a75a2b9aa8a81c2755aa00bae32f5be32376",
   "sl10Rc6R2CiSmokeRunId": 47673304984,
-  "sl10Rc6R2CiSmokeCommit": "9534192675bef6347b26abfc63b410f68641f6fd",
-  "sl10Rc6R2RunnerId": "MAS-V4-SL10-RC6-R2-1000U-7200S",
   "completedCriterion": "Satu workstream dihitung selesai jika penerimaan berstatus PASS.",
   "workstreams": [
     {
@@ -21,14 +23,14 @@
       "implementasi": "IMPLEMENTED",
       "penerimaan": "NOT VERIFIED",
       "kekurangan": "Eksekusi pada host staging sekolah nyata dan konkurensi pekerja produksi sesungguhnya belum dijalankan.",
-      "hasilUji": "CI PostgreSQL 16.16 run 47665182423 (commit ad3cc10dbbb6978675b417867baa4edf6df8d222, S01..S14 14/14 PASS) melengkapi run 47656672513 & 47638587046, plus 26/26 unit server (224 test) dan 425/425 validasi statis.",
-      "revisiUji": "ad3cc10dbbb6978675b417867baa4edf6df8d222 (PG16 CI 47665182423) dan kandidat RC6 (ledger 44)",
+      "hasilUji": "CI PostgreSQL 16.16 native run 47682936158 (agy-rc7-ci3 commit a7e77ffcecc98591a23c2344bdb962206629db14) lulus penuh: Step 5 koordinasi, Step 6 14/14 integrasi PASS, Step 7 20/20 SL10-RC7 + ledger42Compatibility + ledger44Compatibility + continuityRouteRegression langsung GET /api/exam/continuity/status (200/403/401/409, tanpa HTTP 500) PASS; dilengkapi regresi unit backend 27/27 berkas (230/230 test, regresi-backend-unit-v17-rc7.log) dan baseline historis run 47665182423 & 47673304984.",
+      "revisiUji": "a7e77ffcecc98591a23c2344bdb962206629db14 (PG16 CI 47682936158) dan kandidat RC7 (ledger 44)",
       "aksiBerikutnya": "Jalankan validasi A01 lintas pekerja dan pemulihan pada staging nyata bersama A10.",
       "dependensi": [
         "A09",
         "A04"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A02",
@@ -41,15 +43,15 @@
       "penerimaan": "NOT VERIFIED",
       "kekurangan": "20 butir yang bergantung pada host staging nyata (Nginx/Brotli, ramp & endurance 1.000 pengguna / 7.200 detik SL10-RC6), CWV lapangan (PERF-34), dan perangkat fisik (PERF-35) masih terbuka.",
       "hasilUji": "11 PASS, 0 FAIL, 20 NOT VERIFIED, 4 NOT APPLICABLE (35,5% berlaku). CLS lab Edge v16 turun drastis 0,1285 -> 0,0007 (maxClsRoute=0,0131 /siswa 1440px, seluruh 14 sel <= 0,1, LCP lab 276 ms, INP lab 16 ms), PERF-06 PASS (1.050 dataset, legacyLimit500Calls=0, crossPageSelectedVisible=true), PERF-20 teruji S14 PG16 (exS14PackagesPage=0,26 ms, exS14QuestionsPage=0,211 ms, indexUsed=true), PERF-32 & PERF-33 PASS, profil terbatas 4xCPU/150ms uncompressed 4418/4519/6793 ms & gzip 1932/2027/2721 ms, entry index-B-dgPjd5.js 629.369 B raw (189.355 B gzip-9).",
-      "revisiUji": "Bundle release-web-rc6 (66459b82d1b97cc3df74a7394d60ede7ec5735931c7155f0926d9c40a761380a) & PG16 CI 47665182423",
-      "aksiBerikutnya": "Eksekusi profil beban SL10-RC6 (1.000 pengguna / 7.200s) pada staging nyata (A10) dan perangkat fisik (A11).",
+      "revisiUji": "Bundle release-web-rc6 identik byte (66459b82d1b97cc3df74a7394d60ede7ec5735931c7155f0926d9c40a761380a) dalam kandidat RC7 & PG16 CI 47682936158",
+      "aksiBerikutnya": "Eksekusi profil beban SL10-RC7 (1.000 pengguna / 7.200s) pada staging nyata (A10) dan perangkat fisik (A11).",
       "dependensi": [
         "A06",
         "A09",
         "A10",
         "A11"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A03",
@@ -65,16 +67,16 @@
       "implementasi": "IMPLEMENTED",
       "penerimaan": "NOT VERIFIED",
       "kekurangan": "Penerimaan ujung-ke-ujung pada host staging nyata dan perangkat fisik (58/58 berlaku) masih terbuka menunggu A10 dan A11.",
-      "hasilUji": "Browser Edge sintetis v16 lulus 53/53 pemeriksaan fungsional (0 gagal, 0 overflow pada 80 sel viewport, 0 axe serius/kritis), login v16 lulus 15/15, ujian/PWA v16 lulus 6/6, aksesibilitas 4 peran 12/12, uji kinerja/paginasi/CLS v16 lulus penuh (reachedQ1050=true, crossPageSelectedVisible=true, legacyLimit500Calls=0), Vitest frontend 42/42 berkas (314/314 test), dan 42/42 pola rute terverifikasi sintetis.",
-      "revisiUji": "Build v16 / RC6 (entry HTML assets/index-B-dgPjd5.js, webTree 66459b82d1b97cc3df74a7394d60ede7ec5735931c7155f0926d9c40a761380a)",
-      "aksiBerikutnya": "Eksekusi skenario empat peran lengkap pada kandidat RC6 di staging dan perangkat fisik.",
+      "hasilUji": "Browser Edge sintetis v16 lulus 53/53 pemeriksaan fungsional (0 gagal, 0 overflow pada 80 sel viewport, 0 axe serius/kritis), login v16 lulus 15/15, ujian/PWA v16 lulus 6/6, aksesibilitas 4 peran 12/12, uji kinerja/paginasi/CLS v16 lulus penuh, Vitest frontend 42/42 berkas (314/314 test), 42/42 pola rute terverifikasi sintetis, dan hotfix RC7 GET /api/exam/continuity/status mengembalikan 200 (ADMIN/GURU/PENGAWAS), 403 (SISWA), 401 (anonim/cabut sesi) pada unit 27/27 (230/230) & CI PG16 47682936158.",
+      "revisiUji": "Build v16 identik (66459b82d1b97cc3df74a7394d60ede7ec5735931c7155f0926d9c40a761380a) + hotfix backend RC7 (CI 47682936158)",
+      "aksiBerikutnya": "Eksekusi skenario empat peran lengkap pada kandidat RC7 di staging dan perangkat fisik.",
       "dependensi": [
         "A01",
         "A06",
         "A09",
         "A11"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A04",
@@ -87,15 +89,15 @@
       "implementasi": "IMPLEMENTED",
       "penerimaan": "NOT VERIFIED",
       "kekurangan": "Eksekusi kolektor pada host Linux sekolah nyata dan verifikasi integritas/pemulihan cadangan nyata belum dijalankan.",
-      "hasilUji": "26/26 unit server (224 test) PASS, 42/42 Vitest web (314 test) PASS, CI PG16 S13 observability PASS (33 request/14 bucket, 2 sampel RUM), Edge v16 kartu Observabilitas & RUM Lokal PASS (0->1, 14 sampel), dan uji-kolektor-lokal.mjs lulus emulasi Git Bash (emulationOnly: true).",
-      "revisiUji": "RC6 ops/tracing.ts, ops/rumRoutes.ts, AdminServerHealthPanel.tsx, dan CI 47665182423",
+      "hasilUji": "27/27 unit server (230 test) PASS, 42/42 Vitest web (314 test) PASS, CI PG16 S13 observability PASS (33 request/14 bucket, 2 sampel RUM) pada run 47682936158 & 47665182423, Edge v16 kartu Observabilitas & RUM Lokal PASS (0->1, 14 sampel), dan uji-kolektor-lokal.mjs lulus emulasi Git Bash (emulationOnly: true).",
+      "revisiUji": "RC7 (release-web-rc6 + hotfix server continuity + CI 47682936158)",
       "aksiBerikutnya": "Verifikasi konektor kolektor & cadangan nyata saat otorisasi staging A10 dibuka.",
       "dependensi": [
         "A01",
         "A09",
         "A10"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A05",
@@ -106,11 +108,11 @@
       "implementasi": "IMPLEMENTED",
       "penerimaan": "PASS",
       "kekurangan": "Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.",
-      "hasilUji": "Cermin publik GitHub main terverifikasi pada rantai RC6 dan SL10-RC6-R2: agy-rc6-ci3 commit ad3cc10dbbb6978675b417867baa4edf6df8d222 (run 47665182423 14/14 PASS), agy-rc6-final (6b0fc8fa0bde05608c73ffec772cf5990784b026), lalu agy-rc6-r2-ci4 commit 9534192675bef6347b26abfc63b410f68641f6fd (CI PG16.16 run 47673304984 14/14 + 20/20 real-app smoke PASS) dan proyeksi akhir agy-rc6-r2-final (tanpa berkas host privat SL10 dan tanpa mengubah apps/** atau docs/panduan/01..05).",
-      "revisiUji": "ad3cc10dbbb6978675b417867baa4edf6df8d222 + 9534192675bef6347b26abfc63b410f68641f6fd (CI 47673304984) + agy-rc6-r2-final",
-      "aksiBerikutnya": "Sinkronkan ulang setelah ada hasil preflight baca-saja & penerimaan staging A10/A11 untuk kandidat RC6.",
+      "hasilUji": "Cermin publik GitHub main terverifikasi pada rantai RC6/SL10-RC6-R2 dan RC7/SL10-RC7: agy-rc6-final (6b0fc8fa0bde05608c73ffec772cf5990784b026), agy-rc6-r2-final (81527959c37e431a0a5ddf0b229c951b591372a0), agy-rc7-ci3 commit a7e77ffcecc98591a23c2344bdb962206629db14 (CI PG16.16 run 47682936158 Step 5/6/7: 14/14 integrasi + 20/20 smoke + L42/L44 compatibility PASS), dilanjutkan proyeksi akhir agy-rc7-final (tanpa berkas host privat SL10 dan tanpa mengubah apps/web/**, docs/panduan/01..05, sl10-rc6-r2-*, maupun bukti pg16 terdahulu).",
+      "revisiUji": "a7e77ffcecc98591a23c2344bdb962206629db14 (CI 47682936158) + proyeksi agy-rc7-final",
+      "aksiBerikutnya": "Sinkronkan ulang setelah ada hasil preflight baca-saja & penerimaan staging A10/A11 untuk kandidat RC7.",
       "dependensi": [],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A06",
@@ -123,13 +125,13 @@
       "penerimaan": "NOT VERIFIED",
       "kekurangan": "Pembaca layar pada perangkat nyata, semua alur setiap peran, kontras manual, serta kombinasi media, aksara, orientasi dan gerakan belum selesai diuji.",
       "hasilUji": "Edge v16 lulus 12/12 sesi aksesibilitas 4 peran (320/768/1440 px, skala teks 125%, 0 pelanggaran axe, 0 overflow, keyboard lengkap), 5/5 sapuan WCAG 2.2 AA lanjutan (bukti-a11y-lanjutan-v16.json, 0 pelanggaran, prefers-reduced-motion lulus), serta 80/80 sel route-viewport pada fitur-browser-v16 dengan 0 pelanggaran axe serius/kritis.",
-      "revisiUji": "Build v16 / RC6 (release-web-rc6 66459b82d1b97cc3df74a7394d60ede7ec5735931c7155f0926d9c40a761380a)",
+      "revisiUji": "Build v16 / RC7 (release-web-rc6 identik byte 66459b82d1b97cc3df74a7394d60ede7ec5735931c7155f0926d9c40a761380a)",
       "aksiBerikutnya": "Uji pembaca layar nyata dan kombinasi gestur perangkat fisik bersama A11.",
       "dependensi": [
         "A03",
         "A11"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A07",
@@ -140,8 +142,6 @@
       "judul": "Lima panduan berbahasa Indonesia",
       "implementasi": "IMPLEMENTED",
       "penerimaan": "OWNER DEFERRED",
-      "badgeColor": "#C89A35",
-      "statusHistoris": "PASS pada cakupan v14 (bukti-panduan-indonesia-v14.json & panduan/01..05 dipertahankan utuh).",
       "kekurangan": "Penyelarasan akhir Manual Book v16/RC6 ditangguhkan sampai implementasi benar-benar selesai, pemilik meninjau aplikasi, puas atas fungsi & UX, dan memerintahkan penyusunan panduan final secara eksplisit.",
       "hasilUji": "Status aktif saat ini OWNER DEFERRED (#C89A35). Cakupan historis v14 tetap tersimpan utuh: 5/5 panduan (01-Administrator s.d. 05-Teknis-pemilik) + bukti-panduan-indonesia-v14.json.",
       "revisiUji": "OWNER DEFERRED (catatan historis v14 pada bukti-panduan-indonesia-v14.json dipertahankan utuh)",
@@ -161,10 +161,10 @@
       "judul": "Kandidat penerus imutabel",
       "implementasi": "IMPLEMENTED",
       "penerimaan": "PASS",
-      "kekurangan": "Eksekusi beban SL10-RC6-R2 pada host staging nyata dan uji perangkat berada pada cakupan A10 dan A11. Catatan temuan transparan: smoke real-app SL10-RC6-R2 menemukan cacat prasyarat pada kandidat RC6 berupa HTTP 500 di GET /api/exam/continuity/status (exam/routes.ts:318 -> acxGuard.ts:191; tidak dipakai apps/web dan tidak memengaruhi blocking ACX, RC6 dipertahankan imutabel tanpa membuat RC7 sampai keputusan pemilik).",
-      "hasilUji": "verifikasi-rc6.json memverifikasi 184/184 anggota rilis, 158/158 payload sumber, ledger 44 langkah; sl10-rc6-r2-pins.mjs --verify-archives lulus 11/11 (L42P-R2, RC4, RC5, RC6, env.ts a387afff..., lockfile a68a6124...); sl10-rc6-r2 adaptor real-app lulus CI PG16 run 47673304984 (14/14 integrasi + 20/20 smoke nyata, HTTP 500 GET /api/exam/continuity/status terprobe eksplisit); 26/26 unit server (224), 42/42 Vitest web (314), CI PG16 14/14, dan 5/5 Edge v16 PASS.",
-      "revisiUji": "MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6 (963562dadc116704163d23e51593a75a2b9aa8a81c2755aa00bae32f5be32376)",
-      "aksiBerikutnya": "Jalankan runner SL10-RC6 terpin pada staging host sekolah berizin saat A10 dimulai.",
+      "kekurangan": "Eksekusi beban SL10-RC7 pada host staging nyata dan uji perangkat fisik berada pada cakupan terpisah A10 dan A11. Temuan HTTP 500 pada RC6 terdahulu kini telah ditutup secara teruji di kandidat penerus imutabel RC7.",
+      "hasilUji": "verifikasi-rc7.json memverifikasi 184/184 anggota rilis, 159/159 payload sumber backend, ledger 44 langkah, webTreeSha256 identik release-web-rc6 (66459b82d1b97cc3df74a7394d60ede7ec5735931c7155f0926d9c40a761380a); sl10-rc7-pins.mjs --verify-archives lulus 16/16 (0 pelanggaran); 27/27 berkas unit backend (230/230 test, +6 test jalur CLAIMS_ONLY & FULL_BEARER_FALLBACK), tsc --noEmit, eslint --max-warnings=0, build, 42/42 Vitest web (314/314), 5/5 Edge v16, dan CI PG16.16 run 47682936158 (14/14 integrasi + 20/20 smoke + L42/L44 compatibility + continuity route regression PASS) semuanya lulus.",
+      "revisiUji": "MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7 (b6a785131e8f3c51123036892a38cba348806fafdf8329979bdc0904b13a5bed)",
+      "aksiBerikutnya": "Jalankan preflight baca-saja staging lalu runner SL10-RC7 terpin pada staging host sekolah berizin saat A10 dimulai.",
       "dependensi": [
         "A01",
         "A02",
@@ -173,7 +173,7 @@
         "A06",
         "A09"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A09",
@@ -187,19 +187,20 @@
       "implementasi": "IMPLEMENTED",
       "penerimaan": "PASS",
       "kekurangan": "Mesin lokal Windows tidak memiliki biner PG16 dan probe spesifik host Linux nyata (/etc/os-release Ubuntu vs Rocky Linux & firewall) menunggu preflight serta staging A10.",
-      "hasilUji": "CI GitHub Actions run 47665182423 (commit ad3cc10dbbb6978675b417867baa4edf6df8d222) dan run 47673304984 (agy-rc6-r2-ci4 commit 9534192675bef6347b26abfc63b410f68641f6fd, PG 16.16) lulus penuh: Step 6 14/14 integrasi PASS & Step 7 20/20 skenario nyata SL10-RC6-R2 PASS (guard stale 3 jam -> ACTIVE & fence -> UNKNOWN memblokir, SIGKILL restart 260.6ms, 0 lost answers, cleanupVerified=true).",
-      "revisiUji": "ad3cc10dbbb6978675b417867baa4edf6df8d222 (CI 47665182423) & 9534192675bef6347b26abfc63b410f68641f6fd (CI 47673304984)",
+      "hasilUji": "CI GitHub Actions run 47682936158 (agy-rc7-ci3 commit a7e77ffcecc98591a23c2344bdb962206629db14, PG 16.16) lulus penuh Step 5, Step 6 (14/14 integrasi PASS, semua Index Scan/Limit), dan Step 7 (20/20 SL10-RC7 + ledger42Compatibility.allPassed=true [L42_STAGING & L42_PROD twin] + ledger44Compatibility.allPassed=true + continuityRouteRegression.allPassed=true [200/403/401/409], 0 lost answers, cleanupVerified=true), melengkapi baseline historis run 47665182423 & 47673304984.",
+      "revisiUji": "a7e77ffcecc98591a23c2344bdb962206629db14 (CI 47682936158), baseline historis 47665182423 & 47673304984",
       "aksiBerikutnya": "Eksekusi upgrade 42->44 sintetis pada staging host sekolah berizin saat A10 dimulai.",
       "dependensi": [
         "A05"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A10",
       "persyaratan": [
         "A10",
-        "SL10-RC6-R2",
+        "SL10-RC7",
+        "DUAL-LEDGER-42-44",
         "1000-USER",
         "7200S-ENDURANCE",
         "Ramp100..Ramp1000"
@@ -207,16 +208,16 @@
       "judul": "Beban dan ketahanan representatif",
       "implementasi": "IN PROGRESS",
       "penerimaan": "BLOCKED",
-      "kekurangan": "Belum ada preflight host sekolah maupun eksekusi beban staging nyata kandidat RC6 untuk Ramp100..Ramp1000, Mixed1000 (960/20/15/5), StudentOnly1000, dan endurance 7.200 detik. Temuan transparan di biner imutabel RC6: GET /api/exam/continuity/status mengembalikan HTTP 500 (exam/routes.ts:318 -> acxGuard.ts:191); adaptor S13/S20 menggunakan POST /api/database/rpc/rpc_get_exam_continuity_status sambil tetap mengaudit cacat tsb untuk pertimbangan RC7 bila pemilik mengotorisasi.",
-      "hasilUji": "Lokal PASS: sl10-rc6-r2-pins.mjs --verify-archives 11/11, isolasi --self-test 8 permukaan/11 penolakan, host-session --self-test, adapter --self-test, 5/5 simulasi Git Bash fail-closed (exit 32/33/34/0). CI PG 16.16 native run 47673304984 (commit 9534192675bef6347b26abfc63b410f68641f6fd) LULUS 20/20 skenario nyata (18 normal + 2 fault S17/S18 terpisah + 4 StudentOnly) dengan usesRealAppEndpoints=true, hostExecutionOccurred=false, acceptanceEligible=false, enduranceAccepted=false, 0 lostAnswers, 0 duplicateSubmissions, stale 3h=ACTIVE, fence=UNKNOWN. Catatan jujur: ci1 (47670994575), ci2 (47671467943), dan ci3 (47672435650) gagal terlebih dahulu sebelum ci4 lulus dan memvalidasi kontrak sebenarnya. Eksekusi host staging 1.000U/7.200s tetap BELUM DILAKUKAN.",
-      "revisiUji": "SL10-RC6-R2 + RC6 (CI smoke PG16 47673304984 PASS; host staging belum dijalankan)",
-      "aksiBerikutnya": "Berikan otorisasi terpisah HANYA untuk preflight baca-saja staging (sl10-rc6-r2-host-driver.sh preflight) terhadap MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6 terlebih dahulu sebelum memutuskan otorisasi eksekusi beban atau opsional RC7.",
+      "kekurangan": "Belum ada eksekusi preflight baca-saja maupun beban staging nyata kandidat RC7 pada host sekolah untuk Ramp100..Ramp1000, Mixed1000 (960/20/15/5), StudentOnly1000, dan endurance 7.200 detik.",
+      "hasilUji": "Lokal PASS: sl10-rc7-pins.mjs --verify-archives 16/16 (0 pelanggaran), isolasi --self-test 8 permukaan/11 penolakan, continuity-contract --self-test, host-session --self-test, adapter --self-test, Git Bash bash -n & driver --self-test (Dual-Ledger L42/L44 + stop watchdog exit fail-closed). CI PG 16.16 native run 47682936158 (agy-rc7-ci3 commit a7e77ffcecc98591a23c2344bdb962206629db14) LULUS penuh 20/20 skenario nyata SL10-RC7 (18 normal + 2 fault S17/S18 terpisah + 4 StudentOnly) + ledger42Compatibility (L42_STAGING & L42_PROD twin) + ledger44Compatibility (L44_STAGING) + continuityRouteRegression (200/403/401/409 langsung) dengan usesRealAppEndpoints=true, hostExecutionOccurred=false, acceptanceEligible=false, enduranceAccepted=false, 0 lostAnswers, s18RecoveryTimeMs=262.7ms, cleanupVerified=true. Catatan jujur: ci1 (47682152218) dan ci2 (47682509615) gagal pada fixture/urutan uji CI sebelum ci3 lulus lengkap. Eksekusi host staging 1.000U/7.200s tetap BELUM DILAKUKAN.",
+      "revisiUji": "SL10-RC7 + RC7 (CI smoke PG16 47682936158 PASS; host staging belum dijalankan)",
+      "aksiBerikutnya": "Berikan otorisasi terpisah HANYA untuk preflight baca-saja staging (sl10-rc7-host-driver.sh preflight) terhadap kandidat imutabel MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7.",
       "dependensi": [
         "A01",
         "A08",
         "A09"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     },
     {
       "id": "A11",
@@ -230,14 +231,14 @@
       "penerimaan": "BLOCKED",
       "kekurangan": "Skenario PWA terpasang dari ikon, rotasi layar fisik, jaringan Wi-Fi/seluler sekolah nyata, dan pembaca layar belum diverifikasi.",
       "hasilUji": "5 suite Edge v16 lulus penuh (CLS lab p75 turun 0,1285 -> 0,0007; profil 4xCPU/150ms/200KBps uncompressed 4418/4519/6793 ms & gzip 1932/2027/2721 ms). Checklist dipin ke RC6; belum ada pengujian perangkat fisik Android/iOS nyata.",
-      "revisiUji": "Build v16 / RC6 (MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6); perangkat fisik belum diuji",
-      "aksiBerikutnya": "Uji kandidat RC6 pada perangkat fisik Android/iOS dengan akun sintetis saat staging A10 dibuka.",
+      "revisiUji": "Build v16 identik dalam RC7 (MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7); perangkat fisik belum diuji",
+      "aksiBerikutnya": "Uji kandidat RC7 pada perangkat fisik Android/iOS dengan akun sintetis saat staging A10 dibuka.",
       "dependensi": [
         "A03",
         "A06",
         "A08"
       ],
-      "terakhirDiverifikasi": "2026-12-06 WIB"
+      "terakhirDiverifikasi": "2026-12-07 WIB"
     }
   ],
   "ringkasan": {
@@ -282,6 +283,6 @@
       "addendumLoginV16": 15
     },
     "produksi": "NO-GO",
-    "kandidat": "MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6"
+    "kandidat": "MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7"
   }
 }
