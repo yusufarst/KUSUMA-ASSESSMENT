@@ -595,6 +595,7 @@ export async function runRealAppScenarioSuite(cfg) {
     token: null,
     refreshToken: null,
     attemptId: null,
+    continuityNonce: null,
     revision: 0,
     expectedAnswers: {},
   }));
@@ -663,10 +664,11 @@ export async function runRealAppScenarioSuite(cfg) {
       if (!badTok.ok) { integrity.unauthorizedOperations += 1; markFail(); }
     }
     await runPooled(stuList, conc, async (st) => {
+      st.continuityNonce = `nonce-${st.id}-${crypto.randomBytes(8).toString('hex')}`;
       const r = await http('POST', '/api/database/rpc/rpc_start_official_exam', {
         token: st.token,
         headers: st.ipHdr,
-        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_session_token: cfg.sessionToken, p_continuity_nonce: `nonce-${st.id}-${crypto.randomBytes(8).toString('hex')}` },
+        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_session_token: cfg.sessionToken, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
       });
       const aid = String(r.json?.attempt?.id ?? r.json?.attempt_id ?? '');
@@ -824,7 +826,7 @@ export async function runRealAppScenarioSuite(cfg) {
       const res = await http('POST', '/api/database/rpc/rpc_resume_official_exam', {
         token: st.token,
         headers: st.ipHdr,
-        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId },
+        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
       });
       const aid = String(res.json?.attempt?.id ?? res.json?.attempt_id ?? '');
@@ -845,7 +847,7 @@ export async function runRealAppScenarioSuite(cfg) {
       const res = await http('POST', '/api/database/rpc/rpc_resume_official_exam', {
         token: st.token,
         headers: st.ipHdr,
-        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId },
+        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
       });
       st.revision += 1;
@@ -1083,7 +1085,7 @@ export async function runRealAppScenarioSuite(cfg) {
       const res = await http('POST', '/api/database/rpc/rpc_resume_official_exam', {
         token: st.token,
         headers: st.ipHdr,
-        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId },
+        body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
       });
       st.revision += 1;

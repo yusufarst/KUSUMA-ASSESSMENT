@@ -400,16 +400,24 @@ try {
   assert.equal(contCleanBefore.disruptiveOpsBlocked, false);
 
   const staleAttemptId = randomUUID();
+  const SESI_STALE = `${RUN_TAG}-STALE-SESI`;
   await migrator.query(
-    `INSERT INTO public.exam_attempts (id, attempt_code, mode, paket_id, id_siswa, status, started_at, deadline_at, updated_at)
-     VALUES ($1::uuid, $2, 'OFFICIAL', $3, $4, 'IN_PROGRESS', now() - interval '3 hours', now() + interval '1 hour', now() - interval '3 hours');`,
-    [staleAttemptId, `${RUN_TAG}-STALE-3H`, PKG_MAIN, mixedStudents[0].id]
+    `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
+     VALUES ($1, $1, 'Sesi Nonaktif Uji Kontinuitas', ((now() - interval '4 hours') AT TIME ZONE 'Asia/Jakarta')::date, '07:00:00', '09:00:00', 120, 'STALE1', FALSE, 'NONAKTIF', $2);`,
+    [SESI_STALE, periodId]
+  );
+  await migrator.query(
+    `INSERT INTO public.exam_attempts (id, attempt_code, mode, sesi_id, paket_id, id_siswa, ruang_id, status, started_at, deadline_at, updated_at)
+     VALUES ($1::uuid, $2, 'OFFICIAL', $3, $4, $5, $6, 'IN_PROGRESS', now() - interval '3 hours', now() + interval '1 hour', now() - interval '3 hours');`,
+    [staleAttemptId, `${RUN_TAG}-STALE-3H`, SESI_STALE, PKG_MAIN, mixedStudents[0].id, R1A]
   );
   const contStale3h = await queryAuthoritativeExamContinuity(migrator);
   assert.equal(contStale3h.continuityState, 'ACTIVE');
+  assert.equal(contStale3h.openActiveSessions, 0);
   assert.equal(contStale3h.disruptiveOpsBlocked, true);
   assert.equal(contStale3h.staleGt20mInProgressAttempts >= 1, true);
   await migrator.query('DELETE FROM public.exam_attempts WHERE id = $1::uuid;', [staleAttemptId]);
+  await migrator.query('DELETE FROM public.exam_sessions WHERE sesi_id = $1;', [SESI_STALE]);
 
   await migrator.query(
     `INSERT INTO public.exam_maintenance_fence (actor_user_id, actor_session_id) VALUES ($1::uuid, $2::uuid);`,
