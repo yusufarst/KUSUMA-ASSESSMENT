@@ -102,6 +102,7 @@ const config: Config = {
         sans: [
           'Inter Variable',
           'Inter',
+          'Inter Fallback',
           'Plus Jakarta Sans',
           '-apple-system',
           'BlinkMacSystemFont',

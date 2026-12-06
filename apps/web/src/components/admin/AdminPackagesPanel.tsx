@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { confirmedStaffHandler } from '@/lib/acx/acxClient';
 import { BookmarkPlus, BookOpen, Copy, FileText, ListChecks, Lock, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { PackageCompletenessDialog, PackageDuplicateDialog } from '@/components/admin/PackageToolsDialogs';
@@ -31,13 +31,15 @@ import { NativeDialog } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import {
   InsforgeApiError,
+  fetchAllInsforgeRecords,
   queryInsforgeRecords,
 } from '@/lib/insforge';
 import {
+  type AdminPackagesPaginatedResult,
   type AdminQuestionPackageRecord,
   bulkUpdateAdminPackageStatus,
   extractAdminErrorInfo,
-  listAdminPackages,
+  listAdminPackagesPaginated,
   saveAdminPackageMetadata,
 } from '@/lib/adminApi';
 import { cn } from '@/lib/utils';
@@ -98,16 +100,32 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
   const mapelFilter = filters.mapelFilter;
   const setSearch = useCallback((v: string) => updateFilters({ search: v }), [updateFilters]);
   const setStatusFilter = useCallback(
-    (v: 'ALL' | 'AKTIF' | 'DRAFT' | 'NONAKTIF') => updateFilters({ statusFilter: v }),
+    (v: 'ALL' | 'AKTIF' | 'DRAFT' | 'NONAKTIF') => {
+      setPage(1);
+      updateFilters({ statusFilter: v });
+    },
     [updateFilters]
   );
   const setGradeFilter = useCallback(
-    (v: 'ALL' | 'X' | 'XI' | 'XII') => updateFilters({ gradeFilter: v }),
+    (v: 'ALL' | 'X' | 'XI' | 'XII') => {
+      setPage(1);
+      updateFilters({ gradeFilter: v });
+    },
     [updateFilters]
   );
   const templateScope = teacherMode?.staffId || 'admin';
   const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
   const [page, setPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState(() => search.trim());
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [facets, setFacets] = useState<AdminPackagesPaginatedResult['facets']>({
+    totalForGradeTabs: 0,
+    gradeCounts: { X: 0, XI: 0, XII: 0, UMUM: 0 },
+    statusCounts: { ALL: 0, AKTIF: 0, DRAFT: 0, NONAKTIF: 0 },
+    distinctMapel: [],
+  });
+  const requestSeqRef = useRef(0);
   const [availableTemplates, setAvailableTemplates] = useState<PackageStructuralTemplate[]>(() =>
     listAvailablePackageTemplates(templateScope)
   );
@@ -118,10 +136,30 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
   const pageSizeField = useId();
 
   useEffect(() => {
-    setPage(1);
-  }, [search, statusFilter, gradeFilter, mapelFilter, pageSize]);
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setDebouncedSearch((prev) => {
+        if (prev !== '') setPage(1);
+        return '';
+      });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch((prev) => {
+        if (prev !== trimmed) setPage(1);
+        return trimmed;
+      });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
-  const setMapelFilter = useCallback((v: string) => updateFilters({ mapelFilter: v }), [updateFilters]);
+  const setMapelFilter = useCallback(
+    (v: string) => {
+      setPage(1);
+      updateFilters({ mapelFilter: v });
+    },
+    [updateFilters]
+  );
   const selection = useTableSelectionState(`${search}|${statusFilter}|${gradeFilter}|${mapelFilter}`);
   const [bulkStatusConfirm, setBulkStatusConfirm] = useState<'AKTIF' | 'DRAFT' | 'NONAKTIF' | null>(null);
 
@@ -193,32 +231,48 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
   const fShowScoreField = useId();
 
   const loadData = useCallback(async () => {
+    const reqId = ++requestSeqRef.current;
     setLoading(true);
     setLoadFailed(false);
     setFeedbackError(null);
     try {
-      const list = await listAdminPackages(accessToken, {
-        search,
-        status: 'ALL',
+      const res = await listAdminPackagesPaginated(accessToken, {
+        page,
+        pageSize,
+        search: debouncedSearch,
+        status: statusFilter,
+        grade: gradeFilter,
         mapel: mapelFilter,
         teacherMode: isTeacherMode,
       });
-      setPackages(list);
+      if (reqId !== requestSeqRef.current) return;
+      if (res.totalPages > 0 && page > res.totalPages) {
+        setPage(res.totalPages);
+        return;
+      }
+      setPackages(res.rows);
+      setTotalCount(res.totalCount);
+      setTotalPages(res.totalPages);
+      setFacets(res.facets);
     } catch (err) {
+      if (reqId !== requestSeqRef.current) return;
       setLoadFailed(true);
       setFeedbackError(extractAdminErrorInfo(err));
     } finally {
-      setLoading(false);
+      if (reqId === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [accessToken, search, mapelFilter, isTeacherMode]);
+  }, [accessToken, page, pageSize, debouncedSearch, statusFilter, gradeFilter, mapelFilter, isTeacherMode]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  const distinctMapel = Array.from(new Set(packages.map((p) => p.mapel))).sort((a, b) =>
-    a.localeCompare(b, 'id')
-  );
+  const distinctMapel = useMemo(() => {
+    if (facets.distinctMapel.length > 0) return facets.distinctMapel;
+    return Array.from(new Set(packages.map((p) => p.mapel))).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [facets.distinctMapel, packages]);
 
   const openCreateModal = () => {
     setModalMode('create');
@@ -265,13 +319,22 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
     if (submitting) return;
     setSubmitting(true);
     setFeedbackError(null);
+    let existingIdSet = new Set(packages.map((p) => p.paket_id.toUpperCase()));
+    if (modalMode === 'create' && !fPaketId.trim() && totalCount > packages.length) {
+      try {
+        const allIds = await fetchAllInsforgeRecords<{ paket_id: string }>(
+          'question_packages?select=paket_id&archived_at=is.null&order=paket_id.asc',
+          accessToken,
+          200
+        );
+        existingIdSet = new Set(allIds.map((p) => p.paket_id.toUpperCase()));
+      } catch {
+        // Fallback ke daftar ID halaman aktif jika fetch kode penuh sementara gagal
+      }
+    }
     const resolvedPaketId =
       modalMode === 'create' && !fPaketId.trim()
-        ? suggestPackageCode(
-            fMapel,
-            fNamaPaket,
-            new Set(packages.map((p) => p.paket_id.toUpperCase()))
-          )
+        ? suggestPackageCode(fMapel, fNamaPaket, existingIdSet)
         : fPaketId.trim().toUpperCase();
     try {
       await saveAdminPackageMetadata(
@@ -368,26 +431,14 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
     }
   };
 
-  const gradeCounts = {
-    X: packages.filter((p) => p.grade === 'X').length,
-    XI: packages.filter((p) => p.grade === 'XI').length,
-    XII: packages.filter((p) => p.grade === 'XII').length,
-  };
-  const gradeScopedPackages =
-    gradeFilter === 'ALL' ? packages : packages.filter((p) => p.grade === gradeFilter);
-  const activeCount = gradeScopedPackages.filter((p) => p.status === 'AKTIF').length;
-  const draftCount = gradeScopedPackages.filter((p) => p.status === 'DRAFT').length;
-  const nonaktifCount = gradeScopedPackages.filter((p) => p.status === 'NONAKTIF').length;
-  const displayedPackages =
-    statusFilter === 'ALL'
-      ? gradeScopedPackages
-      : gradeScopedPackages.filter((p) => p.status === statusFilter);
-  const totalPages = Math.max(1, Math.ceil(displayedPackages.length / pageSize));
+  const gradeCounts = facets.gradeCounts;
+  const totalForGradeTabs = facets.totalForGradeTabs;
+  const totalForStatusPills = facets.statusCounts.ALL;
+  const activeCount = facets.statusCounts.AKTIF;
+  const draftCount = facets.statusCounts.DRAFT;
+  const nonaktifCount = facets.statusCounts.NONAKTIF;
   const safePage = Math.min(page, totalPages);
-  const paginatedPackages = useMemo(
-    () => displayedPackages.slice((safePage - 1) * pageSize, safePage * pageSize),
-    [displayedPackages, safePage, pageSize]
-  );
+  const paginatedPackages = packages;
 
   const selectedTemplateObj = useMemo(
     () => availableTemplates.find((t) => t.id === selectedTemplateId) ?? null,
@@ -459,7 +510,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
           className="mas-tablist-scroll flex max-w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5"
         >
           {[
-            { id: 'ALL' as const, label: `Semua Jenjang (${packages.length})` },
+            { id: 'ALL' as const, label: `Semua Jenjang (${totalForGradeTabs})` },
             { id: 'X' as const, label: `Kelas X (${gradeCounts.X})` },
             { id: 'XI' as const, label: `Kelas XI (${gradeCounts.XI})` },
             { id: 'XII' as const, label: `Kelas XII (${gradeCounts.XII})` },
@@ -487,7 +538,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
       {/* Status Filter Pills (contextual to active Grade + Mapel + Search) */}
       <div className="mas-tablist-scroll flex max-w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
         {[
-          { id: 'ALL' as const, label: `Semua Status (${gradeScopedPackages.length})` },
+          { id: 'ALL' as const, label: `Semua Status (${totalForStatusPills})` },
           { id: 'AKTIF' as const, label: `Aktif (${activeCount})` },
           { id: 'DRAFT' as const, label: `Draft (${draftCount})` },
           { id: 'NONAKTIF' as const, label: `Nonaktif (${nonaktifCount})` },
@@ -563,7 +614,15 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
           }
         />
 
-        {displayedPackages.length === 0 && !loading ? (
+        {loading && paginatedPackages.length === 0 ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex min-h-[240px] items-center justify-center p-5 text-sm text-[var(--fg-secondary)]"
+          >
+            Memuat katalog paket soal...
+          </div>
+        ) : paginatedPackages.length === 0 && !loading ? (
           loadFailed && packages.length === 0 && feedbackError ? (
             <div className="space-y-3 p-5">
               <HumanReadableErrorAlert
@@ -593,7 +652,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
               selectedCount={selection.selectedKeys.size}
               pageSelectedCount={paginatedPackages.filter((p) => selection.selectedKeys.has(p.paket_id)).length}
               pageTotalCount={paginatedPackages.length}
-              totalFilteredCount={displayedPackages.length}
+              totalFilteredCount={totalCount}
               allFilteredMode={selection.allFilteredMode}
               onClearSelection={selection.clearSelection}
               itemLabel="paket soal"
@@ -630,7 +689,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
               caption="Katalog metadata paket soal ujian dan latihan"
               rows={paginatedPackages}
               rowNumberOffset={(safePage - 1) * pageSize}
-              isPaginatedSubset={displayedPackages.length > paginatedPackages.length}
+              isPaginatedSubset={totalCount > paginatedPackages.length}
               getRowKey={(p) => p.paket_id}
               selection={{
                 selectedKeys: selection.selectedKeys,
@@ -664,6 +723,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
               {
                 key: 'soal',
                 header: 'Butir Soal & Durasi',
+                headerClassName: 'w-[155px]',
                 render: (p) => (
                   <div className="text-xs tabular-nums">
                     <p>
@@ -679,6 +739,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
               {
                 key: 'status',
                 header: 'Status',
+                headerClassName: 'w-[120px]',
                 render: (p) => (
                   <div className="flex flex-wrap gap-1.5">
                     <Badge
@@ -698,7 +759,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
               {
                 key: 'actions',
                 header: 'Aksi',
-                headerClassName: 'text-right',
+                headerClassName: 'w-[220px] text-right',
                 cellClassName: 'text-right',
                 render: (p) => (
                   <TableActionGroup>
@@ -777,7 +838,10 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
                 id={pageSizeField}
                 aria-label="Jumlah paket per halaman"
                 value={String(pageSize)}
-                onChange={(e) => setPageSize((Number(e.target.value) as 25 | 50 | 100) || 25)}
+                onChange={(e) => {
+                  setPage(1);
+                  setPageSize((Number(e.target.value) as 25 | 50 | 100) || 25);
+                }}
                 className="h-8 w-20 text-xs"
               >
                 <option value="25">25</option>
@@ -789,7 +853,7 @@ export const AdminPackagesPanel: React.FC<AdminPackagesPanelProps> = ({
           <AdminPaginationBar
             page={safePage}
             totalPages={totalPages}
-            totalCount={displayedPackages.length}
+            totalCount={totalCount}
             itemLabel="paket soal"
             loading={loading}
             onPageChange={setPage}

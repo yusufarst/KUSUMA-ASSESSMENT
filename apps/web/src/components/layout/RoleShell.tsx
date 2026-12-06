@@ -32,7 +32,6 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { ChangeOwnPasswordDialog } from '@/components/auth/ChangeOwnPasswordDialog';
 import { ActionMenu, type ActionMenuItem } from '@/components/patterns/ActionMenu';
 import { DataSourceModeBadge } from '@/components/patterns/DataSourceModeBadge';
 import { SkipLink } from '@/components/patterns/SkipLink';
@@ -48,9 +47,15 @@ import { checkLocalPendingOriginState } from '@/lib/examStorage';
 import { fetchActiveAnnouncements, type ActiveSchoolAnnouncementItem } from '@/lib/l41Api';
 import { clearLastNonExamRoute, recordLastNonExamRoute } from '@/lib/lastNonExamRoute';
 import { cn } from '@/lib/utils';
-import { QuickNavPaletteDialog, type QuickNavEntry } from './QuickNavPaletteDialog';
+import type { QuickNavEntry } from './QuickNavPaletteDialog';
 
 const LazyRoleHelpSheet = React.lazy(() => import('@/components/help/RoleHelpSheet'));
+const LazyChangeOwnPasswordDialog = React.lazy(() =>
+  import('@/components/auth/ChangeOwnPasswordDialog').then((m) => ({ default: m.ChangeOwnPasswordDialog }))
+);
+const LazyQuickNavPaletteDialog = React.lazy(() =>
+  import('./QuickNavPaletteDialog').then((m) => ({ default: m.QuickNavPaletteDialog }))
+);
 
 export type SidebarMode = 'expanded' | 'collapsed' | 'hidden';
 export type UiTextSize = 'normal' | 'large';
@@ -533,7 +538,13 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return activeSet;
   }, [navNodes, location.pathname]);
 
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const gid of activeGroupIds) {
+      initial[gid] = true;
+    }
+    return initial;
+  });
 
   useEffect(() => {
     setOpenGroups((prev) => {
@@ -1206,16 +1217,22 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
         </div>
       </NativeDialog>
-      <ChangeOwnPasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
-      {!isExamWorkspace && quickNavEntries.length > 0 && (
-        <QuickNavPaletteDialog
-          open={quickNavOpen}
-          onOpenChange={setQuickNavOpen}
-          entries={quickNavEntries}
-          userId={session?.userId}
-          role={session?.role}
-          onNavigate={(to) => navigate(to)}
-        />
+      {changePasswordOpen && (
+        <Suspense fallback={null}>
+          <LazyChangeOwnPasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
+        </Suspense>
+      )}
+      {quickNavOpen && !isExamWorkspace && quickNavEntries.length > 0 && (
+        <Suspense fallback={null}>
+          <LazyQuickNavPaletteDialog
+            open={quickNavOpen}
+            onOpenChange={setQuickNavOpen}
+            entries={quickNavEntries}
+            userId={session?.userId}
+            role={session?.role}
+            onNavigate={(to) => navigate(to)}
+          />
+        </Suspense>
       )}
       {helpOpen && !isExamWorkspace && session && !session.mustChangePassword && (
         <Suspense fallback={null}>

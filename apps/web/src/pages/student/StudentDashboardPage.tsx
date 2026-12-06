@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -20,8 +20,13 @@ import { HumanReadableErrorAlert } from '@/components/patterns/HumanReadableErro
 import { PageHeaderWithContext } from '@/components/patterns/PageHeaderWithContext';
 import { ResponsiveDataTable } from '@/components/patterns/ResponsiveDataTable';
 import { PwaInstallControl } from '@/components/pwa/PwaInstallControl';
-import { PracticeReviewDialog } from '@/components/student/PracticeReviewDialog';
-import { StudentExamCardDialog } from '@/components/student/StudentExamCardDialog';
+
+const LazyPracticeReviewDialog = React.lazy(() =>
+  import('@/components/student/PracticeReviewDialog').then((m) => ({ default: m.PracticeReviewDialog }))
+);
+const LazyStudentExamCardDialog = React.lazy(() =>
+  import('@/components/student/StudentExamCardDialog').then((m) => ({ default: m.StudentExamCardDialog }))
+);
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -362,10 +367,11 @@ export const StudentDashboardPage: React.FC = () => {
               <Button
                 variant="outline"
                 size="default"
-                loading={loadingLive}
+                disabled={loadingLive}
+                aria-busy={loadingLive}
                 onClick={() => void loadLiveBundle()}
               >
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <RefreshCw className={loadingLive ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} aria-hidden="true" />
                 <span>Muat Ulang Data</span>
               </Button>
             </div>
@@ -412,7 +418,7 @@ export const StudentDashboardPage: React.FC = () => {
             </div>
           )}
           {loadingLive && !liveBundle ? (
-            <Card className="p-5">
+            <Card className="flex min-h-[258px] items-center justify-center p-5">
               <p className="text-sm text-[var(--fg-secondary)]">Memuat jadwal ujian resmi...</p>
             </Card>
           ) : visibleAssignments.length === 0 ? (
@@ -631,7 +637,11 @@ export const StudentDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {filteredLivePractice.length === 0 ? (
+          {loadingLive && !liveBundle ? (
+            <Card className="flex min-h-[210px] items-center justify-center p-5">
+              <p className="text-sm text-[var(--fg-secondary)]">Memuat paket latihan mandiri...</p>
+            </Card>
+          ) : filteredLivePractice.length === 0 ? (
             <GuidedEmptyState
               title={
                 filterText.trim()
@@ -695,7 +705,11 @@ export const StudentDashboardPage: React.FC = () => {
           <h2 id="practice-history-heading" className="text-base font-semibold text-[var(--fg-primary)]">
             Riwayat Hasil yang Diizinkan Sekolah
           </h2>
-          {(liveBundle?.resultsHistory.length ?? 0) === 0 ? (
+          {loadingLive && !liveBundle ? (
+            <Card className="flex min-h-[210px] items-center justify-center p-5">
+              <p className="text-sm text-[var(--fg-secondary)]">Memuat riwayat hasil...</p>
+            </Card>
+          ) : (liveBundle?.resultsHistory.length ?? 0) === 0 ? (
             <GuidedEmptyState
               title="Belum ada riwayat nilai yang ditampilkan"
               explanation="Nilai latihan muncul setelah selesai dikerjakan. Nilai Ujian Resmi mengikuti kebijakan tampil nilai sekolah."
@@ -761,29 +775,33 @@ export const StudentDashboardPage: React.FC = () => {
       </div>
 
       {examCardOpen && (
-        <StudentExamCardDialog
-          open={examCardOpen}
-          onOpenChange={setExamCardOpen}
-          studentName={session.displayName}
-          studentNisOrId={session.studentNis || session.linkedEntityId}
-          kelas={session.kelas}
-          schoolName={liveBundle?.schoolName || 'SMA Negeri 1 Mlati'}
-          schoolMotto={
-            liveBundle?.schoolMotto || 'Berakhlak Mulia, Unggul dalam Prestasi, dan Berdaya Juang Tinggi'
-          }
-          assignments={orderedOfficialAssignments}
-        />
+        <Suspense fallback={null}>
+          <LazyStudentExamCardDialog
+            open={examCardOpen}
+            onOpenChange={setExamCardOpen}
+            studentName={session.displayName}
+            studentNisOrId={session.studentNis || session.linkedEntityId}
+            kelas={session.kelas}
+            schoolName={liveBundle?.schoolName || 'SMA Negeri 1 Mlati'}
+            schoolMotto={
+              liveBundle?.schoolMotto || 'Berakhlak Mulia, Unggul dalam Prestasi, dan Berdaya Juang Tinggi'
+            }
+            assignments={orderedOfficialAssignments}
+          />
+        </Suspense>
       )}
 
       {Boolean(reviewAttemptId) && (
-        <PracticeReviewDialog
-          open={Boolean(reviewAttemptId)}
-          onOpenChange={(open) => {
-            if (!open) setReviewAttemptId(null);
-          }}
-          accessToken={session.accessToken ?? ''}
-          attemptId={reviewAttemptId}
-        />
+        <Suspense fallback={null}>
+          <LazyPracticeReviewDialog
+            open={Boolean(reviewAttemptId)}
+            onOpenChange={(open) => {
+              if (!open) setReviewAttemptId(null);
+            }}
+            accessToken={session.accessToken ?? ''}
+            attemptId={reviewAttemptId}
+          />
+        </Suspense>
       )}
     </RoleShell>
   );

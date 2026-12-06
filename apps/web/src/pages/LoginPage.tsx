@@ -283,7 +283,7 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div className="space-y-3 border-l-2 border-[#DFE8F1]/60 pl-4">
-              <p className="text-xl font-semibold leading-snug tracking-tight text-white">
+              <p className="min-h-[3.5rem] text-xl font-semibold leading-snug tracking-tight text-white">
                 &ldquo;{t.motto}&rdquo;
               </p>
             <p className="max-w-md text-xs leading-relaxed text-[#DFE8F1]">
@@ -303,7 +303,7 @@ export const LoginPage: React.FC = () => {
       </aside>
 
       {/* Right Sign-In Column (Pure White) */}
-      <div className="flex flex-1 flex-col justify-center bg-[var(--bg-surface)] px-4 py-5 sm:px-8 sm:py-8 lg:px-10">
+      <div className="flex flex-1 flex-col justify-start bg-[var(--bg-surface)] px-4 py-5 sm:px-8 sm:py-8 lg:px-10 lg:pt-[clamp(3.25rem,11vh,7rem)]">
         {/* Compact Mobile Identity Header */}
         <header className="mx-auto mb-4 w-full max-w-[420px] rounded-xl border border-[#293E53] bg-[#344D67] px-3.5 py-3 text-white lg:hidden">
           <div className="flex items-center gap-3">
@@ -343,15 +343,6 @@ export const LoginPage: React.FC = () => {
                   ? ` (${pendingOriginState.unsyncedAnswerCount} draf lokal terdeteksi di origin lama — selesaikan sinkronisasi terlebih dahulu sebelum beralih).`
                   : '.'}
               </p>
-            </Alert>
-          )}
-
-          {backendStatus && !backendStatus.reachable && (
-            <Alert variant="warning" title="Koneksi ke Server Belum Tersambung">
-              <span className="inline-flex items-center gap-1.5 text-xs">
-                <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Periksa sambungan ke jaringan sekolah, lalu coba masuk kembali.</span>
-              </span>
             </Alert>
           )}
 
@@ -526,6 +517,15 @@ export const LoginPage: React.FC = () => {
               </div>
             </CardContent>
           </Card>
+
+          {backendStatus && !backendStatus.reachable && (
+            <Alert variant="warning" title="Koneksi ke Server Belum Tersambung">
+              <span className="inline-flex items-center gap-1.5 text-xs">
+                <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Periksa sambungan ke jaringan sekolah, lalu coba masuk kembali.</span>
+              </span>
+            </Alert>
+          )}
 
           <details
             className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3.5 text-xs"

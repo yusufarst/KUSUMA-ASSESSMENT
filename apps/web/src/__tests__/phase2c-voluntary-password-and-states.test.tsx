@@ -126,7 +126,7 @@ describe('Phase 2C — Voluntary Password Management & Account-State Consistency
     fireEvent.click(screen.getByRole('button', { name: /Akun Pengguna SISWA/i }));
     fireEvent.click(screen.getByRole('button', { name: /Ubah Kata Sandi/i }));
 
-    const dialog = screen.getByRole('dialog');
+    const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/tanpa harus diawali Mlati atau Guru/i)).toBeInTheDocument();
 
     // 1. Mismatch confirmation rejected locally

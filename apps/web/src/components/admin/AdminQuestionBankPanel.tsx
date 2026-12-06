@@ -52,6 +52,7 @@ import {
   duplicateAdminQuestion,
   extractAdminErrorInfo,
   listAdminQuestions,
+  listAdminQuestionsPaginated,
   reorderAdminQuestions,
   setAdminQuestionStatus,
   updateAdminQuestion,
@@ -81,7 +82,16 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   const isTeacherMode = Boolean(teacherMode);
   const [packageMeta, setPackageMeta] = useState<AdminQuestionPackageRecord | null>(null);
   const [questions, setQuestions] = useState<AdminQuestionRecord[]>([]);
+  const [fullQuestionsCache, setFullQuestionsCache] = useState<AdminQuestionRecord[] | null>(null);
   const [activeAttemptCount, setActiveAttemptCount] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [summary, setSummary] = useState({
+    totalInPackage: 0,
+    activeQuestionCount: 0,
+    inactiveQuestionCount: 0,
+    maxUrutan: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reordering, setReordering] = useState(false);
@@ -104,16 +114,64 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   const searchPending = appliedQuery !== query;
   const typeFilter = filters.typeFilter as 'ALL' | QuestionType;
   const statusFilter = filters.statusFilter as 'ALL' | 'AKTIF' | 'NONAKTIF';
+  const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
+  const [page, setPage] = useState(1);
   const setSearch = useCallback((v: string) => updateFilters({ search: v }), [updateFilters]);
   const setTypeFilter = useCallback(
-    (v: 'ALL' | QuestionType) => updateFilters({ typeFilter: v }),
+    (v: 'ALL' | QuestionType) => {
+      setPage(1);
+      updateFilters({ typeFilter: v });
+    },
     [updateFilters]
   );
   const setStatusFilter = useCallback(
-    (v: 'ALL' | 'AKTIF' | 'NONAKTIF') => updateFilters({ statusFilter: v }),
+    (v: 'ALL' | 'AKTIF' | 'NONAKTIF') => {
+      setPage(1);
+      updateFilters({ statusFilter: v });
+    },
     [updateFilters]
   );
   const selection = useTableSelectionState(`${paketId}|${search}|${typeFilter}|${statusFilter}`);
+  const selectedKeysRef = useRef(selection.selectedKeys);
+  selectedKeysRef.current = selection.selectedKeys;
+  const selectedStatusMapRef = useRef<Map<string, 'AKTIF' | 'NONAKTIF'>>(new Map());
+  useEffect(() => {
+    selectedStatusMapRef.current.clear();
+  }, [paketId, search, typeFilter, statusFilter]);
+
+  const toggleRowTracked = useCallback(
+    (key: string) => {
+      const target = questions.find((q) => q.id === key);
+      if (target) {
+        if (selection.selectedKeys.has(key)) selectedStatusMapRef.current.delete(key);
+        else selectedStatusMapRef.current.set(key, target.status);
+      }
+      selection.toggleRow(key);
+    },
+    [questions, selection]
+  );
+
+  const toggleAllPageTracked = useCallback(
+    (pageKeys: string[]) => {
+      const allSelected = pageKeys.length > 0 && pageKeys.every((k) => selection.selectedKeys.has(k));
+      for (const k of pageKeys) {
+        if (allSelected) {
+          selectedStatusMapRef.current.delete(k);
+        } else {
+          const target = questions.find((q) => q.id === k);
+          if (target) selectedStatusMapRef.current.set(k, target.status);
+        }
+      }
+      selection.toggleAllPage(pageKeys);
+    },
+    [questions, selection]
+  );
+
+  const clearTrackedSelection = useCallback(() => {
+    selectedStatusMapRef.current.clear();
+    selection.clearSelection();
+  }, [selection]);
+
   const [bulkStatusConfirm, setBulkStatusConfirm] = useState<'AKTIF' | 'NONAKTIF' | null>(null);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
 
@@ -137,10 +195,11 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   const statusFieldId = useId();
   const previewScriptId = useId();
   const pageSizeFieldId = useId();
-  const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
-  const [page, setPage] = useState(1);
   const requestSequence = useRef(0);
-  const requestScope = useMemo(() => ({ accessToken, paketId, isTeacherMode }), [accessToken, paketId, isTeacherMode]);
+  const requestScope = useMemo(
+    () => ({ accessToken, paketId, isTeacherMode, page, pageSize, appliedQuery, typeFilter, statusFilter }),
+    [accessToken, paketId, isTeacherMode, page, pageSize, appliedQuery, typeFilter, statusFilter]
+  );
   const activeRequestScope = useRef<typeof requestScope | null>(null);
 
   const loadQuestions = useCallback(async () => {
@@ -149,14 +208,32 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
     setLoading(true);
     setLoadFailed(false);
     setFeedbackError(null);
+    setFullQuestionsCache(null);
     try {
-      const payload = await listAdminQuestions(requestScope.accessToken, requestScope.paketId, {
+      const payload = await listAdminQuestionsPaginated(requestScope.accessToken, requestScope.paketId, {
+        page: requestScope.page,
+        pageSize: requestScope.pageSize,
+        search: requestScope.appliedQuery,
+        jenisSoal: requestScope.typeFilter,
+        status: requestScope.statusFilter,
         teacherMode: requestScope.isTeacherMode,
       });
       if (requestId !== requestSequence.current) return;
+      if (payload.totalPages > 0 && requestScope.page > payload.totalPages) {
+        setPage(payload.totalPages);
+        return;
+      }
       setPackageMeta(payload.packageMeta);
-      setQuestions(payload.questions);
+      setQuestions(payload.rows);
+      setTotalCount(payload.totalCount);
+      setTotalPages(payload.totalPages);
       setActiveAttemptCount(payload.activeAttemptCount);
+      setSummary(payload.summary);
+      for (const row of payload.rows) {
+        if (selectedKeysRef.current.has(row.id)) {
+          selectedStatusMapRef.current.set(row.id, row.status);
+        }
+      }
     } catch (err) {
       if (requestId !== requestSequence.current) return;
       setLoadFailed(true);
@@ -176,49 +253,49 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   }, [loadQuestions, requestScope]);
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => setAppliedQuery(query), query ? 140 : 0);
+    const timeout = window.setTimeout(() => {
+      setAppliedQuery((prev) => {
+        if (prev !== query) setPage(1);
+        return query;
+      });
+    }, query ? 140 : 0);
     return () => window.clearTimeout(timeout);
   }, [query]);
 
   const isLockedByActiveExam = activeAttemptCount > 0;
-  const activeQuestions = useMemo(
-    () => questions.filter((q) => q.status === 'AKTIF'),
-    [questions]
-  );
+  const hasActiveFilter = Boolean(appliedQuery) || typeFilter !== 'ALL' || statusFilter !== 'ALL';
 
-  const questionTextById = useMemo(
-    () => new Map(questions.map(item => [item.id, stripHtmlToPlainText(item.pertanyaan_html)])),
-    [questions]
-  );
-  const searchableTextById = useMemo(
-    () => new Map(questions.map(item => [item.id, [
-      item.id_soal.toLowerCase(), questionTextById.get(item.id)?.toLowerCase() ?? '', item.kunci_jawaban.toLowerCase(),
-    ]])),
-    [questions, questionTextById]
-  );
-  const filteredQuestions = useMemo(() => {
-    return questions.filter((item) => {
-      if (typeFilter !== 'ALL' && item.jenis_soal !== typeFilter) return false;
-      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
-      return !appliedQuery || searchableTextById.get(item.id)?.some(text => text.includes(appliedQuery));
-    });
-  }, [questions, appliedQuery, searchableTextById, typeFilter, statusFilter]);
+  const ensureFullQuestions = useCallback(async (): Promise<AdminQuestionRecord[]> => {
+    if (fullQuestionsCache) return fullQuestionsCache;
+    if (!hasActiveFilter && questions.length === summary.totalInPackage && summary.totalInPackage === totalCount) {
+      return questions;
+    }
+    const full = await listAdminQuestions(accessToken, paketId, { teacherMode: isTeacherMode });
+    setFullQuestionsCache(full.questions);
+    return full.questions;
+  }, [accessToken, fullQuestionsCache, hasActiveFilter, isTeacherMode, paketId, questions, summary.totalInPackage, totalCount]);
 
-  useEffect(() => {
-    setPage(1);
-  }, [paketId, appliedQuery, typeFilter, statusFilter, pageSize]);
+  const plainTextCacheRef = useRef<Map<string, string>>(new Map());
+  const questionTextById = useMemo(() => {
+    const cache = plainTextCacheRef.current;
+    const map = new Map<string, string>();
+    for (const item of questions) {
+      let plain = cache.get(item.pertanyaan_html);
+      if (plain === undefined) {
+        plain = stripHtmlToPlainText(item.pertanyaan_html);
+        if (cache.size > 500) {
+          cache.clear();
+        }
+        cache.set(item.pertanyaan_html, plain);
+      }
+      map.set(item.id, plain);
+    }
+    return map;
+  }, [questions]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredQuestions.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const paginatedQuestions = useMemo(
-    () => filteredQuestions.slice((safePage - 1) * pageSize, safePage * pageSize),
-    [filteredQuestions, safePage, pageSize]
-  );
-
-  const maxUrutan = useMemo(
-    () => questions.reduce((max, item) => Math.max(max, item.urutan), 0),
-    [questions]
-  );
+  const paginatedQuestions = questions;
+  const maxUrutan = summary.maxUrutan;
 
   const handleSaveEditor = async (input: AdminQuestionUpsertInput) => {
     setFeedbackError(null);
@@ -231,7 +308,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
         paketId,
         editingQuestion.id,
         input,
-        activeQuestions.length,
+        summary.activeQuestionCount,
         { teacherMode: isTeacherMode }
       );
       setFeedbackSuccess(`Butir soal "${input.id_soal}" berhasil diperbarui.`);
@@ -257,11 +334,12 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
     if (isLockedByActiveExam) return;
     setFeedbackError(null);
     try {
+      const allQuestions = await ensureFullQuestions();
       const createdId = await duplicateAdminQuestion(
         accessToken,
         paketId,
         source,
-        questions.map((q) => q.id_soal),
+        allQuestions.map((q) => q.id_soal),
         maxUrutan + 1,
         { teacherMode: isTeacherMode }
       );
@@ -276,7 +354,10 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   const handleToggleStatus = async (q: AdminQuestionRecord, nextStatus: 'AKTIF' | 'NONAKTIF') => {
     setFeedbackError(null);
     try {
-      const otherActiveCount = activeQuestions.filter((item) => item.id !== q.id).length;
+      const otherActiveCount = Math.max(
+        0,
+        summary.activeQuestionCount - (q.status === 'AKTIF' ? 1 : 0)
+      );
       await setAdminQuestionStatus(accessToken, paketId, q.id, nextStatus, otherActiveCount, {
         teacherMode: isTeacherMode,
       });
@@ -293,18 +374,19 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   };
 
   const handleMove = async (questionId: string, direction: -1 | 1) => {
-    if (reordering || isLockedByActiveExam) return;
-    const idx = questions.findIndex((q) => q.id === questionId);
-    const swapIdx = idx + direction;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= questions.length) return;
-
-    const reordered = [...questions];
-    const [moved] = reordered.splice(idx, 1);
-    reordered.splice(swapIdx, 0, moved!);
-
+    if (reordering || isLockedByActiveExam || hasActiveFilter) return;
     setReordering(true);
     setFeedbackError(null);
     try {
+      const allOrdered = await ensureFullQuestions();
+      const idx = allOrdered.findIndex((q) => q.id === questionId);
+      const swapIdx = idx + direction;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= allOrdered.length) return;
+
+      const reordered = [...allOrdered];
+      const [moved] = reordered.splice(idx, 1);
+      reordered.splice(swapIdx, 0, moved!);
+
       await reorderAdminQuestions(
         accessToken,
         paketId,
@@ -330,9 +412,15 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
     onPackageMutated?.();
   };
 
+  const fullOrPageQuestions = fullQuestionsCache ?? questions;
+  const fullOrPageActiveQuestions = useMemo(
+    () => fullOrPageQuestions.filter((q) => q.status === 'AKTIF'),
+    [fullOrPageQuestions]
+  );
+
   const previewQuestionItem: LiveExamQuestion | null = useMemo(() => {
     if (!packagePreviewOpen) return null;
-    const src = activeQuestions[previewIdx] ?? questions[previewIdx];
+    const src = fullOrPageActiveQuestions[previewIdx] ?? fullOrPageQuestions[previewIdx];
     if (!src) return null;
     return {
       id: src.id,
@@ -348,18 +436,41 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
       poin: src.poin,
       media_keys: src.media_keys,
     };
-  }, [activeQuestions, packagePreviewOpen, questions, previewIdx]);
+  }, [fullOrPageActiveQuestions, fullOrPageQuestions, packagePreviewOpen, previewIdx]);
 
-  const previewTargetRow = activeQuestions[previewIdx] ?? questions[previewIdx] ?? null;
+  const previewTargetRow =
+    fullOrPageActiveQuestions[previewIdx] ?? fullOrPageQuestions[previewIdx] ?? null;
 
-  const handleExportQuestions = async () => {
-    if (questions.length === 0) return;
+  const handleOpenPreview = async () => {
     setFeedbackError(null);
     try {
+      await ensureFullQuestions();
+      setPreviewIdx(0);
+      setPackagePreviewOpen(true);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    }
+  };
+
+  const handleOpenDuplicates = async () => {
+    setFeedbackError(null);
+    try {
+      await ensureFullQuestions();
+      setDuplicatesOpen(true);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    }
+  };
+
+  const handleExportQuestions = async () => {
+    if (summary.totalInPackage === 0 && questions.length === 0) return;
+    setFeedbackError(null);
+    try {
+      const allQuestions = await ensureFullQuestions();
       const { exportPackageQuestionsXlsx } = await import('@/lib/adminExcelExport');
-      const blob = await exportPackageQuestionsXlsx(questions, paketId);
+      const blob = await exportPackageQuestionsXlsx(allQuestions, paketId);
       triggerBlobDownload(blob, `Bank_Soal_${paketId}.xlsx`);
-      setFeedbackSuccess(`Berhasil mengekspor ${questions.length} butir soal paket "${paketId}" ke Excel.`);
+      setFeedbackSuccess(`Berhasil mengekspor ${allQuestions.length} butir soal paket "${paketId}" ke Excel.`);
     } catch (err) {
       setFeedbackError(extractAdminErrorInfo(err));
     }
@@ -370,21 +481,24 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
     setBulkSubmitting(true);
     setFeedbackError(null);
     try {
-      const selectedActiveCount = questions.filter(
-        (q) => selection.selectedKeys.has(q.id) && q.status === 'AKTIF'
-      ).length;
+      let selectedActiveCount = 0;
+      for (const id of selection.selectedKeys) {
+        const pageMatch = questions.find((q) => q.id === id);
+        const status = pageMatch?.status ?? selectedStatusMapRef.current.get(id);
+        if (status === 'AKTIF') selectedActiveCount += 1;
+      }
       const res = await bulkUpdateAdminQuestionsStatus(accessToken, {
         paketId,
         questionIds: Array.from(selection.selectedKeys),
         status: bulkStatusConfirm,
-        totalActiveQuestionsInPackage: activeQuestions.length,
+        totalActiveQuestionsInPackage: summary.activeQuestionCount,
         selectedActiveCount,
         teacherMode: isTeacherMode,
       });
       setFeedbackSuccess(
         `Status ${res.updatedCount} butir soal pada paket "${paketId}" diubah menjadi ${bulkStatusConfirm}.`
       );
-      selection.clearSelection();
+      clearTrackedSelection();
       setBulkStatusConfirm(null);
       await loadQuestions();
       onPackageMutated?.();
@@ -440,8 +554,8 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               )}
             </div>
             <p className="text-xs text-[var(--fg-secondary)]">
-              {packageMeta?.mapel ?? 'Mata Pelajaran'} · <strong>{activeQuestions.length} soal aktif</strong>{' '}
-              ({questions.length} total butir) · Durasi standar {packageMeta?.durasi_menit ?? 90} menit
+              {packageMeta?.mapel ?? 'Mata Pelajaran'} · <strong>{summary.activeQuestionCount} soal aktif</strong>{' '}
+              ({summary.totalInPackage} total butir) · Durasi standar {packageMeta?.durasi_menit ?? 90} menit
             </p>
           </div>
 
@@ -450,7 +564,10 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setSmartImportOpen(true)}
+              onClick={() => {
+                void ensureFullQuestions().catch(() => undefined);
+                setSmartImportOpen(true);
+              }}
               className="whitespace-nowrap shrink-0"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -476,33 +593,33 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               items={[
                 {
                   id: 'preview-questions',
-                  label: `Tampilan Soal (${activeQuestions.length || questions.length})`,
+                  label: `Tampilan Soal (${summary.activeQuestionCount || summary.totalInPackage})`,
                   icon: <Eye className="h-3.5 w-3.5" aria-hidden="true" />,
-                  disabled: questions.length === 0,
-                  onSelect: () => {
-                    setPreviewIdx(0);
-                    setPackagePreviewOpen(true);
-                  },
+                  disabled: summary.totalInPackage === 0 && questions.length === 0,
+                  onSelect: () => void handleOpenPreview(),
                 },
                 {
                   id: 'find-duplicates',
                   label: 'Periksa Soal Duplikat',
                   icon: <Copy className="h-3.5 w-3.5" aria-hidden="true" />,
-                  disabled: questions.length < 2,
-                  onSelect: () => setDuplicatesOpen(true),
+                  disabled: summary.totalInPackage < 2 && questions.length < 2,
+                  onSelect: () => void handleOpenDuplicates(),
                 },
                 {
                   id: 'copy-cross-pkg',
                   label: 'Ambil Soal dari Paket Lain',
                   icon: <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />,
                   disabled: isLockedByActiveExam,
-                  onSelect: () => setCrossPkgOpen(true),
+                  onSelect: () => {
+                    void ensureFullQuestions().catch(() => undefined);
+                    setCrossPkgOpen(true);
+                  },
                 },
                 {
                   id: 'export-xlsx',
                   label: 'Unduh Soal (.xlsx)',
                   icon: <Download className="h-3.5 w-3.5" aria-hidden="true" />,
-                  disabled: questions.length === 0,
+                  disabled: summary.totalInPackage === 0 && questions.length === 0,
                   onSelect: () => void handleExportQuestions(),
                 },
                 {
@@ -535,7 +652,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
           <BookOpen className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
           <div>
             <h3 className="text-[15px] font-semibold text-[var(--fg-primary)]">
-              Daftar Butir Soal ({filteredQuestions.length})
+              Daftar Butir Soal ({totalCount})
             </h3>
             <p className="text-xs text-[var(--fg-muted)]">
               Kunci jawaban hanya terlihat di halaman pengelola dan tetap tersembunyi bagi siswa.
@@ -584,7 +701,15 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
           </div>
         </div>
 
-        {questions.length === 0 && !loading ? (
+        {loading && paginatedQuestions.length === 0 ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex min-h-[240px] items-center justify-center p-5 text-sm text-[var(--fg-secondary)]"
+          >
+            Memuat daftar butir soal...
+          </div>
+        ) : paginatedQuestions.length === 0 && !loading ? (
           loadFailed && feedbackError ? (
             <div className="space-y-3 p-5">
               <HumanReadableErrorAlert
@@ -597,6 +722,19 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                   <span>Muat Ulang Soal</span>
                 </Button>
               </div>
+            </div>
+          ) : hasActiveFilter && summary.totalInPackage > 0 ? (
+            <div className="p-5">
+              <GuidedEmptyState
+                title="Tidak ada butir soal yang cocok dengan filter"
+                explanation="Atur ulang filter atau kata kunci pencarian untuk menampilkan seluruh soal pada paket ini."
+                actionLabel="Atur Ulang Filter"
+                onAction={() => {
+                  setSearch('');
+                  setTypeFilter('ALL');
+                  setStatusFilter('ALL');
+                }}
+              />
             </div>
           ) : (
             <div className="p-5">
@@ -624,9 +762,9 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 paginatedQuestions.filter((q) => selection.selectedKeys.has(q.id)).length
               }
               pageTotalCount={paginatedQuestions.length}
-              totalFilteredCount={filteredQuestions.length}
+              totalFilteredCount={totalCount}
               allFilteredMode={selection.allFilteredMode}
-              onClearSelection={selection.clearSelection}
+              onClearSelection={clearTrackedSelection}
               itemLabel="butir soal"
             >
               <Button
@@ -652,12 +790,12 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               caption={`Daftar butir soal pada paket ${paketId}`}
               rows={paginatedQuestions}
               rowNumberOffset={(safePage - 1) * pageSize}
-              isPaginatedSubset={filteredQuestions.length > paginatedQuestions.length}
+              isPaginatedSubset={totalCount > paginatedQuestions.length}
               getRowKey={(q) => q.id}
               selection={{
                 selectedKeys: selection.selectedKeys,
-                onToggleRow: selection.toggleRow,
-                onToggleAllPage: selection.toggleAllPage,
+                onToggleRow: toggleRowTracked,
+                onToggleAllPage: toggleAllPageTracked,
                 isRowSelectable: () => !isLockedByActiveExam && !searchPending,
                 rowSelectionLabel: (q) => `Pilih soal ${q.id_soal}`,
               }}
@@ -665,19 +803,21 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               {
                 key: 'urutan',
                 header: 'Urut',
-                render: (q) => {
-                  const fullIdx = questions.findIndex((item) => item.id === q.id);
+                headerClassName: 'w-[118px]',
+                render: (q, rowIdx) => {
+                  const globalIdx = (safePage - 1) * pageSize + rowIdx;
                   return (
                     <div className="flex items-center gap-1 tabular-nums">
-                      <span className="w-6 text-xs font-semibold text-[var(--fg-secondary)]">
+                      <span className="w-8 text-xs font-semibold text-[var(--fg-secondary)]">
                         #{q.urutan}
                       </span>
                       <Button
                         type="button"
                         size="icon"
                         variant="ghost"
-                        disabled={isLockedByActiveExam || reordering || fullIdx <= 0}
+                        disabled={isLockedByActiveExam || reordering || hasActiveFilter || globalIdx <= 0}
                         aria-label={`Naikkan urutan ${q.id_soal}`}
+                        title={hasActiveFilter ? 'Matikan pencarian/filter terlebih dahulu untuk menggeser urutan soal' : undefined}
                         onClick={confirmedStaffHandler({ kind: 'REORDER', action: 'Naikkan urutan soal', target: q.id_soal }, () => handleMove(q.id, -1))}
                         className="min-h-[44px] min-w-[44px] p-1 sm:h-7 sm:w-7 sm:min-h-[28px] sm:min-w-[28px]"
                       >
@@ -688,9 +828,13 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                         size="icon"
                         variant="ghost"
                         disabled={
-                          isLockedByActiveExam || reordering || fullIdx >= questions.length - 1
+                          isLockedByActiveExam ||
+                          reordering ||
+                          hasActiveFilter ||
+                          globalIdx >= summary.totalInPackage - 1
                         }
                         aria-label={`Turunkan urutan ${q.id_soal}`}
+                        title={hasActiveFilter ? 'Matikan pencarian/filter terlebih dahulu untuk menggeser urutan soal' : undefined}
                         onClick={confirmedStaffHandler({ kind: 'REORDER', action: 'Turunkan urutan soal', target: q.id_soal }, () => handleMove(q.id, 1))}
                         className="min-h-[44px] min-w-[44px] p-1 sm:h-7 sm:w-7 sm:min-h-[28px] sm:min-w-[28px]"
                       >
@@ -741,6 +885,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               {
                 key: 'kunci',
                 header: 'Kunci',
+                headerClassName: 'w-[90px]',
                 render: (q) => (
                   <span className="rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--fg-primary)]">
                     {q.kunci_jawaban}
@@ -750,6 +895,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               {
                 key: 'status',
                 header: 'Status',
+                headerClassName: 'w-[116px]',
                 render: (q) => (
                   <Badge variant={q.status === 'AKTIF' ? 'success' : 'neutral'} dot>
                     {q.status}
@@ -759,7 +905,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               {
                 key: 'actions',
                 header: 'Aksi',
-                headerClassName: 'text-right',
+                headerClassName: 'w-[235px] text-right',
                 cellClassName: 'text-right',
                 render: (q) => (
                   <TableActionGroup>
@@ -825,7 +971,10 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 id={pageSizeFieldId}
                 aria-label="Jumlah butir soal per halaman"
                 value={String(pageSize)}
-                onChange={(e) => setPageSize((Number(e.target.value) as 25 | 50 | 100) || 25)}
+                onChange={(e) => {
+                  setPage(1);
+                  setPageSize((Number(e.target.value) as 25 | 50 | 100) || 25);
+                }}
                 className="h-8 w-20 text-xs"
               >
                 <option value="25">25</option>
@@ -837,7 +986,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
           <AdminPaginationBar
             page={safePage}
             totalPages={totalPages}
-            totalCount={filteredQuestions.length}
+            totalCount={totalCount}
             itemLabel="butir soal"
             loading={loading}
             onPageChange={setPage}
@@ -866,7 +1015,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
         accessToken={accessToken}
         paketId={paketId}
         namaPaket={packageMeta?.nama_paket ?? paketId}
-        existingQuestionIds={questions.map((q) => q.id_soal)}
+        existingQuestionIds={fullOrPageQuestions.map((q) => q.id_soal)}
         defaultNextUrutan={maxUrutan + 1}
         isLockedByActiveExam={isLockedByActiveExam}
         teacherMode={isTeacherMode}
@@ -883,7 +1032,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
         summary="Soal yang dinonaktifkan tetap aman di riwayat database, namun tidak lagi dibagikan kepada peserta ujian baru."
         consequences={[
           `Butir "${archiveConfirm?.id_soal ?? ''}" akan berstatus NONAKTIF dan disembunyikan dari daftar soal peserta.`,
-          packageMeta?.status === 'AKTIF' && activeQuestions.length <= 1
+          packageMeta?.status === 'AKTIF' && summary.activeQuestionCount <= 1
             ? 'PERINGATAN: Ini adalah soal aktif terakhir; sistem akan menolak pengarsipan selama status paket masih AKTIF.'
             : 'Anda dapat mengaktifkan kembali soal ini kapan saja sebelum ujian dimulai.',
         ]}
@@ -899,10 +1048,10 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
 
       <DuplicateQuestionsDialog
         open={duplicatesOpen}
-        questions={questions}
+        questions={fullOrPageQuestions}
         onClose={() => setDuplicatesOpen(false)}
         onOpenQuestion={(idSoal) => {
-          const found = questions.find((q) => q.id_soal === idSoal);
+          const found = fullOrPageQuestions.find((q) => q.id_soal === idSoal);
           if (!found) return;
           setDuplicatesOpen(false);
           setEditorMode('edit');
@@ -916,7 +1065,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
         onOpenChange={setCrossPkgOpen}
         accessToken={accessToken}
         targetPaketId={paketId}
-        existingIds={questions.map((q) => q.id_soal)}
+        existingIds={fullOrPageQuestions.map((q) => q.id_soal)}
         nextOrderStart={maxUrutan + 1}
         teacherMode={isTeacherMode}
         onCopied={(msg) => {
@@ -939,7 +1088,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="brand">
-                  Nomor {previewIdx + 1} / {(activeQuestions.length || questions.length)}
+                  Nomor {previewIdx + 1} / {(fullOrPageActiveQuestions.length || fullOrPageQuestions.length)}
                 </Badge>
                 <Badge variant="neutral" className="font-mono">
                   {previewTargetRow.id_soal} · {previewTargetRow.jenis_soal} · {previewTargetRow.poin} poin
@@ -1035,10 +1184,10 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={previewIdx >= (activeQuestions.length || questions.length) - 1}
+                disabled={previewIdx >= (fullOrPageActiveQuestions.length || fullOrPageQuestions.length) - 1}
                 onClick={() =>
                   setPreviewIdx((i) =>
-                    Math.min((activeQuestions.length || questions.length) - 1, i + 1)
+                    Math.min((fullOrPageActiveQuestions.length || fullOrPageQuestions.length) - 1, i + 1)
                   )
                 }
               >

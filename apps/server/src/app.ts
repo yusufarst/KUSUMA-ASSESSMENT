@@ -16,6 +16,7 @@ import { registerScoringRoutes } from './scoring/routes.js';
 import { LocalMediaStore } from './media/localStore.js';
 import { registerMediaRoutes } from './media/routes.js';
 import { registerAnnouncementRoutes } from './ops/announcementRoutes.js';
+import { registerAdminCatalogRoutes } from './catalog/routes.js';
 import { registerOpsHealthRoutes } from './ops/healthRoutes.js';
 import { createOperationTracer, installOperationTracing } from './ops/tracing.js';
 import { registerOpsRumAndObservabilityRoutes } from './ops/rumRoutes.js';
@@ -281,6 +282,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   registerScoringRoutes(app, { config, pool, authService });
   registerOpsHealthRoutes(app, { config, pool, authService, mediaStore, realtimeHub });
   registerAnnouncementRoutes(app, { config, pool, authService });
+  registerAdminCatalogRoutes(app, { config, pool, authService });
   registerOpsRumAndObservabilityRoutes(app, { config, pool, authService, tracer: operationTracer });
 
   // preClose runs BEFORE Fastify closes the HTTP server: ending every SSE stream first lets server.close() finish

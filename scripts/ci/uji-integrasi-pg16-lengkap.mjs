@@ -911,6 +911,253 @@ try {
       };
       results.push({ id: 'S13', suite: 'PERF-32 & PERF-33 Fastify + PG16 live', status: 'PASS', observabilitySummary });
 
+      // S14: RC6 true server-side pagination (>1000 packages & >1000 questions, period filter BEFORE paging, RBAC, ILIKE escape, EXPLAIN)
+      currentPhase = 'S14';
+      const s14LegacyPeriodId = `LEGACY-${RUN_TAG}`;
+      const s14Prefix = `PKT-S14-${RUN_TAG.slice(-4)}`;
+      const s14QPrefix = `Q-S14-${RUN_TAG.slice(-4)}`;
+      const s14Pkg1 = `${s14Prefix}-0001`;
+      const s14Pkg2 = `${s14Prefix}-0002`;
+      const s14PkgLast = `${s14Prefix}-1020`;
+      const s14OldPrefix = `${s14Prefix}-OLD-`;
+      let s14Summary = null;
+
+      await migrator.query(
+        `INSERT INTO public.exam_periods (period_id, nama_periode, academic_year, semester, exam_type, is_current, status, metadata)
+         VALUES ($1, 'Periode Lama S14', '2024/2025', 'GENAP', 'ASAS', FALSE, 'DRAFT', '{}'::jsonb);`,
+        [s14LegacyPeriodId]
+      );
+      try {
+        await migrator.query(
+          `INSERT INTO public.question_packages (
+             paket_id, nama_paket, mapel, durasi_menit, mode_default, status, period_id, owner_staff_id, grade, academic_year, semester, exam_type, package_variant
+           )
+           SELECT
+             $1 || '-' || lpad(g::text, 4, '0'),
+             CASE WHEN g = 1 THEN 'Paket Scale 100%_Uji ' || lpad(g::text, 4, '0') ELSE 'Paket Skala S14 ' || lpad(g::text, 4, '0') END,
+             CASE WHEN g % 3 = 1 THEN 'MTK-CI' WHEN g % 3 = 2 THEN 'INF-CI' ELSE 'BIO-CI' END,
+             90,
+             'BOTH',
+             CASE WHEN g % 5 = 0 THEN 'DRAFT' ELSE 'AKTIF' END,
+             $2,
+             $3,
+             CASE WHEN g % 3 = 1 THEN 'X' WHEN g % 3 = 2 THEN 'XI' ELSE 'XII' END,
+             '2026/2027',
+             'GANJIL',
+             'ASAS',
+             'UTAMA'
+           FROM generate_series(1, 1020) AS g;`,
+          [s14Prefix, periodId, `${RUN_TAG}-GURU`]
+        );
+
+        await migrator.query(
+          `INSERT INTO public.question_packages (
+             paket_id, nama_paket, mapel, durasi_menit, mode_default, status, period_id, owner_staff_id, grade, academic_year, semester, exam_type, package_variant
+           )
+           SELECT
+             $1 || lpad(g::text, 4, '0'),
+             'Paket Arsip Lama S14 ' || lpad(g::text, 4, '0'),
+             'MTK-CI',
+             90,
+             'BOTH',
+             'AKTIF',
+             $2,
+             $3,
+             'XII',
+             '2024/2025',
+             'GENAP',
+             'ASAS',
+             'UTAMA'
+           FROM generate_series(1, 30) AS g;`,
+          [s14OldPrefix, s14LegacyPeriodId, `${RUN_TAG}-GURU`]
+        );
+
+        await migrator.query(
+          `INSERT INTO public.questions (
+             paket_id, id_soal, urutan, jenis_soal, pertanyaan_html, opsi_a, opsi_b, opsi_c, opsi_d, kunci_jawaban, poin, status, pembahasan
+           )
+           SELECT
+             $1,
+             $2 || '-' || lpad(g::text, 4, '0'),
+             g,
+             CASE WHEN g % 10 = 0 THEN 'PGK' ELSE 'PG' END,
+             '<p>Pertanyaan skala S14 nomor ' || g::text || '</p>',
+             'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D',
+             'B',
+             1,
+             CASE WHEN g <= 1000 THEN 'AKTIF' ELSE 'NONAKTIF' END,
+             'Pembahasan rahasia CI S14'
+           FROM generate_series(1, 1050) AS g;`,
+          [s14Pkg1, s14QPrefix]
+        );
+
+        await migrator.query('ANALYZE public.question_packages; ANALYZE public.questions;');
+
+        // 1. Negative RBAC: SISWA and PROKTOR rejected with 403
+        for (const deniedTok of [stu1Tok, procTok]) {
+          const rPkgDeny = await app.inject({
+            method: 'GET',
+            url: '/api/admin/catalog/packages?page=1&pageSize=25',
+            headers: { authorization: `Bearer ${deniedTok}` },
+          });
+          assert.equal(rPkgDeny.statusCode, 403);
+          const rQDeny = await app.inject({
+            method: 'GET',
+            url: `/api/admin/catalog/questions?paketId=${encodeURIComponent(s14Pkg1)}&page=1&pageSize=25`,
+            headers: { authorization: `Bearer ${deniedTok}` },
+          });
+          assert.equal(rQDeny.statusCode, 403);
+          assert.equal(rQDeny.body.includes('Pembahasan rahasia'), false);
+        }
+
+        // 2. ADMIN paginated packages (>1000 reachable, ACTIVE_ONLY filters legacy BEFORE pagination)
+        const s14AdmP1 = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/packages?page=1&pageSize=25&search=${encodeURIComponent(s14Prefix + '-')}&periodScope=ACTIVE_ONLY`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(s14AdmP1.statusCode, 200);
+        const p1Body = s14AdmP1.json();
+        assert.equal(p1Body.totalCount, 1020);
+        assert.equal(p1Body.totalPages, 41);
+        assert.equal(p1Body.rows.length, 25);
+        assert.equal(p1Body.rows[0].paket_id, s14Pkg1);
+        assert.equal(p1Body.facets.totalForGradeTabs, 1020);
+
+        const s14AdmLast = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/packages?page=41&pageSize=25&search=${encodeURIComponent(s14Prefix + '-')}&periodScope=ACTIVE_ONLY`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(s14AdmLast.statusCode, 200);
+        const lastBody = s14AdmLast.json();
+        assert.equal(lastBody.totalCount, 1020);
+        assert.equal(lastBody.rows.length, 20);
+        assert.equal(lastBody.rows[lastBody.rows.length - 1].paket_id, s14PkgLast);
+
+        // Verify legacy period rows excluded under ACTIVE_ONLY and included under ALL
+        const s14LegacyActive = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/packages?page=1&pageSize=25&search=${encodeURIComponent(s14OldPrefix)}&periodScope=ACTIVE_ONLY`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(s14LegacyActive.statusCode, 200);
+        assert.equal(s14LegacyActive.json().totalCount, 0);
+
+        const s14LegacyAll = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/packages?page=2&pageSize=25&search=${encodeURIComponent(s14OldPrefix)}&periodScope=ALL`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(s14LegacyAll.statusCode, 200);
+        assert.equal(s14LegacyAll.json().totalCount, 30);
+        assert.equal(s14LegacyAll.json().rows.length, 5);
+
+        // Verify ILIKE wildcard escape on '%' and '_'
+        const s14Escape = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/packages?page=1&pageSize=25&search=${encodeURIComponent('100%_Uji')}&periodScope=ACTIVE_ONLY`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(s14Escape.statusCode, 200);
+        assert.equal(s14Escape.json().totalCount, 1);
+        assert.equal(s14Escape.json().rows[0].paket_id, s14Pkg1);
+
+        // 3. GURU assigned-mapel RLS scope (zero 42501 on archived_at, strictly MTK-CI = 340)
+        const s14GuruPkg = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/packages?page=14&pageSize=25&search=${encodeURIComponent(s14Prefix + '-')}&periodScope=ACTIVE_ONLY`,
+          headers: { authorization: `Bearer ${guruTok}` },
+        });
+        assert.equal(s14GuruPkg.statusCode, 200);
+        const guruPkgBody = s14GuruPkg.json();
+        assert.equal(guruPkgBody.totalCount, 340);
+        assert.equal(guruPkgBody.rows.length, 15);
+        assert.ok(guruPkgBody.rows.every((r) => r.mapel === 'MTK-CI'));
+
+        // 4. ADMIN paginated questions (>1000 reached at page 42/42, accurate summary & filters)
+        const s14QPage42 = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/questions?paketId=${encodeURIComponent(s14Pkg1)}&page=42&pageSize=25`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(s14QPage42.statusCode, 200);
+        const q42Body = s14QPage42.json();
+        assert.equal(q42Body.totalCount, 1050);
+        assert.equal(q42Body.totalPages, 42);
+        assert.equal(q42Body.rows.length, 25);
+        assert.equal(q42Body.rows[24].id_soal, `${s14QPrefix}-1050`);
+        assert.deepEqual(q42Body.summary, {
+          totalInPackage: 1050,
+          activeQuestionCount: 1000,
+          inactiveQuestionCount: 50,
+          maxUrutan: 1050,
+        });
+
+        const s14QFiltered = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/questions?paketId=${encodeURIComponent(s14Pkg1)}&status=NONAKTIF&page=1&pageSize=25`,
+          headers: { authorization: `Bearer ${admTok}` },
+        });
+        assert.equal(s14QFiltered.statusCode, 200);
+        assert.equal(s14QFiltered.json().totalCount, 50);
+
+        // GURU question bank: assigned MTK-CI package allowed, unassigned INF-CI package denied/empty
+        const s14GuruQOk = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/questions?paketId=${encodeURIComponent(s14Pkg1)}&page=1&pageSize=25`,
+          headers: { authorization: `Bearer ${guruTok}` },
+        });
+        assert.equal(s14GuruQOk.statusCode, 200);
+        assert.equal(s14GuruQOk.json().totalCount, 1050);
+
+        const s14GuruQDenied = await app.inject({
+          method: 'GET',
+          url: `/api/admin/catalog/questions?paketId=${encodeURIComponent(s14Pkg2)}&page=1&pageSize=25`,
+          headers: { authorization: `Bearer ${guruTok}` },
+        });
+        assert.equal(s14GuruQDenied.statusCode, 200);
+        assert.equal(s14GuruQDenied.json().totalCount, 0);
+        assert.equal(s14GuruQDenied.json().rows.length, 0);
+
+        // 5. EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) for paginated catalog queries (< 500ms)
+        const exS14PackagesPage = await explainQuery(
+          `SELECT qp.id, qp.paket_id, qp.nama_paket FROM public.question_packages qp
+           WHERE qp.archived_at IS NULL AND (qp.period_id IS NULL OR qp.period_id = $1)
+           ORDER BY qp.paket_id ASC, qp.id ASC LIMIT 25 OFFSET 1000;`,
+          [periodId]
+        );
+        const exS14QuestionsPage = await explainQuery(
+          `SELECT q.id, q.id_soal, q.urutan FROM public.questions q
+           WHERE q.paket_id = $1 AND q.archived_at IS NULL
+           ORDER BY q.urutan ASC, q.id_soal ASC LIMIT 25 OFFSET 1000;`,
+          [s14Pkg1]
+        );
+        assert.ok(exS14PackagesPage.executionTimeMs < 500, `exS14PackagesPage too slow: ${exS14PackagesPage.executionTimeMs}ms`);
+        assert.ok(exS14QuestionsPage.executionTimeMs < 500, `exS14QuestionsPage too slow: ${exS14QuestionsPage.executionTimeMs}ms`);
+
+        explainSummary = {
+          ...explainSummary,
+          exS14PackagesPage,
+          exS14QuestionsPage,
+        };
+        s14Summary = {
+          seededActivePackages: 1020,
+          seededLegacyPackages: 30,
+          seededQuestions: 1050,
+          guruScopedPackages: guruPkgBody.totalCount,
+          exS14PackagesPageMs: exS14PackagesPage.executionTimeMs,
+          exS14QuestionsPageMs: exS14QuestionsPage.executionTimeMs,
+        };
+        results.push({ id: 'S14', suite: 'RC6 true server-side pagination >1000 rows + RBAC + EXPLAIN', status: 'PASS', s14Summary });
+      } finally {
+        await migrator.query('DELETE FROM public.questions WHERE paket_id = $1;', [s14Pkg1]).catch(() => undefined);
+        await migrator
+          .query('DELETE FROM public.question_packages WHERE paket_id LIKE $1;', [`${s14Prefix}-%`])
+          .catch(() => undefined);
+        await migrator.query('DELETE FROM public.exam_periods WHERE period_id = $1;', [s14LegacyPeriodId]).catch(() => undefined);
+      }
+
       completed = true;
     } finally {
       await app.close().catch(() => undefined);
@@ -949,7 +1196,7 @@ try {
       node: process.version,
       ledgerSteps: 44,
       scenariosPassed: results.filter((r) => r.status === 'PASS').length,
-      totalScenarios: 13,
+      totalScenarios: 14,
       results,
       explainSummary,
       observabilitySummary,
@@ -957,17 +1204,17 @@ try {
       completed,
       stopped,
       noteRawVitestDockerAndRockyProbe:
-        'app-health-and-readiness.test.ts dan migration-manifest-and-isolation.test.ts tidak dijalankan sebagai Vitest mentah di GitHub Actions karena bergantung pada probe/host/IP staging Rocky Linux; seluruh kontrak inti PG16 diverifikasi pada S01..S13.',
+        'app-health-and-readiness.test.ts dan migration-manifest-and-isolation.test.ts tidak dijalankan sebagai Vitest mentah di GitHub Actions karena bergantung pada probe/host/IP staging Rocky Linux; seluruh kontrak inti PG16 diverifikasi pada S01..S14.',
     };
     const outPath = hosted ? resolveSafe('bukti-integrasi-pg16.json', false) : path.join(runDir, 'hasil-integrasi.json');
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
     console.log(JSON.stringify(report));
     if (hosted) {
-      if (completed && report.scenariosPassed === 13) {
+      if (completed && report.scenariosPassed === 14) {
         console.log('::notice title=PG16_INTEGRASI_SUMMARY::' + JSON.stringify({
           scenariosPassed: report.scenariosPassed,
-          totalScenarios: 13,
+          totalScenarios: 14,
           postgresVersion: pgVersionOut,
           explainSummary,
           observabilitySummary,

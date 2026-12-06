@@ -1084,7 +1084,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
               : t.proctor.desc
           }
           secondaryActions={
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col items-start gap-2 sm:items-end">
               <AccessibleTabs
                 ariaLabel="Pilih mode pengawasan"
                 activeTab={mode}
@@ -1099,40 +1099,49 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                   { id: 'PRACTICE', label: t.proctor.modePractice },
                 ]}
               />
-              {mode === 'OFFICIAL' && isLive && activeOfficialAssignment?.session_status === 'AKTIF' && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setTokenProjectorOpen(true)}
-                  className="whitespace-nowrap shrink-0"
-                >
-                  <Monitor className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
-                  <span>Proyeksikan Token</span>
-                </Button>
-              )}
-              {mode === 'OFFICIAL' && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setRoomProgressOpen(true)}
-                  className="whitespace-nowrap shrink-0"
-                >
-                  <BarChart3 className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
-                  <span>Progres Ruang</span>
-                </Button>
-              )}
-              {isLive && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={loadingAssignments || loadingRoomData}
-                  onClick={handleManualRefresh}
-                  className="whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                  <span>Muat Ulang</span>
-                </Button>
-              )}
+              <div className="flex min-h-[34px] flex-wrap items-center justify-end gap-2">
+                {mode === 'OFFICIAL' && isLive && activeOfficialAssignment?.session_status === 'AKTIF' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setTokenProjectorOpen(true)}
+                    className="whitespace-nowrap shrink-0"
+                  >
+                    <Monitor className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
+                    <span>Proyeksikan Token</span>
+                  </Button>
+                )}
+                {mode === 'OFFICIAL' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRoomProgressOpen(true)}
+                    className="whitespace-nowrap shrink-0"
+                  >
+                    <BarChart3 className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
+                    <span>Progres Ruang</span>
+                  </Button>
+                )}
+                {isLive && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingAssignments || loadingRoomData}
+                    aria-busy={loadingAssignments || loadingRoomData}
+                    onClick={handleManualRefresh}
+                    className="whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw
+                      className={cn(
+                        'h-4 w-4 shrink-0',
+                        (loadingAssignments || loadingRoomData) && 'animate-spin'
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span>Muat Ulang</span>
+                  </Button>
+                )}
+              </div>
             </div>
           }
         />
@@ -1558,7 +1567,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                 </div>
 
                 {isLive && (
-                  <p className="text-xs text-[var(--fg-muted)]">
+                  <p className="text-xs tabular-nums text-[var(--fg-muted)]">
                     {activeOfficialAssignment?.session_status === 'AKTIF'
                       ? 'Pembaruan otomatis aktif'
                       : `Sesi ${activeOfficialAssignment?.session_status ?? ''}`}

@@ -48,7 +48,7 @@ export const DataSourceModeBadge: React.FC<DataSourceModeBadgeProps> = ({
 
   if (derivedState === 'expired') {
     return (
-      <Badge variant="danger" dot title="Sesi login berakhir; silakan masuk ulang">
+      <Badge variant="danger" dot title="Sesi login berakhir; silakan masuk ulang" className="min-w-[144px] justify-center whitespace-nowrap">
         <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
         <span>Sesi Berakhir</span>
       </Badge>
@@ -57,7 +57,7 @@ export const DataSourceModeBadge: React.FC<DataSourceModeBadgeProps> = ({
 
   if (derivedState === 'offline') {
     return (
-      <Badge variant="warning" dot title="Koneksi internet sedang terputus">
+      <Badge variant="warning" dot title="Koneksi internet sedang terputus" className="min-w-[144px] justify-center whitespace-nowrap">
         <WifiOff className="h-3 w-3 shrink-0" aria-hidden="true" />
         <span>Terputus</span>
       </Badge>
@@ -66,7 +66,7 @@ export const DataSourceModeBadge: React.FC<DataSourceModeBadgeProps> = ({
 
   if (derivedState === 'syncing') {
     return (
-      <Badge variant="info" title="Menyinkronkan data dengan server">
+      <Badge variant="info" title="Menyinkronkan data dengan server" className="min-w-[144px] justify-center whitespace-nowrap">
         <RefreshCw className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
         <span>Menyinkronkan...</span>
       </Badge>
@@ -74,7 +74,7 @@ export const DataSourceModeBadge: React.FC<DataSourceModeBadgeProps> = ({
   }
 
   return (
-    <Badge variant="success" dot title={label}>
+    <Badge variant="success" dot title={label} className="min-w-[144px] justify-center whitespace-nowrap">
       <span>{label}</span>
     </Badge>
   );

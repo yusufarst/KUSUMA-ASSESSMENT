@@ -560,10 +560,12 @@ describe('Phase 5G — Compact Enterprise UI, Dashboard Consolidation & Interact
     expect(screen.getByRole('button', { name: 'Draft (1)' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Kelas X (2)' }));
-    expect(screen.getByRole('button', { name: 'Semua Status (2)' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Aktif (2)' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Draft (0)' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Nonaktif (0)' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Semua Status (2)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Aktif (2)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Draft (0)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Nonaktif (0)' })).toBeInTheDocument();
+    });
   });
 
   it('consolidates Beranda when 100% ready (collapsible 6-step checklist + dismissible Day 1 notice)', async () => {

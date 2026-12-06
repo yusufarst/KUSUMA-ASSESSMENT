@@ -280,8 +280,8 @@ export const LiveRefreshButton: React.FC<{
   onClick: () => void;
   label?: string;
 }> = ({ loading, onClick, label = 'Muat Ulang Data' }) => (
-  <Button type="button" variant="outline" size="sm" loading={loading} onClick={onClick}>
-    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+  <Button type="button" variant="outline" size="sm" disabled={loading} aria-busy={loading} onClick={onClick}>
+    <RefreshCw className={cn('h-3.5 w-3.5 shrink-0', loading && 'animate-spin')} aria-hidden="true" />
     <span>{label}</span>
   </Button>
 );

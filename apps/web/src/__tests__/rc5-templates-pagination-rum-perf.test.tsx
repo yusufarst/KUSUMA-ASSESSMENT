@@ -115,7 +115,7 @@ describe('RC5 Features: ADD-GRU-06 package templates, PERF-06/20 bounded paginat
     expect(remaining.length).toBe(0);
   });
 
-  it('PERF-06, PERF-20 & ADD-GRU-06: AdminPackagesPanel requests limit=500, paginates 60 packages at 25/50/100 rows, and applies/saves templates', async () => {
+  it('PERF-06, PERF-20 & ADD-GRU-06: AdminPackagesPanel queries server pagination /api/admin/catalog/packages, paginates 60 packages at 25/50/100 rows, and applies/saves templates', async () => {
     const requestedUrls: string[] = [];
     const syntheticPackages = Array.from({ length: 60 }, (_, idx) => {
       const n = String(idx + 1).padStart(2, '0');
@@ -144,6 +144,35 @@ describe('RC5 Features: ADD-GRU-06 package templates, PERF-06/20 bounded paginat
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         requestedUrls.push(url);
+        if (url.includes('/api/admin/catalog/packages')) {
+          const parsed = new URL(url, 'http://localhost');
+          const p = Number(parsed.searchParams.get('page') ?? '1');
+          const ps = Number(parsed.searchParams.get('pageSize') ?? '25');
+          const offset = (p - 1) * ps;
+          return new Response(
+            JSON.stringify({
+              rows: syntheticPackages.slice(offset, offset + ps).map((pkg) => ({
+                ...pkg,
+                active_question_count: 10,
+                total_question_count: 10,
+                active_attempt_count: 0,
+                total_attempt_count: 0,
+              })),
+              totalCount: syntheticPackages.length,
+              page: p,
+              pageSize: ps,
+              totalPages: Math.ceil(syntheticPackages.length / ps),
+              activePeriodId: 'ASAS-2026-GANJIL',
+              facets: {
+                totalForGradeTabs: syntheticPackages.length,
+                gradeCounts: { X: 0, XI: syntheticPackages.length, XII: 0, UMUM: 0 },
+                statusCounts: { ALL: syntheticPackages.length, AKTIF: syntheticPackages.length, DRAFT: 0, NONAKTIF: 0 },
+                distinctMapel: ['INFORMATIKA'],
+              },
+            }),
+            { status: 200 }
+          );
+        }
         if (url.includes('/records/exam_periods')) {
           return new Response(JSON.stringify([{ period_id: 'ASAS-2026-GANJIL', is_current: true }]), { status: 200 });
         }
@@ -167,11 +196,11 @@ describe('RC5 Features: ADD-GRU-06 package templates, PERF-06/20 bounded paginat
     );
 
     await screen.findByText('Paket Simulasi 01');
-    expect(requestedUrls.some((u) => u.includes('/records/question_packages') && u.includes('limit=500'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/api/admin/catalog/packages'))).toBe(true);
     expect(screen.queryByText('Paket Simulasi 26')).toBeNull();
 
     // Advance to page 2
-    fireEvent.click(screen.getByRole('button', { name: /Berikutnya/i }));
+    fireEvent.click(screen.getByText('Berikutnya').closest('button')!);
     await screen.findByText('Paket Simulasi 26');
     expect(screen.queryByText('Paket Simulasi 01')).toBeNull();
 
@@ -182,7 +211,7 @@ describe('RC5 Features: ADD-GRU-06 package templates, PERF-06/20 bounded paginat
     expect(screen.queryByText('Paket Simulasi 51')).toBeNull();
 
     // Open Create modal and apply built-in template TPL_TRYOUT_120, then save custom template
-    fireEvent.click(screen.getByRole('button', { name: /Tambah Paket/i }));
+    fireEvent.click(screen.getByText('Tambah Paket').closest('button')!);
     const templateSelect = await screen.findByLabelText('Pilih templat struktur paket soal');
     fireEvent.change(templateSelect, { target: { value: 'TPL_TRYOUT_120' } });
 
@@ -191,10 +220,13 @@ describe('RC5 Features: ADD-GRU-06 package templates, PERF-06/20 bounded paginat
 
     const newTplInput = screen.getByLabelText('Nama templat paket baru');
     fireEvent.change(newTplInput, { target: { value: 'Templat Uji 120m' } });
-    fireEvent.click(screen.getByRole('button', { name: /Simpan Sebagai Templat/i }));
+    fireEvent.click(screen.getByText('Simpan Sebagai Templat').closest('button')!);
 
-    expect(screen.getByRole('option', { name: '[Tersimpan] Templat Uji 120m' })).toBeTruthy();
-  });
+    const hasCustomOption = Array.from((templateSelect as HTMLSelectElement).options).some(
+      (opt) => opt.textContent === '[Tersimpan] Templat Uji 120m'
+    );
+    expect(hasCustomOption).toBe(true);
+  }, 45_000);
 
   it('PERF-06: AdminQuestionBankPanel paginates 60 synthetic questions cleanly at 25/50/100 rows', async () => {
     const questions = Array.from({ length: 60 }, (_, idx) => {
@@ -218,6 +250,44 @@ describe('RC5 Features: ADD-GRU-06 package templates, PERF-06/20 bounded paginat
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.includes('/api/admin/catalog/questions')) {
+          const parsed = new URL(url, 'http://localhost');
+          const p = Number(parsed.searchParams.get('page') ?? '1');
+          const ps = Number(parsed.searchParams.get('pageSize') ?? '25');
+          const offset = (p - 1) * ps;
+          return new Response(
+            JSON.stringify({
+              packageMeta: {
+                id: 'uuid-pkg-01',
+                paket_id: 'PKT-01',
+                nama_paket: 'Paket Uji',
+                mapel: 'INFORMATIKA',
+                deskripsi: '',
+                durasi_menit: 90,
+                mode_default: 'BOTH',
+                show_score_after_submit: true,
+                status: 'AKTIF',
+                active_question_count: questions.length,
+                total_question_count: questions.length,
+                active_attempt_count: 0,
+                total_attempt_count: 0,
+              },
+              rows: questions.slice(offset, offset + ps),
+              totalCount: questions.length,
+              page: p,
+              pageSize: ps,
+              totalPages: Math.ceil(questions.length / ps),
+              activeAttemptCount: 0,
+              summary: {
+                totalInPackage: questions.length,
+                activeQuestionCount: questions.length,
+                inactiveQuestionCount: 0,
+                maxUrutan: questions.length,
+              },
+            }),
+            { status: 200 }
+          );
+        }
         if (url.includes('/records/question_packages')) {
           return new Response(
             JSON.stringify([

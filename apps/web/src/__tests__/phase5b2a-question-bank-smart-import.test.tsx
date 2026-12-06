@@ -470,7 +470,9 @@ describe('MAS V4 Phase 5B2A — Question Bank, Smart Import & Security Hardening
     });
 
     const parser = vi.spyOn(DOMParser.prototype, 'parseFromString');
-    const listCallsBefore = fetchSpy.mock.calls.filter(([url]) => url.toString().includes('/rpc/rpc_admin_list_questions')).length;
+    const catalogCallsBefore = fetchSpy.mock.calls.filter(([url]) =>
+      url.toString().includes('/api/admin/catalog/questions')
+    ).length;
     const search = screen.getByLabelText(/Cari ID Soal, Teks Pertanyaan, atau Kunci/);
     fireEvent.change(search, { target: { value: 'berapakah' } });
     fireEvent.change(search, { target: { value: 'tidak cocok' } });
@@ -479,7 +481,13 @@ describe('MAS V4 Phase 5B2A — Question Bank, Smart Import & Security Hardening
     fireEvent.change(search, { target: { value: 'Berapakah' } });
     await screen.findByText('Q01');
     expect(parser).not.toHaveBeenCalled();
-    expect(fetchSpy.mock.calls.filter(([url]) => url.toString().includes('/rpc/rpc_admin_list_questions'))).toHaveLength(listCallsBefore);
+    const catalogCallsDelta = fetchSpy.mock.calls
+      .map(([url]) => url.toString())
+      .filter((u) => u.includes('/api/admin/catalog/questions'))
+      .slice(catalogCallsBefore);
+    expect(catalogCallsDelta).toHaveLength(2);
+    expect(catalogCallsDelta[0]).toMatch(/search=tidak(\+|%20)cocok/);
+    expect(catalogCallsDelta[1]).toContain('search=berapakah');
     parser.mockRestore();
 
     fireEvent.click(screen.getByRole('button', { name: 'Opsi bank soal' }));

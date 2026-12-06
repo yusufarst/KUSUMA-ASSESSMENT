@@ -115,6 +115,15 @@
   --exam-line-height: 1.68;
 }
 
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Segoe UI'), local('Arial'), local('Roboto'), local('Helvetica Neue');
+  ascent-override: 90.2%;
+  descent-override: 22.48%;
+  line-gap-override: 0%;
+  size-adjust: 107.4%;
+}
+
 @layer base {
   html {
     background-color: var(--bg-canvas);
@@ -122,6 +131,7 @@
     font-family:
       'Inter Variable',
       'Inter',
+      'Inter Fallback',
       'Plus Jakarta Sans',
       -apple-system,
       BlinkMacSystemFont,
