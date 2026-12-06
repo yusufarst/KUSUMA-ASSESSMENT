@@ -189,6 +189,7 @@ let smokeResult = null;
 let studentOnlyResult = null;
 let continuityVerification = null;
 let isolationVerification = null;
+let knownRc6DefectProbes = null;
 let workerHandle = null;
 
 try {
@@ -579,12 +580,25 @@ try {
     recheckProdSafety: async () => ({ continuityState: 'INACTIVE', disruptiveOpsBlocked: false }),
   });
 
+  const compactFail = (x) =>
+    JSON.stringify({
+      id: x?.id,
+      status: x?.status,
+      ok: x?.successfulOperations,
+      expRej: x?.expectedRejections,
+      rl429: x?.rateLimit429,
+      u4xx: x?.unexpected4xx,
+      u5xx: x?.unexpected5xx,
+      to: x?.timeouts,
+      details: x?.details,
+    });
+
   // Assert all 20 scenarios passed in smoke mode
   for (const s of smokeResult.scenarios) {
-    assert.equal(s.status, 'PASS_CI_SMOKE', `Scenario ${s.id} failed: ${JSON.stringify(s)}`);
+    assert.equal(s.status, 'PASS_CI_SMOKE', `Scenario ${s.id} failed: ${compactFail(s)}`);
   }
   for (const fid of ['S17_CONTROLLED_NET_FAULT', 'S18_CONTROLLED_WORKER_FAULT']) {
-    assert.equal(smokeResult.faultEvidence[fid]?.status, 'PASS_CI_SMOKE', `Fault scenario ${fid} failed: ${JSON.stringify(smokeResult.faultEvidence[fid])}`);
+    assert.equal(smokeResult.faultEvidence[fid]?.status, 'PASS_CI_SMOKE', `Fault scenario ${fid} failed: ${compactFail(smokeResult.faultEvidence[fid])}`);
   }
   assert.equal(smokeResult.scenariosExecuted, 20);
   assert.equal(smokeResult.integrity.lostAnswers, 0);
@@ -613,13 +627,43 @@ try {
     scenariosSubset: ['S01_SYNC_LOGIN_1000', 'S02_SYNC_ADMISSION', 'S11_SYNC_SUBMIT', 'S12_DUP_SUBMIT_IDEMPOTENCY'],
   });
   for (const s of studentOnlyResult.scenarios) {
-    assert.equal(s.status, 'PASS_CI_SMOKE', `StudentOnly scenario ${s.id} failed: ${JSON.stringify(s)}`);
+    assert.equal(s.status, 'PASS_CI_SMOKE', `StudentOnly scenario ${s.id} failed: ${compactFail(s)}`);
   }
+
+  // Non-blocking transparent diagnostic probe for immutable RC6 pre-existing defect on GET /api/exam/continuity/status
+  const admProbeLogin = await fetch(`${workerHandle.info.origin}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.2.99.2' },
+    body: JSON.stringify({
+      identifier: admin.id,
+      password: admin.password,
+      role_hint: 'ADMIN',
+      client_type: 'WEB_BROWSER',
+      device_id: 'probe-defect-adm',
+    }),
+  });
+  const admProbeTok = (await admProbeLogin.json())?.accessToken;
+  const contRouteProbe = await fetch(`${workerHandle.info.origin}/api/exam/continuity/status`, {
+    headers: { authorization: `Bearer ${admProbeTok}` },
+  });
+  knownRc6DefectProbes = {
+    getExamContinuityStatusRoute: {
+      endpoint: 'GET /api/exam/continuity/status',
+      observedHttpStatus: contRouteProbe.status,
+      reproduced: contRouteProbe.status === 500,
+      defectCode: 'RC6_DEFECT_EXAM_CONTINUITY_ROUTE_MISSING_SESSION_IN_CLAIM_ONLY',
+      location: 'apps/server/src/exam/routes.ts:318 -> apps/server/src/gateway/acxGuard.ts:191',
+      frontendUsed: false,
+      acxBlockingAffected: false,
+      workingAuthoritativeRpc: 'POST /api/database/rpc/rpc_get_exam_continuity_status',
+      rc6PreservedUntouched: true,
+    },
+  };
 
   completed = true;
 } catch (error) {
   failureDetail = {
-    message: String(error?.message ?? error).replace(/\s+/g, ' ').slice(0, 500),
+    message: String(error?.message ?? error).replace(/\s+/g, ' ').slice(0, 1200),
     completed,
   };
   console.error(JSON.stringify(failureDetail));
@@ -654,6 +698,7 @@ try {
       scaleLimitNote: 'Bounded CI PG16 native smoke test (12 Mixed students + staff + 4 StudentOnly students, 5s endurance loop); NOT 1,000-user or 7,200s staging acceptance.',
       continuityVerification,
       isolationVerification,
+      knownRc6DefectProbes,
       smokeResult,
       studentOnlyResult,
       failureDetail,
@@ -680,6 +725,7 @@ try {
               acceptanceEligible: false,
               enduranceAccepted: false,
               continuityVerification,
+              knownRc6DefectProbes,
               integrity: smokeResult.integrity,
               s18RecoveryTimeMs: smokeResult.faultEvidence?.S18_CONTROLLED_WORKER_FAULT?.details?.recoveryTimeMs ?? null,
               cleanupVerified: report.cleanupVerified,

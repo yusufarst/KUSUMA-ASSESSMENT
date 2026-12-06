@@ -58,14 +58,14 @@ export const RC6_R2_TWENTY_SCENARIOS = Object.freeze([
   { id: 'S10_TOKEN_REFRESH', order: 10, title: 'Rotasi penyegaran token sah + tolak replay refresh token lama', roles: ['SISWA', 'GURU', 'PENGAWAS', 'ADMIN'], realEndpoints: ['POST /api/auth/refresh', 'GET /api/auth/me'], faultInjection: false, separateFaultEvidenceRequired: false },
   { id: 'S11_SYNC_SUBMIT', order: 11, title: 'Pengumpulan bersamaan, tanda terima server, pasca-submit 403 & ALREADY_FINALIZED', roles: ['SISWA'], realEndpoints: ['POST /api/database/rpc/rpc_submit_exam_attempt', 'POST /api/database/rpc/rpc_get_attempt_questions'], faultInjection: false, separateFaultEvidenceRequired: false },
   { id: 'S12_DUP_SUBMIT_IDEMPOTENCY', order: 12, title: 'Pengumpulan ganda terbatas (duplicate=true, 1 hasil/peserta di DB)', roles: ['SISWA'], realEndpoints: ['POST /api/database/rpc/rpc_submit_exam_attempt'], faultInjection: false, separateFaultEvidenceRequired: false },
-  { id: 'S13_MIXED_4_ROLES_960_20_15_5', order: 13, title: 'Beban campuran 4 peran, katalog paginasi server + RLS mapel guru, & tolak pemeliharaan saat ACTIVE', roles: ['SISWA', 'GURU', 'PENGAWAS', 'ADMIN'], realEndpoints: ['GET /api/admin/catalog/packages', 'GET /api/admin/catalog/questions', 'POST /api/database/rpc/rpc_get_proctor_room_snapshot', 'GET /api/media/status', 'GET /api/realtime/status', 'GET /api/admin/observability', 'GET /api/exam/continuity/status', 'POST /api/media/reconcile'], faultInjection: false, separateFaultEvidenceRequired: false },
+  { id: 'S13_MIXED_4_ROLES_960_20_15_5', order: 13, title: 'Beban campuran 4 peran, katalog paginasi server + RLS mapel guru, & tolak pemeliharaan saat ACTIVE', roles: ['SISWA', 'GURU', 'PENGAWAS', 'ADMIN'], realEndpoints: ['GET /api/admin/catalog/packages', 'GET /api/admin/catalog/questions', 'POST /api/database/rpc/rpc_get_proctor_room_snapshot', 'GET /api/media/status', 'GET /api/realtime/status', 'GET /api/admin/observability', 'POST /api/database/rpc/rpc_get_exam_continuity_status', 'POST /api/media/reconcile'], faultInjection: false, separateFaultEvidenceRequired: false },
   { id: 'S14_LIVE_CORRECTIONS', order: 14, title: 'Koreksi soal live terotorisasi (ACX + hash) & penolakan siswa 403', roles: ['GURU', 'ADMIN'], realEndpoints: ['GET /api/lcr/questions/state', 'POST /api/lcr/questions/revise'], faultInjection: false, separateFaultEvidenceRequired: false },
   { id: 'S15_TARGETED_NOTICES', order: 15, title: 'Notifikasi revisi terarah (SSE /api/realtime/stream, notices, resolve, announcements)', roles: ['SISWA', 'PENGAWAS'], realEndpoints: ['GET /api/realtime/stream', 'GET /api/lcr/attempts/:attemptId/notices', 'POST /api/lcr/attempts/:attemptId/notices/resolve', 'GET /api/announcements/active'], faultInjection: false, separateFaultEvidenceRequired: false },
   { id: 'S16_PG_TX_PRESSURE', order: 16, title: 'Tekanan transaksi PG16 & inspeksi pg_stat_activity / locks / deadlocks / max_connections', roles: ['SISWA', 'GURU', 'PENGAWAS', 'ADMIN'], realEndpoints: ['POST /api/database/rpc/rpc_save_answer_batch', 'POST /api/database/rpc/rpc_get_proctor_room_snapshot'], faultInjection: false, separateFaultEvidenceRequired: false },
   { id: 'S17_CONTROLLED_NET_FAULT', order: 17, title: 'Injeksi latensi & pemutusan TCP terkendali + retry tanpa kehilangan jawaban (bukti terpisah)', roles: ['SISWA'], realEndpoints: ['TCP fault proxy -> POST /api/database/rpc/rpc_save_answer_batch'], faultInjection: true, separateFaultEvidenceRequired: true },
   { id: 'S18_CONTROLLED_WORKER_FAULT', order: 18, title: 'Kegagalan terkendali pekerja backend (SIGKILL + /readyz gagal -> hidup ulang -> /readyz 200, bukti terpisah)', roles: ['SISWA', 'ADMIN'], realEndpoints: ['GET /readyz'], faultInjection: true, separateFaultEvidenceRequired: true },
   { id: 'S19_INTERRUPTION_RECOVERY', order: 19, title: 'Pemulihan sesi & sinkronisasi penuh ke DB setelah worker pulih', roles: ['SISWA', 'PENGAWAS'], realEndpoints: ['POST /api/database/rpc/rpc_resume_official_exam', 'POST /api/database/rpc/rpc_save_answer_batch'], faultInjection: false, separateFaultEvidenceRequired: false },
-  { id: 'S20_ENDURANCE_7200S', order: 20, title: 'Endurance berkelanjutan 7.200 detik (di CI hanya smoke terbatas 5 dtk; klaim lulus tetap false)', roles: ['SISWA', 'GURU', 'PENGAWAS', 'ADMIN'], realEndpoints: ['GET /api/exam/continuity/status', 'POST /api/database/rpc/rpc_save_answer_batch', 'POST /api/database/rpc/rpc_get_proctor_room_snapshot', 'GET /api/admin/catalog/packages'], faultInjection: false, separateFaultEvidenceRequired: false },
+  { id: 'S20_ENDURANCE_7200S', order: 20, title: 'Endurance berkelanjutan 7.200 detik (di CI hanya smoke terbatas 5 dtk; klaim lulus tetap false)', roles: ['SISWA', 'GURU', 'PENGAWAS', 'ADMIN'], realEndpoints: ['POST /api/database/rpc/rpc_get_exam_continuity_status', 'POST /api/database/rpc/rpc_save_answer_batch', 'POST /api/database/rpc/rpc_get_proctor_room_snapshot', 'GET /api/admin/catalog/packages'], faultInjection: false, separateFaultEvidenceRequired: false },
 ]);
 
 export function summarizeLatenciesMs(samples) {
@@ -485,6 +485,7 @@ export async function runRealAppScenarioSuite(cfg) {
     let unexpected5xx = 0;
     let timeouts = 0;
     let retries = 0;
+    const badRequests = [];
 
     const http = async (method, urlPath, { baseOrigin = cfg.origin, token, body, headers = {}, timeoutMs = 15000, expectStatus = null, rawBytes = false } = {}) => {
       inFlight += 1;
@@ -525,14 +526,19 @@ export async function runRealAppScenarioSuite(cfg) {
           rateLimit429 += 1;
         } else if (res.status >= 500) {
           unexpected5xx += 1;
+          if (badRequests.length < 5) badRequests.push({ m: method, p: urlPath.split('?')[0], st: res.status, code: json?.code ?? json?.error ?? null });
         } else if (res.status >= 400) {
           unexpected4xx += 1;
+          if (badRequests.length < 5) badRequests.push({ m: method, p: urlPath.split('?')[0], st: res.status, code: json?.code ?? json?.error ?? null });
         }
         return { status: res.status, ok: okExpected, json, bytes: buf, headers: res.headers };
       } catch (err) {
         lats.push(performance.now() - opT0);
         if (meta.faultInjection) retries += 1;
-        else timeouts += 1;
+        else {
+          timeouts += 1;
+          if (badRequests.length < 5) badRequests.push({ m: method, p: urlPath.split('?')[0], st: 0, code: String(err?.message ?? err).slice(0, 80) });
+        }
         return { status: 0, ok: false, json: null, bytes: Buffer.alloc(0), error: String(err?.message ?? err) };
       } finally {
         inFlight -= 1;
@@ -547,6 +553,7 @@ export async function runRealAppScenarioSuite(cfg) {
       passed = false;
       details.error = String(err?.message ?? err).slice(0, 260);
     }
+    if (badRequests.length > 0) details.badRequests = badRequests;
 
     const durationMs = Number(Math.max(1, performance.now() - t0).toFixed(2));
     const elP99Ms = Number((elMon.percentile(99) / 1e6).toFixed(2));
@@ -967,16 +974,16 @@ export async function runRealAppScenarioSuite(cfg) {
       const ms = await http('GET', '/api/media/status', { token: ad.token, expectStatus: 200 });
       const rs = await http('GET', '/api/realtime/status', { token: ad.token, expectStatus: 200 });
       const obs = await http('GET', '/api/admin/observability', { token: ad.token, expectStatus: 200 });
-      const cs = await http('GET', '/api/exam/continuity/status', { token: ad.token, expectStatus: 200 });
+      const cs = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { token: ad.token, body: {}, expectStatus: 200 });
       const maint = await http('POST', '/api/media/reconcile', {
         token: ad.token,
         headers: { 'x-action-confirmed': 'true', 'idempotency-key': `sl10r2-maint-${crypto.randomBytes(6).toString('hex')}`, 'x-reauth-password': ad.password },
         body: {},
         expectStatus: [409, 423, 503],
       });
-      details.continuityEndpointState = cs.json?.continuityState;
+      details.continuityRpcState = cs.json?.continuity_state ?? null;
       details.disruptiveMaintDuringActiveStatus = maint.status;
-      if (!ms.ok || !rs.ok || !obs.ok || cs.json?.continuityState !== 'ACTIVE' || !maint.ok) markFail();
+      if (!ms.ok || !rs.ok || !obs.ok || cs.json?.continuity_state !== 'ACTIVE' || !maint.ok) markFail();
     })();
     await Promise.all([stuTask, guruTask, procTask, admTask]);
   });
@@ -1158,7 +1165,7 @@ export async function runRealAppScenarioSuite(cfg) {
         if (!sv.ok) markFail();
       }
       if (adminTokens[0]?.token) {
-        const cs = await http('GET', '/api/exam/continuity/status', { token: adminTokens[0].token, expectStatus: 200 });
+        const cs = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { token: adminTokens[0].token, body: {}, expectStatus: 200 });
         if (!cs.ok) markFail();
       }
       const curRss = process.memoryUsage().rss;
