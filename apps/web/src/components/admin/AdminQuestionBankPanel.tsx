@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AcxCancelledError, confirmedStaffHandler, runWithStaffConfirmation } from '@/lib/acx/acxClient';
 import {
   Archive,
@@ -98,6 +98,9 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
     }
   );
   const search = filters.search;
+  const query = search.trim().toLowerCase();
+  const [appliedQuery, setAppliedQuery] = useState(query);
+  const searchPending = appliedQuery !== query;
   const typeFilter = filters.typeFilter as 'ALL' | QuestionType;
   const statusFilter = filters.statusFilter as 'ALL' | 'AKTIF' | 'NONAKTIF';
   const setSearch = useCallback((v: string) => updateFilters({ search: v }), [updateFilters]);
@@ -132,29 +135,46 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   const typeFieldId = useId();
   const statusFieldId = useId();
   const previewScriptId = useId();
+  const requestSequence = useRef(0);
+  const requestScope = useMemo(() => ({ accessToken, paketId, isTeacherMode }), [accessToken, paketId, isTeacherMode]);
+  const activeRequestScope = useRef<typeof requestScope | null>(null);
 
   const loadQuestions = useCallback(async () => {
+    if (activeRequestScope.current !== requestScope) return;
+    const requestId = ++requestSequence.current;
     setLoading(true);
     setLoadFailed(false);
     setFeedbackError(null);
     try {
-      const payload = await listAdminQuestions(accessToken, paketId, {
-        teacherMode: isTeacherMode,
+      const payload = await listAdminQuestions(requestScope.accessToken, requestScope.paketId, {
+        teacherMode: requestScope.isTeacherMode,
       });
+      if (requestId !== requestSequence.current) return;
       setPackageMeta(payload.packageMeta);
       setQuestions(payload.questions);
       setActiveAttemptCount(payload.activeAttemptCount);
     } catch (err) {
+      if (requestId !== requestSequence.current) return;
       setLoadFailed(true);
       setFeedbackError(extractAdminErrorInfo(err));
     } finally {
-      setLoading(false);
+      if (requestId === requestSequence.current) setLoading(false);
     }
-  }, [accessToken, paketId, isTeacherMode]);
+  }, [requestScope]);
 
   useEffect(() => {
+    activeRequestScope.current = requestScope;
     void loadQuestions();
-  }, [loadQuestions]);
+    return () => {
+      activeRequestScope.current = null;
+      requestSequence.current += 1;
+    };
+  }, [loadQuestions, requestScope]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setAppliedQuery(query), query ? 140 : 0);
+    return () => window.clearTimeout(timeout);
+  }, [query]);
 
   const isLockedByActiveExam = activeAttemptCount > 0;
   const activeQuestions = useMemo(
@@ -162,20 +182,23 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
     [questions]
   );
 
+  const questionTextById = useMemo(
+    () => new Map(questions.map(item => [item.id, stripHtmlToPlainText(item.pertanyaan_html)])),
+    [questions]
+  );
+  const searchableTextById = useMemo(
+    () => new Map(questions.map(item => [item.id, [
+      item.id_soal.toLowerCase(), questionTextById.get(item.id)?.toLowerCase() ?? '', item.kunci_jawaban.toLowerCase(),
+    ]])),
+    [questions, questionTextById]
+  );
   const filteredQuestions = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return questions.filter((item) => {
       if (typeFilter !== 'ALL' && item.jenis_soal !== typeFilter) return false;
       if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
-      if (!q) return true;
-      const stemText = stripHtmlToPlainText(item.pertanyaan_html).toLowerCase();
-      return (
-        item.id_soal.toLowerCase().includes(q) ||
-        stemText.includes(q) ||
-        item.kunci_jawaban.toLowerCase().includes(q)
-      );
+      return !appliedQuery || searchableTextById.get(item.id)?.some(text => text.includes(appliedQuery));
     });
-  }, [questions, search, typeFilter, statusFilter]);
+  }, [questions, appliedQuery, searchableTextById, typeFilter, statusFilter]);
 
   const maxUrutan = useMemo(
     () => questions.reduce((max, item) => Math.max(max, item.urutan), 0),
@@ -293,6 +316,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
   };
 
   const previewQuestionItem: LiveExamQuestion | null = useMemo(() => {
+    if (!packagePreviewOpen) return null;
     const src = activeQuestions[previewIdx] ?? questions[previewIdx];
     if (!src) return null;
     return {
@@ -309,7 +333,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
       poin: src.poin,
       media_keys: src.media_keys,
     };
-  }, [activeQuestions, questions, previewIdx]);
+  }, [activeQuestions, packagePreviewOpen, questions, previewIdx]);
 
   const previewTargetRow = activeQuestions[previewIdx] ?? questions[previewIdx] ?? null;
 
@@ -512,7 +536,9 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
               placeholder="Contoh: Q01 atau persamaan..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-describedby={searchPending ? `${searchFieldId}-status` : undefined}
             />
+            {searchPending && <p id={`${searchFieldId}-status`} role="status" className="text-xs text-[var(--fg-muted)]">Memperbarui hasil pencarian…</p>}
           </div>
           <div className="space-y-1 sm:col-span-3">
             <Label htmlFor={typeFieldId}>Jenis Soal</Label>
@@ -592,7 +618,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={isLockedByActiveExam || bulkSubmitting}
+                disabled={isLockedByActiveExam || bulkSubmitting || searchPending}
                 onClick={() => setBulkStatusConfirm('AKTIF')}
               >
                 Aktifkan Soal
@@ -601,7 +627,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 type="button"
                 size="sm"
                 variant="destructive"
-                disabled={isLockedByActiveExam || bulkSubmitting}
+                disabled={isLockedByActiveExam || bulkSubmitting || searchPending}
                 onClick={() => setBulkStatusConfirm('NONAKTIF')}
               >
                 Arsipkan Soal
@@ -615,7 +641,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 selectedKeys: selection.selectedKeys,
                 onToggleRow: selection.toggleRow,
                 onToggleAllPage: selection.toggleAllPage,
-                isRowSelectable: () => !isLockedByActiveExam,
+                isRowSelectable: () => !isLockedByActiveExam && !searchPending,
                 rowSelectionLabel: (q) => `Pilih soal ${q.id_soal}`,
               }}
               columns={[
@@ -677,7 +703,7 @@ export const AdminQuestionBankPanel: React.FC<AdminQuestionBankPanelProps> = ({
                 key: 'stem',
                 header: 'Cuplikan Soal',
                 render: (q) => {
-                  const plain = stripHtmlToPlainText(q.pertanyaan_html);
+                  const plain = questionTextById.get(q.id) ?? '';
                   const hasMath = /<math\b|\$\$|\\\[|\\\(/i.test(q.pertanyaan_html);
                   const hasRtl = /[\u0600-\u06FF]/.test(plain);
                   const hasJawa = /[\uA980-\uA9DF]/.test(plain);

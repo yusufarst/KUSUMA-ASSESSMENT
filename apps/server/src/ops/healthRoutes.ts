@@ -39,12 +39,12 @@ function readCpuTickSnapshot(): CpuTickSnapshot {
 }
 
 async function readLinuxSwapInfo(): Promise<{
-  status: 'AVAILABLE' | 'UNAVAILABLE';
+  status: 'AVAILABLE' | 'UNSUPPORTED' | 'FAILED';
   swapTotalBytes: number | null;
   swapFreeBytes: number | null;
 }> {
   if (process.platform !== 'linux') {
-    return { status: 'UNAVAILABLE', swapTotalBytes: null, swapFreeBytes: null };
+    return { status: 'UNSUPPORTED', swapTotalBytes: null, swapFreeBytes: null };
   }
   try {
     const text = await fs.promises.readFile('/proc/meminfo', 'utf8');
@@ -59,8 +59,8 @@ async function readLinuxSwapInfo(): Promise<{
         if (Number.isFinite(val)) freeKb = val;
       }
     }
-    if (totalKb === null || freeKb === null) {
-      return { status: 'UNAVAILABLE', swapTotalBytes: null, swapFreeBytes: null };
+    if (totalKb === null || freeKb === null || freeKb > totalKb) {
+      return { status: 'FAILED', swapTotalBytes: null, swapFreeBytes: null };
     }
     return {
       status: 'AVAILABLE',
@@ -68,7 +68,7 @@ async function readLinuxSwapInfo(): Promise<{
       swapFreeBytes: freeKb * 1024,
     };
   } catch {
-    return { status: 'UNAVAILABLE', swapTotalBytes: null, swapFreeBytes: null };
+    return { status: 'FAILED', swapTotalBytes: null, swapFreeBytes: null };
   }
 }
 
@@ -90,13 +90,27 @@ async function readDiskUsage(targetPath: string): Promise<Record<string, unknown
   } catch {
     return {
       status: 'UNAVAILABLE',
-      pathChecked: targetPath,
       totalBytes: null,
       freeBytes: null,
       usedBytes: null,
       usedPct: null,
     };
   }
+}
+
+function serviceSnapshotState(value: unknown): string {
+  const state = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return ['active', 'inactive', 'failed', 'activating', 'deactivating', 'reloading'].includes(state)
+    ? state
+    : 'UNKNOWN';
+}
+
+function parseSnapshotTimestamp(value: unknown): number {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)) return Number.NaN;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 19) === value.slice(0, 19)
+    ? timestamp
+    : Number.NaN;
 }
 
 function sanitizeOptionalHostSnapshot(filePath: string | undefined): Promise<Record<string, unknown>> {
@@ -114,7 +128,8 @@ function sanitizeOptionalHostSnapshot(filePath: string | undefined): Promise<Rec
   }
   return (async () => {
     try {
-      const file = await fs.promises.open(filePath, 'r');
+      if (!(await fs.promises.lstat(filePath)).isFile()) throw new Error('Sumber snapshot bukan berkas biasa');
+      const file = await fs.promises.open(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
       let parsed: unknown;
       try {
         const stat = await file.stat();
@@ -144,9 +159,9 @@ function sanitizeOptionalHostSnapshot(filePath: string | undefined): Promise<Rec
         };
       }
       const obj = parsed as Record<string, unknown>;
-      const collectedAtRaw = typeof obj.collected_at === 'string' ? obj.collected_at : null;
-      const collectedMs = collectedAtRaw ? Date.parse(collectedAtRaw) : Number.NaN;
-      const ageMs = Date.now() - collectedMs;
+      const collectedMs = parseSnapshotTimestamp(obj.collected_at);
+      const now = Date.now();
+      const ageMs = now - collectedMs;
       const isTimestampValid = Number.isFinite(ageMs) && ageMs >= 0;
       const ageSeconds = isTimestampValid
         ? Math.round(ageMs / 1000)
@@ -157,11 +172,11 @@ function sanitizeOptionalHostSnapshot(filePath: string | undefined): Promise<Rec
         obj.services && typeof obj.services === 'object' && !Array.isArray(obj.services)
           ? (obj.services as Record<string, unknown>)
           : null;
-      const services = servicesRaw
+      const services = isTimestampValid && servicesRaw
         ? {
-            postgresql: typeof servicesRaw.postgresql === 'string' ? servicesRaw.postgresql.slice(0, 32) : 'UNKNOWN',
-            nginx: typeof servicesRaw.nginx === 'string' ? servicesRaw.nginx.slice(0, 32) : 'UNKNOWN',
-            masServer: typeof servicesRaw.mas_server === 'string' ? servicesRaw.mas_server.slice(0, 32) : 'UNKNOWN',
+            postgresql: serviceSnapshotState(servicesRaw.postgresql),
+            nginx: serviceSnapshotState(servicesRaw.nginx),
+            masServer: serviceSnapshotState(servicesRaw.mas_server),
           }
         : null;
 
@@ -169,13 +184,12 @@ function sanitizeOptionalHostSnapshot(filePath: string | undefined): Promise<Rec
         obj.backup && typeof obj.backup === 'object' && !Array.isArray(obj.backup)
           ? (obj.backup as Record<string, unknown>)
           : null;
-      const backup = backupRaw
+      const backupLatestMs = parseSnapshotTimestamp(backupRaw?.latest_at);
+      const backupAvailable = Number.isFinite(backupLatestMs) && backupLatestMs <= collectedMs;
+      const backup = isTimestampValid && backupRaw
         ? {
-            latestAt: typeof backupRaw.latest_at === 'string' ? backupRaw.latest_at.slice(0, 64) : null,
-            ageHours:
-              typeof backupRaw.age_hours === 'number' && Number.isFinite(backupRaw.age_hours)
-                ? Number(backupRaw.age_hours.toFixed(2))
-                : null,
+            latestAt: backupAvailable ? new Date(backupLatestMs).toISOString() : null,
+            ageHours: backupAvailable ? Number(((now - backupLatestMs) / 3_600_000).toFixed(2)) : null,
             status: 'UNVERIFIED',
           }
         : null;
@@ -184,32 +198,32 @@ function sanitizeOptionalHostSnapshot(filePath: string | undefined): Promise<Rec
         obj.tls && typeof obj.tls === 'object' && !Array.isArray(obj.tls)
           ? (obj.tls as Record<string, unknown>)
           : null;
-      const tls = tlsRaw
+      const expiresMs = parseSnapshotTimestamp(tlsRaw?.expires_at);
+      const tlsRemainingMs = expiresMs - now;
+      const tls = isTimestampValid && tlsRaw
         ? {
-            daysRemaining:
-              typeof tlsRaw.days_remaining === 'number' && Number.isFinite(tlsRaw.days_remaining)
-                ? Math.trunc(tlsRaw.days_remaining)
-                : null,
-            expiresAt: typeof tlsRaw.expires_at === 'string' ? tlsRaw.expires_at.slice(0, 64) : null,
-            status: typeof tlsRaw.status === 'string' ? tlsRaw.status.slice(0, 32) : 'UNKNOWN',
+            daysRemaining: Number.isFinite(expiresMs) ? Math.ceil(tlsRemainingMs / 86_400_000) : null,
+            expiresAt: Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : null,
+            status: !Number.isFinite(expiresMs) ? 'UNAVAILABLE' : tlsRemainingMs <= 0 ? 'EXPIRED'
+              : tlsRemainingMs <= 14 * 86_400_000 ? 'EXPIRING_SOON' : 'OK',
           }
         : null;
 
-      const mounts = Array.isArray(obj.mounts)
+      const mounts = isTimestampValid && Array.isArray(obj.mounts)
         ? obj.mounts
             .slice(0, 8)
             .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object' && !Array.isArray(m))
             .map((m) => ({
-              mount: typeof m.mount === 'string' ? m.mount.slice(0, 64) : '/',
-              usedPct: typeof m.used_pct === 'number' && Number.isFinite(m.used_pct) ? Number(m.used_pct.toFixed(1)) : null,
-              availGb: typeof m.avail_gb === 'number' && Number.isFinite(m.avail_gb) ? Number(m.avail_gb.toFixed(2)) : null,
+              mount: m.mount === '/' || m.mount === '/var' ? m.mount : 'Data',
+              usedPct: typeof m.used_pct === 'number' && m.used_pct >= 0 && m.used_pct <= 100 ? Number(m.used_pct.toFixed(1)) : null,
+              availGb: typeof m.avail_gb === 'number' && Number.isFinite(m.avail_gb) && m.avail_gb >= 0 ? Number(m.avail_gb.toFixed(2)) : null,
             }))
         : null;
 
       return {
         status: !isTimestampValid ? 'UNVERIFIED' : isFresh ? 'FRESH' : 'STALE',
         reason: !isTimestampValid ? 'INVALID_SNAPSHOT_TIMESTAMP' : isFresh ? null : 'SNAPSHOT_OLDER_THAN_15M',
-        collectedAt: collectedAtRaw,
+        collectedAt: isTimestampValid ? new Date(collectedMs).toISOString() : null,
         ageSeconds,
         services,
         backup,

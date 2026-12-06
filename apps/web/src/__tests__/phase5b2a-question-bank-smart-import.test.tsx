@@ -407,7 +407,7 @@ describe('MAS V4 Phase 5B2A — Question Bank, Smart Import & Security Hardening
   });
 
   it('renders AdminQuestionBankPanel with live editor & smart import modals', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/rpc/rpc_admin_list_questions')) {
         return new Response(
@@ -468,6 +468,25 @@ describe('MAS V4 Phase 5B2A — Question Bank, Smart Import & Security Hardening
       expect(screen.getByText('Uji Bank Soal UI')).toBeInTheDocument();
       expect(screen.getAllByText('Q01').length).toBeGreaterThanOrEqual(1);
     });
+
+    const parser = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    const listCallsBefore = fetchSpy.mock.calls.filter(([url]) => url.toString().includes('/rpc/rpc_admin_list_questions')).length;
+    const search = screen.getByLabelText(/Cari ID Soal, Teks Pertanyaan, atau Kunci/);
+    fireEvent.change(search, { target: { value: 'berapakah' } });
+    fireEvent.change(search, { target: { value: 'tidak cocok' } });
+    expect(screen.getByText(/Memperbarui hasil pencarian/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Q01')).toBeNull());
+    fireEvent.change(search, { target: { value: 'Berapakah' } });
+    await screen.findByText('Q01');
+    expect(parser).not.toHaveBeenCalled();
+    expect(fetchSpy.mock.calls.filter(([url]) => url.toString().includes('/rpc/rpc_admin_list_questions'))).toHaveLength(listCallsBefore);
+    parser.mockRestore();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Opsi bank soal' }));
+    fireEvent.click(screen.getByRole('button', { name: /Tampilan Soal \(1\)/ }));
+    const preview = await screen.findByRole('dialog', { name: /Tampilan Soal Siswa/ });
+    await waitFor(() => expect(preview.querySelector('.katex, math')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Tutup jendela' }));
 
     fireEvent.click(screen.getByRole('button', { name: /Tambah Soal/i }));
     await waitFor(() => {

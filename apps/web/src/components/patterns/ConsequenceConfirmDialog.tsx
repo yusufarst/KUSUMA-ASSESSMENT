@@ -23,11 +23,12 @@ export interface ConsequenceConfirmDialogProps {
   extraContent?: React.ReactNode;
   /** Keeps the affirmative button disabled until the dialog's own required input (e.g. a reason) is valid. */
   confirmDisabled?: boolean;
+  focusTitleOnOpen?: boolean;
 }
 
 /**
  * Answers Mandatory UX Question 5 ("What happens when I perform this action?"):
- * Displays explicit bulleted consequences and focuses the safe cancel button first (`dialog` guide).
+ * Displays explicit consequences. Long confirmations may put initial focus on the title.
  * SL6A: this is the central ACX confirmation component for staff operational actions.
  */
 export const ConsequenceConfirmDialog: React.FC<ConsequenceConfirmDialogProps> = ({
@@ -43,10 +44,11 @@ export const ConsequenceConfirmDialog: React.FC<ConsequenceConfirmDialogProps> =
   acxAction,
   extraContent,
   confirmDisabled = false,
+  focusTitleOnOpen = false,
 }) => {
   const firingRef = React.useRef(false);
   return (
-    <NativeDialog open={open} onOpenChange={onOpenChange} title={title} description={summary}>
+    <NativeDialog open={open} onOpenChange={onOpenChange} title={title} description={summary} focusTitleOnOpen={focusTitleOnOpen}>
       <div className="space-y-4">
         <div className="rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3.5">
           <div className="mb-2 flex items-center gap-2 text-sm font-bold text-[var(--status-warning)]">
@@ -68,8 +70,8 @@ export const ConsequenceConfirmDialog: React.FC<ConsequenceConfirmDialogProps> =
         <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
           <Button
             variant="outline"
-            autoFocus
-            data-autofocus
+            autoFocus={!focusTitleOnOpen}
+            data-autofocus={focusTitleOnOpen ? undefined : ''}
             onClick={() => onOpenChange(false)}
           >
             {cancelLabel}

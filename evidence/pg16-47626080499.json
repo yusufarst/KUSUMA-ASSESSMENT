@@ -1,0 +1,49 @@
+{
+  "runId": 47626080499,
+  "jobId": 146007714454,
+  "artifactId": 15977327676,
+  "artifactSha256": "a513a994d7113f36b47c770f00fdc72f5dc9c9f7d97a58edd6fe64f6aa709572",
+  "runUrl": "https://github.com/yusufarst/KUSUMA-ASSESSMENT/actions/runs/47626080499",
+  "revision": "7ca2a5b6333dfe711b3b65646094fe44298b5204",
+  "version": "postgres (PostgreSQL) 16.16 (Ubuntu 16.16-1.pgdg24.04+1)",
+  "node": "v24.22.3",
+  "cases": [
+    "Pengunci eksklusif menolak admin kedua dan aktivasi siswa, lalu dilepas saat rollback.",
+    "Aktivasi praktikum lintas periode memblokir pemeliharaan saat belum dan sudah commit.",
+    "Lindung persisten bertahan setelah backend terputus dan pelepasan oleh admin berbeda ditolak.",
+    "Jendela ujian periode lain dalam dua menit memblokir pemeliharaan.",
+    "Timeout transaksi pemeliharaan yang belum mendapat lindung persisten melepaskan penguncian transaksional.",
+    "Siswa dilarang memperoleh lindung dan tabel internal tidak dapat dibaca oleh peran aplikasi."
+  ],
+  "milestones": [
+    {
+      "test": "hash input dan ledger historis",
+      "count": 43,
+      "prefix42": "ecfc1f800f065379f94892ce2a58bc50b74d08a1ce69fc69880ca73e606e7795",
+      "migration43": "7325538da66a6939fd6e358f7baba81dfc32823d64702ca426184a38377263f0"
+    },
+    {
+      "test": "bootstrap database sintetis kosong",
+      "applied": 43
+    },
+    {
+      "test": "upgrade 42→43 dengan rollback dan preservasi record sintetis",
+      "reapplied": 1,
+      "historical": 42
+    },
+    {
+      "test": "RPC ujian resmi memeriksa token dan kelanjutan serta memblokir pemeliharaan setelah periode aktif berubah",
+      "protected": true
+    },
+    {
+      "test": "RPC latihan ditolak saat pengunci dipegang, terbuka setelah rollback, dan ditolak saat penanda persisten aktif",
+      "protected": true
+    },
+    {
+      "test": "peran runtime, aktivitas ujian, penanda, dan pencabutan otorisasi pada skema nyata",
+      "protected": true
+    }
+  ],
+  "completed": true,
+  "stopped": true
+}

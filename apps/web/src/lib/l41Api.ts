@@ -68,7 +68,7 @@ export interface AdminServerHealthPayload {
     memUsedBytes: number;
     memUsedPct: number | null;
     swap: {
-      status: 'AVAILABLE' | 'UNAVAILABLE' | string;
+      status: 'AVAILABLE' | 'UNSUPPORTED' | 'FAILED' | 'UNAVAILABLE';
       swapTotalBytes: number | null;
       swapFreeBytes: number | null;
     };

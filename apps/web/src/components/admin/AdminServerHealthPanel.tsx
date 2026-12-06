@@ -45,6 +45,15 @@ function snapshotStatusBadge(status: string | undefined) {
   return <Badge variant="neutral" dot>TIDAK TERSEDIA</Badge>;
 }
 
+const serviceStatusLabels: Record<string, string> = {
+  active: 'Berjalan', inactive: 'Berhenti', failed: 'Gagal',
+  activating: 'Memulai', deactivating: 'Menghentikan', reloading: 'Memuat ulang',
+};
+
+const certificateStatusLabels: Record<string, string> = {
+  OK: 'Berlaku', EXPIRING_SOON: 'Hampir kedaluwarsa', EXPIRED: 'Kedaluwarsa',
+};
+
 /**
  * FD-ADM-02: Administrator Server Health & Operational Telemetry Panel.
  * Manual refresh ONLY (zero automatic interval polling) with honest unavailable/stale reporting.
@@ -218,10 +227,11 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
                   Penyimpanan {formatBytes(data.disk.freeBytes)} bebas ({data.disk.usedPct ?? '-'}% terpakai)
                 </p>
                 <p className="tabular-nums text-[11px] text-[var(--fg-muted)]">
-                  Swap:{' '}
+                  Memori cadangan{' '}
                   {data.host.swap.status === 'AVAILABLE'
                     ? `${formatBytes(data.host.swap.swapFreeBytes)} bebas / ${formatBytes(data.host.swap.swapTotalBytes)}`
-                    : 'TIDAK TERSEDIA'}
+                    : data.host.swap.status === 'UNSUPPORTED' ? 'tidak didukung di sistem ini'
+                      : data.host.swap.status === 'FAILED' ? 'gagal dibaca' : 'tidak tersedia'}
                 </p>
               </div>
 
@@ -294,18 +304,20 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
               <summary className="cursor-pointer font-semibold">Diagnostik layanan dan cadangan</summary>
               <p>Sumber pembacaan server sekolah · {data.hostSnapshot.collectedAt ? new Date(data.hostSnapshot.collectedAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB' : 'waktu tidak tersedia'}</p>
               {snapshotStatusBadge(data.hostSnapshot?.status)}
-              {data.hostSnapshot.status === 'UNAVAILABLE' ? (
+              {(data.hostSnapshot.status === 'UNAVAILABLE' || data.hostSnapshot.status === 'UNVERIFIED') ? (
                 <Alert variant="info" title="Pembacaan layanan belum tersedia">
-                  {data.hostSnapshot.reason === 'NOT_CONFIGURED' ? 'Sumber diagnostik belum disiapkan.' : 'Pembacaan terbaru gagal. Hubungi pengelola sistem sekolah.'}
+                  {data.hostSnapshot.reason === 'NOT_CONFIGURED' ? 'Sumber diagnostik belum disiapkan.'
+                    : data.hostSnapshot.status === 'UNVERIFIED' ? 'Waktu pengambilan diagnostik belum dapat dipastikan.'
+                      : 'Pembacaan terbaru gagal. Hubungi pengelola sistem sekolah.'}
                 </Alert>
               ) : (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 pt-1">
                   <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2">
                     <p className="font-semibold text-[var(--fg-primary)]">Layanan Sistem</p>
                     <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
-                      PG: {data.hostSnapshot.services?.postgresql ?? 'TIDAK TERSEDIA'} · Nginx:{' '}
-                      {data.hostSnapshot.services?.nginx ?? 'TIDAK TERSEDIA'} · App:{' '}
-                      {data.hostSnapshot.services?.masServer ?? 'TIDAK TERSEDIA'}
+                      Basis data {serviceStatusLabels[data.hostSnapshot.services?.postgresql ?? ''] ?? 'tidak diketahui'} · Gerbang web{' '}
+                      {serviceStatusLabels[data.hostSnapshot.services?.nginx ?? ''] ?? 'tidak diketahui'} · Aplikasi{' '}
+                      {serviceStatusLabels[data.hostSnapshot.services?.masServer ?? ''] ?? 'tidak diketahui'}
                     </p>
                   </div>
                   <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2">
@@ -318,12 +330,11 @@ export const AdminServerHealthPanel: React.FC<AdminServerHealthPanelProps> = ({ 
                     </p>
                   </div>
                   <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2">
-                    <p className="font-semibold text-[var(--fg-primary)]">Sertifikat TLS</p>
+                    <p className="font-semibold text-[var(--fg-primary)]">Sertifikat keamanan</p>
                     <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
-                      Status: {data.hostSnapshot.tls?.status ?? 'BELUM TERVERIFIKASI'} · Sisa:{' '}
-                      {data.hostSnapshot.tls?.daysRemaining !== null && data.hostSnapshot.tls?.daysRemaining !== undefined
-                        ? `${data.hostSnapshot.tls.daysRemaining} hari`
-                        : 'TIDAK TERSEDIA'}
+                      {certificateStatusLabels[data.hostSnapshot.tls?.status ?? ''] ?? 'Tidak tersedia'}
+                      {typeof data.hostSnapshot.tls?.daysRemaining === 'number' && data.hostSnapshot.tls.daysRemaining > 0
+                        ? ` · tersisa ${data.hostSnapshot.tls.daysRemaining} hari` : ''}
                     </p>
                   </div>
                 </div>

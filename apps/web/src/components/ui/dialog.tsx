@@ -9,6 +9,7 @@ export interface NativeDialogProps {
   description?: string;
   closedBy?: 'any' | 'closerequest' | 'none';
   preventEscapeNotice?: string;
+  focusTitleOnOpen?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -27,6 +28,7 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
   description,
   closedBy = 'closerequest',
   preventEscapeNotice,
+  focusTitleOnOpen = false,
   className,
   children,
 }) => {
@@ -112,7 +114,12 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
       <div className="flex flex-col">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="min-w-0 space-y-0.5">
-            <h2 id={titleId} className="text-base font-semibold tracking-tight text-[var(--fg-primary)]">
+            <h2
+              id={titleId}
+              tabIndex={focusTitleOnOpen ? -1 : undefined}
+              data-autofocus={focusTitleOnOpen ? '' : undefined}
+              className="text-base font-semibold tracking-tight text-[var(--fg-primary)]"
+            >
               {title}
             </h2>
             {description && (

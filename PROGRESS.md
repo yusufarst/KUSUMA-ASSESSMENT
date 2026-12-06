@@ -1,15 +1,12 @@
 # Status KUSUMA ASSESSMENT
 
-Penerapan produksi **NO-GO**. Rilis penerus imutabel menunggu penerimaan wajib. [Master Acceptance Register](MASTER-ACCEPTANCE-REGISTER.md) memuat sebelas workstream yang disepakati.
+Penerapan produksi **NO-GO**. Kandidat penerus imutabel belum disegel. [Master Acceptance Register](MASTER-ACCEPTANCE-REGISTER.md) merangkum sebelas workstream.
 
-## Hasil PostgreSQL 16
+## Bukti terbaru
 
-CI pada PostgreSQL 16.16 dan Node.js v24.22.3 lulus saat menjalankan enam skenario koneksi independen dengan data sintetis. Skema lengkap berhasil dipasang dari nol dan ditingkatkan dari ledger 42 ke 43. Uji memastikan rollback sebelum pencatatan ledger, jawaban sintetis tetap utuh, pembatasan peran runtime, serta penanda pemeliharaan tetap aktif saat otorisasi dicabut. [Log CI dan artefak](https://github.com/yusufarst/KUSUMA-ASSESSMENT/actions/runs/47624381670).
+- PostgreSQL 16.16 menjalankan enam skenario koneksi independen dan enam pemeriksaan skema serta ledger. Bootstrap 43 langkah, upgrade 42→43, rollback, masuk dan melanjutkan ujian, serta penolakan pemeliharaan pada periode aktif lulus. Klaster berhenti. Percobaan sebelumnya berhenti sebelum uji RPC karena kuota koneksi runner. Runner kini melepas koneksi yang telah selesai. [Hasil CI](https://github.com/yusufarst/KUSUMA-ASSESSMENT/actions/runs/47626080499).
+- Edge sintetis build v12 menyelesaikan 12 skenario untuk Admin, Guru, Pengawas dan Siswa pada 320/768/1440 px dengan skala teks 125%. Tidak ada temuan axe pada cakupannya. Judul konfirmasi pengumpulan terlihat dan menerima fokus di ketiga lebar setelah perbaikan. Regresi frontend lulus 24/24. Pembaca layar dan perangkat fisik tetap perlu verifikasi.
+- Uji kesehatan server lulus 4/4. Pemeriksaan bank soal lulus 6/6. Pada fixture yang sama jumlah parse DOM selama interaksi pencarian turun dari 4 menjadi 0, tanpa penambahan permintaan daftar. Register kinerja mencatat 8 PASS, 0 FAIL, 23 NOT VERIFIED dan 4 NOT APPLICABLE.
+- [Panduan Administrator](docs/panduan/01-Administrator.md), [Guru](docs/panduan/02-Guru-dan-bank-soal.md), [Pengawas](docs/panduan/03-Pengawas.md), [Siswa](docs/panduan/04-Siswa.md), dan [Teknis Pemilik](docs/panduan/05-Teknis-pemilik.md) diperbarui.
 
-Checkpoint ini memperluas runner untuk masuk dan melanjutkan ujian resmi, mengganti periode berjalan ketika ujian masih aktif, serta menguji masuk latihan saat transaksi pemeliharaan dan penanda aktif. Percobaan pertama melampaui kuota koneksi runner sebelum uji RPC dimulai. Runner kini melepas koneksi milik fase yang telah selesai dengan batas klaster tetap. [Percobaan CI](https://github.com/yusufarst/KUSUMA-ASSESSMENT/actions/runs/47625741956).
-
-## Hasil lokal lain
-
-- Data sintetis terdahulu mencatat 292/292 regresi frontend, 15/15 skenario autentikasi browser, dan 6/6 skenario ujian serta cache PWA. Angka berlaku pada build dan cakupannya masing-masing.
-- Register kinerja mencatat 8 PASS, 0 FAIL, 23 NOT VERIFIED, dan 4 NOT APPLICABLE. Jadwal siswa yang kosong memicu nol tick timer dalam tiga menit simulasi, sebelumnya enam.
-- Penerimaan fitur dan aksesibilitas seluruh peran, prosedur pemulihan host, kapasitas, ketahanan, perangkat fisik, dan PWA terpasang masih terbuka.
+Penerimaan menyeluruh fitur, pemulihan pekerja media pada host, pemeriksaan manual aksesibilitas, staging, beban, ketahanan, serta PWA perangkat fisik masih terbuka.

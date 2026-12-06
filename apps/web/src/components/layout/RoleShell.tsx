@@ -885,12 +885,12 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     type="button"
                     variant="outline"
                     size="sm"
-                    aria-label="Cari menu cepat (Ctrl+K)"
+                    aria-keyshortcuts="Control+K Meta+K"
                     onClick={() => setQuickNavOpen(true)}
                     className="shrink-0 whitespace-nowrap"
                   >
                     <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="hidden md:inline">Cari Menu</span>
+                    <span className="sr-only md:not-sr-only md:inline">Cari Menu</span>
                     <kbd className="hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[10px] text-[var(--fg-muted)] lg:inline">
                       Ctrl+K
                     </kbd>

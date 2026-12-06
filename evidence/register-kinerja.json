@@ -45,10 +45,15 @@
     "id": "PERF-05",
     "aspek": "Pencarian",
     "status": "NOT VERIFIED",
-    "implementasi": "Filter bank soal lokal; beberapa alur impor dan ekspor dapat dibatalkan",
-    "verifikasi": "Ukur pencarian pada paket besar sebelum migrasi ke jaringan",
-    "metrikSebelum": null,
-    "metrikSesudah": null
+    "implementasi": "Indeks teks lokal, filter 140 ms, pengabaian muatan usang dan pratinjau rumus saat diminta.",
+    "verifikasi": "Fixture sintetis lulus. Pencarian tidak menambah permintaan daftar. Parse DOM turun 4→0 terhadap pengerjaan pertama pada fixture yang sama. Paket besar dan perangkat lambat masih terbuka.",
+    "metrikSebelum": {
+      "jumlahParseDomSaatInteraksi": 4
+    },
+    "metrikSesudah": {
+      "jumlahParseDomSaatInteraksi": 0,
+      "permintaanDaftarTambahan": 0
+    }
   },
   {
     "id": "PERF-06",

@@ -10,23 +10,23 @@ Penerapan produksi **NO-GO**. Kandidat penerus belum disegel.
 | A04 | Pemantauan dan optimasi infrastruktur | IN PROGRESS | NOT VERIFIED |
 | A05 | Sinkronisasi GitHub publik tersanitasi | IMPLEMENTED | PASS |
 | A06 | Aksesibilitas empat peran | IN PROGRESS | NOT VERIFIED |
-| A07 | Lima panduan berbahasa Indonesia | IN PROGRESS | NOT VERIFIED |
+| A07 | Lima panduan berbahasa Indonesia | IMPLEMENTED | PASS |
 | A08 | Kandidat penerus imutabel | NOT STARTED | BLOCKED |
 | A09 | PostgreSQL 16 native | IN PROGRESS | NOT VERIFIED |
-| A10 | Beban dan ketahanan representatif | NOT STARTED | BLOCKED |
+| A10 | Beban dan ketahanan representatif | IN PROGRESS | BLOCKED |
 | A11 | Perangkat fisik dan PWA terpasang | IN PROGRESS | BLOCKED |
 
 ## A01 — Koordinasi pemeliharaan atomik lintas periode
 
-CI PostgreSQL 16.16 lulus enam skenario koneksi independen pada fixture dan uji skema nyata tentang pengunci, penanda, pencabutan sesi, serta perlindungan jawaban. Hasil unit lama tetap tersimpan sesuai lingkupnya.
+CI PostgreSQL 16.16 lulus enam skenario fixture lintas koneksi dan enam pemeriksaan ledger serta skema lengkap. RPC resmi memeriksa token dan kelanjutan, dan pemeliharaan ditolak saat periode berjalan berganti. RPC latihan ditolak saat pengunci atau penanda aktif dan terbuka setelah rollback.
 
-Penerimaan pada skema penuh serta pemulihan setelah putus proses atau perubahan otorisasi masih terbuka.
+Verifikasi dampak dan jurnal rekonsiliasi media lintas pekerja di host terisolasi, pemulihan penanda setelah sesi dicabut, dan seluruh jalur otorisasi kandidat masih terbuka.
 
-Aksi berikutnya. Uji penerimaan dari RPC dan alur pemulihan dengan fixture skema nyata.
+Aksi berikutnya. Verifikasi pekerja media nyata, penutupan penanda dengan kepemilikan sah dan prosedur pemulihan operator dalam staging terisolasi.
 
 ## A02 — Seluruh 35 persyaratan kinerja
 
-8 PASS, 0 FAIL, 23 NOT VERIFIED, 4 NOT APPLICABLE. Timer jadwal kosong turun dari 6 ke 0 selama tiga menit simulasi.
+8 PASS, 0 FAIL, 23 NOT VERIFIED, 4 NOT APPLICABLE. Regresi bank soal lulus 6/6. Saat pencarian, jumlah parse DOM pada fixture yang sama berkurang dari 4 ke 0 antara dua revisi remediasi dan tiada permintaan daftar tambahan.
 
 23 butir belum terverifikasi dan pemeriksaan lintas peran untuk PERF-03 terbuka.
 
@@ -34,7 +34,7 @@ Aksi berikutnya. Uji pencarian dan permintaan yang terdampak pada rute terpilih.
 
 ## A03 — Penerimaan fitur empat peran
 
-0 dari 50 persyaratan selesai seluruh gerbang. Satu lulus pada skenario browser lokal. Sebanyak 38 dari 42 pola rute memiliki bukti rute.
+Matriks punya 38/42 rute dengan bukti parsial. Uji web terdahulu mencakup 15 alur autentikasi dan 6 alur ujian/PWA. Regresi v9 lulus 25/25 dalam cakupan autentikasi, navigasi, konfirmasi pengumpulan dan fitur terkait. Belum ada penerimaan lengkap untuk 50 persyaratan yang berlaku.
 
 49 persyaratan belum diterima menyeluruh dan 1 addendum lulus lokal dengan gerbang fisik/staging tersisa. Empat pola rute belum diuji.
 
@@ -42,15 +42,15 @@ Aksi berikutnya. Gunakan matriks untuk menambah bukti alur peran yang belum terc
 
 ## A04 — Pemantauan dan optimasi infrastruktur
 
-Bukti unit dan browser sintetis untuk sebagian kesehatan. Bukti dari lingkungan host belum tersedia.
+4/4 uji backend terarah lulus, mencakup batas Admin, pencabutan sesi sebelum cache, kualitas pembacaan, dan nilai kadaluarsa dari stempel waktu. Pemeriksaan sintaks collector bash -n lulus.
 
-Validasi sensor, I/O, jaringan, backup, TLS, retensi serta integrasi tindakan host belum lengkap.
+Uji collector Linux, status mesin aktual, cadangan yang dapat dipulihkan, otorisasi alat host, dan pengukuran overhead pada staging belum tuntas.
 
 Aksi berikutnya. Verifikasi status sumber dan batas akses pada pengujian lokal sebelum merencanakan aktivasi host.
 
 ## A05 — Sinkronisasi GitHub publik tersanitasi
 
-Commit f0a0b651457125c2ed271667546f0a893d8c4c8c diverifikasi pada GitHub main. Manifest cocok dengan 358 blob dan dua pemindaian lulus.
+GitHub main terverifikasi pada 7ca2a5b6333dfe711b3b65646094fe44298b5204. Sebanyak 358 blob cocok dengan manifest yang dipindai. Dua pemindaian menerima satu pengecualian terklasifikasi yang sudah disetujui.
 
 Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.
 
@@ -58,19 +58,19 @@ Aksi berikutnya. Sinkronkan hasil CI yang telah diverifikasi bersama perubahan b
 
 ## A06 — Aksesibilitas empat peran
 
-15/15 skenario login sintetis pada checkpoint v5. Pemindaian otomatis hanya berlaku pada cakupan masing-masing.
+Edge v12 menyelesaikan 12/12 kombinasi empat peran pada 320/768/1440 px, skala 125%, tanpa temuan axe, overflow atau pageerror pada cakupan ini. Judul dialog konfirmasi pengumpulan terlihat dan menerima fokus pada tiga lebar. Pada v11 judul terpotong di 320 px. Regresi v12 lulus 24/24.
 
-Alur fungsional empat peran, pembaca layar, skala teks, tabel, soal multimedia dan multiscript belum diterima menyeluruh.
+Pembaca layar pada perangkat nyata, semua alur setiap peran, kontras manual, serta kombinasi media, aksara, orientasi dan gerakan belum selesai diuji.
 
 Aksi berikutnya. Tambah perbandingan keyboard dan axe per peran pada alur yang bermakna.
 
 ## A07 — Lima panduan berbahasa Indonesia
 
-5/5 dokumen tersedia. Penerimaan isi seluruhnya belum ditetapkan.
+5/5 dokumen dicocokkan dengan kode dan kontrol acuan. Referensi sumber, batas operasional, dan SHA-256 dicatat.
 
-Kelengkapan teknis dan kecocokan dengan semua fitur final masih perlu ditinjau. Siapkan salinan publik yang ditinjau.
+Perlu diselaraskan lagi setelah penyegelan kandidat atau perubahan prosedur.
 
-Aksi berikutnya. Verifikasi batas panduan dan lengkapi petunjuk teknis yang sudah dapat dibuktikan.
+Aksi berikutnya. Selaraskan kembali dengan kandidat akhir dan prosedur pemulihan host yang telah diterima.
 
 ## A08 — Kandidat penerus imutabel
 
@@ -82,11 +82,11 @@ Aksi berikutnya. Siapkan pin kandidat setelah sumber akhir dan hasil regresi pen
 
 ## A09 — PostgreSQL 16 native
 
-GitHub Actions lulus pada PostgreSQL 16.16 dan Node.js v24.22.3. Bootstrap 43, upgrade 42→43, rollback paksa, hash 42 langkah, pelestarian fixture, pembatasan peran, dan pembersihan klaster dikonfirmasi.
+CI 47626080499 lulus pada PG 16.16 / Node 24.22.3. Enam skenario dan enam pemeriksaan ledger/skema nyata lulus. Klaster berhenti. Percobaan sebelumnya gagal karena kuota koneksi 53300 dan dipulihkan dengan menutup fase yang sudah selesai.
 
-Penerimaan seluruh jalur A01 belum lengkap. Uji ini belum memverifikasi pemulihan host dan batas operasional staging.
+Verifikasi dampak dan jurnal rekonsiliasi media lintas pekerja di host terisolasi, pemulihan penanda setelah sesi dicabut, dan seluruh jalur otorisasi kandidat masih terbuka.
 
-Aksi berikutnya. Tambahkan uji skema penuh untuk jalur aplikasi dan uji ulang pada commit yang dipin.
+Aksi berikutnya. Verifikasi pekerja media nyata, penutupan penanda dengan kepemilikan sah dan prosedur pemulihan operator dalam staging terisolasi.
 
 ## A10 — Beban dan ketahanan representatif
 
@@ -94,7 +94,7 @@ Hasil kapasitas terdahulu berlaku hanya pada rilis yang diuji.
 
 Belum ada hasil kandidat penerus untuk ramp, kapasitas, endurance atau konsumsi sumber daya.
 
-Aksi berikutnya. Setelah kandidat ada, lengkapi runner dan instruksi dengan pin serta kebijakan pembersihan.
+Aksi berikutnya. Adaptasi runner ke paket kandidat tersertifikasi dan jalankan profil setelah staging representatif tersedia.
 
 ## A11 — Perangkat fisik dan PWA terpasang
 

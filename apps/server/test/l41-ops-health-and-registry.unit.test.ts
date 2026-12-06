@@ -174,14 +174,16 @@ describe('L41P Backend: /api/admin/server-health, /api/announcements/active, RPC
     }
 
     // Fresh snapshot -> FRESH; old snapshot (>15m) -> STALE
+    const backupAt = new Date(Date.now() - 90 * 60_000).toISOString();
+    const expiresAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
     fs.writeFileSync(
       snapFile,
       JSON.stringify({
         collected_at: new Date().toISOString(),
-        services: { postgresql: 'active', nginx: 'active', mas_server: 'active' },
-        backup: { latest_at: new Date().toISOString(), age_hours: 1.5, status: 'OK' },
-        tls: { days_remaining: 45, status: 'OK' },
-        mounts: [{ mount: '/', used_pct: 42.1, avail_gb: 60.5 }],
+        services: { postgresql: 'nilai-di-luar-daftar', nginx: 'active', mas_server: 'failed' },
+        backup: { latest_at: backupAt, age_hours: 900, status: 'OK' },
+        tls: { expires_at: expiresAt, days_remaining: 45, status: 'OK' },
+        mounts: [{ mount: '/', used_pct: 42.1, avail_gb: 60.5 }, { mount: '/internal', used_pct: 110, avail_gb: -1 }],
       })
     );
     const cfgFresh = makeCfg({ MAS_HEALTH_SNAPSHOT_FILE: snapFile, MAS_OPERATIONAL_AUTHORIZATION: 'OWNER_GO_RECORDED' });
@@ -194,7 +196,12 @@ describe('L41P Backend: /api/admin/server-health, /api/announcements/active, RPC
       });
       expect(rFresh.statusCode).toBe(200);
       expect(rFresh.json().hostSnapshot.status).toBe('FRESH');
-      expect(rFresh.json().hostSnapshot.backup.status).toBe('UNVERIFIED');
+      expect(rFresh.json().hostSnapshot).toMatchObject({
+        services: { postgresql: 'UNKNOWN', nginx: 'active', masServer: 'failed' },
+        backup: { status: 'UNVERIFIED', latestAt: backupAt, ageHours: 1.5 },
+        tls: { status: 'EXPIRED', expiresAt, daysRemaining: -1 },
+        mounts: [{ mount: '/', usedPct: 42.1, availGb: 60.5 }, { mount: 'Data', usedPct: null, availGb: null }],
+      });
       expect(rFresh.json().runtime.operationalAuthorization).toBe('OWNER_GO_RECORDED');
 
       // Overwrite with stale snapshot (> 30m old) and wait? Request with ?refresh=1 triggers fresh read immediately

@@ -1683,7 +1683,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     const onExamKeyDown = (e: KeyboardEvent) => {
       const act = shortcutActionsRef.current;
       if (!act) return;
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (
         displayDialogOpen ||
@@ -1695,9 +1695,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('input, textarea, select, [contenteditable="true"]')) {
-        return;
-      }
+      if (target?.id !== 'exam-question-heading') return;
       const lower = e.key.toLowerCase();
       if (e.key === 'ArrowLeft' || lower === 'p') {
         e.preventDefault();
@@ -2474,9 +2472,17 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 shadow-xs sm:space-y-3.5 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] pb-2">
-              <h1 id="exam-question-heading" tabIndex={-1} className="text-sm font-bold text-[var(--fg-primary)] sm:text-base">
+              <h1
+                id="exam-question-heading"
+                tabIndex={0}
+                aria-describedby="exam-shortcut-hint"
+                className="rounded text-sm font-bold text-[var(--fg-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)] sm:text-base"
+              >
                 Soal Nomor {safeIdx + 1} dari {totalQuestions}
               </h1>
+              <p id="exam-shortcut-hint" className="sr-only">
+                Saat judul soal mendapat fokus, tekan tanda tanya untuk melihat pintasan.
+              </p>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
                   {QUESTION_TYPE_LABELS[activeQ.jenis_soal]} • {activeQ.poin} poin
@@ -2937,6 +2943,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         cancelLabel="Periksa Jawaban Lagi"
         riskTone="primary"
         acxAction={false}
+        focusTitleOnOpen
         confirmDisabled={!identityConfirmed || submittingExam}
         onConfirm={() => handleLiveSubmit('MANUAL')}
         extraContent={
@@ -2946,7 +2953,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
               <p className="break-words font-semibold">{studentIdentity}</p>
               <p>{[examTitle, selection?.ruangId, sessionDisplayLabel].filter(Boolean).join(' · ')}</p>
             </div>
-            <label className="flex cursor-pointer items-start gap-2 py-2 text-sm">
+            <label className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-sm">
               <input type="checkbox" checked={identityConfirmed} onChange={(e) => setIdentityConfirmed(e.target.checked)} />
               Identitas saya benar dan saya siap mengumpulkan jawaban.
             </label>
@@ -3001,7 +3008,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         open={shortcutHelpOpen}
         onOpenChange={setShortcutHelpOpen}
         title="Pintasan Keyboard Ujian"
-        description="Gunakan tombol berikut saat fokus tidak berada di kolom ketik atau modal."
+        description="Gunakan pintasan ini saat fokus berada pada judul soal. Tekan Tab untuk berpindah ke pilihan jawaban."
         closedBy="any"
       >
         <div className="space-y-3 text-xs text-[var(--fg-secondary)]">
