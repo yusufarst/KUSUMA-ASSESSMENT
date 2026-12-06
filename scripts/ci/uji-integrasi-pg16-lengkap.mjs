@@ -252,9 +252,14 @@ try {
         /SIMULATED_TX_FAILURE/
       );
       await assert.rejects(
-        withDbContext(runtimePool, { mode: 'anon', statementTimeoutMs: 120 }, async (tx) => {
-          await tx.query('SELECT pg_sleep(0.5);');
-        }),
+        withDbContext(
+          runtimePool,
+          { mode: 'anon' },
+          async (tx) => {
+            await tx.query('SELECT pg_sleep(0.5);');
+          },
+          { statementTimeoutMs: 120 }
+        ),
         { code: '57014' }
       );
       await assert.rejects(
@@ -264,7 +269,8 @@ try {
       const ac = new AbortController();
       ac.abort();
       await assert.rejects(
-        withDbContext(runtimePool, { mode: 'anon', signal: ac.signal }, async (tx) => tx.query('SELECT 1;'))
+        withDbContext(runtimePool, { mode: 'anon' }, async (tx) => tx.query('SELECT 1;'), { signal: ac.signal }),
+        DbContextValidationError
       );
       results.push({ id: 'S01', suite: 'db-context-cancellation', status: 'PASS' });
     }
