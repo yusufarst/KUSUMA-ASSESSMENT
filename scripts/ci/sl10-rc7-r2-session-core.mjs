@@ -30,7 +30,6 @@ export const RC7_RELEASE_PIN = Object.freeze({
   releaseId: 'MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7',
   manifestSha256: 'dfdcf3cda7959929b8e8b562c621a25c084c989ca603f9b988e2af407a21576a',
   envTsSha256: 'a387afff441bee8c648c9e9e5a3967a266fc289b294406a676bc2788ff581c72',
-  sanitizedPublicMirrorEnvTsSha256: '0c411c1909275b694c8037ae8896c4ddc5565e5735b0ba27d06d052d664839ea',
   expectedManifestSteps: 44,
   stagingLedger44Sql: DUAL_LEDGER_CONTINUITY_PIN.L44_STAGING.sqlSha256,
   stagingLedger44Psql: DUAL_LEDGER_CONTINUITY_PIN.L44_STAGING.psqlSha256,
@@ -110,11 +109,7 @@ export function assertRc7R2SessionConstraints(opts = {}) {
   const envTsPath = path.join(absWs, 'apps/server/src/config/env.ts');
   if (fs.existsSync(envTsPath)) {
     const eHash = sha256(fs.readFileSync(envTsPath));
-    const allowedHashes =
-      smokeOnly && opts.hostExecutionOccurred !== true
-        ? [RC7_RELEASE_PIN.envTsSha256, RC7_RELEASE_PIN.sanitizedPublicMirrorEnvTsSha256]
-        : [RC7_RELEASE_PIN.envTsSha256];
-    if (!allowedHashes.includes(eHash)) {
+    if (eHash !== RC7_RELEASE_PIN.envTsSha256) {
       throw new Error(`env.ts termodifikasi (${eHash})`);
     }
   }
@@ -263,6 +258,8 @@ export async function runSl10Rc7R2SessionCore(opts = {}) {
       : opts.appPort === 0
         ? await pickAvailableLoopbackPort()
         : 3310;
+  const sessionJwtSecret = opts.jwtSecret ?? crypto.randomBytes(32).toString('base64url');
+  const sessionCookieSecret = opts.cookieSecret ?? crypto.randomBytes(32).toString('base64url');
 
   const startWorker = async () => {
     const child = spawn(process.execPath, [workerScriptPath], {
@@ -284,8 +281,8 @@ export async function runSl10Rc7R2SessionCore(opts = {}) {
         MAS_MEDIA_DELIVERY: 'node-stream',
         MAS_MEDIA_MIN_FREE_MB: '64',
         MAS_BOOTSTRAP_SECRET: 'DISABLED',
-        MAS_JWT_SECRET: crypto.randomBytes(32).toString('base64url'),
-        MAS_COOKIE_SECRET: crypto.randomBytes(32).toString('base64url'),
+        MAS_JWT_SECRET: sessionJwtSecret,
+        MAS_COOKIE_SECRET: sessionCookieSecret,
         SL10_WORKSPACE: ws,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
