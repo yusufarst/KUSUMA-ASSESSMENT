@@ -242,12 +242,16 @@ export async function runMultiWorkerMediaAcceptance({
       [activeKey, activeBytes.length, activeSha, ids.adm1]
     );
 
-    // 2. Two committed retirements still in live/ with pending RETIRE journals
+    // 2. Two committed retirements still in live/ with pending RETIRE journals (deterministic UUID sort order)
     const retKey1 = `packages/MW-PKT-1/SOAL-RET-1/00000000-0000-4000-8000-000000000001-ret1.png`;
     const retKey2 = `packages/MW-PKT-1/SOAL-RET-2/00000000-0000-4000-8000-000000000002-ret2.png`;
     const retBytes1 = png('retire-1');
     const retBytes2 = png('retire-2');
-    for (const [key, bytes, soal] of [[retKey1, retBytes1, 'SOAL-RET-1'], [retKey2, retBytes2, 'SOAL-RET-2']]) {
+    const retSpecs = [
+      [retKey1, retBytes1, 'SOAL-RET-1', '11111111-1111-4111-8111-000000000001'],
+      [retKey2, retBytes2, 'SOAL-RET-2', '22222222-2222-4222-8222-000000000002'],
+    ];
+    for (const [key, bytes, soal, intentId] of retSpecs) {
       fs.mkdirSync(path.dirname(store.livePath(key)), { recursive: true });
       fs.writeFileSync(store.livePath(key), bytes);
       await adminClient.query(
@@ -258,7 +262,7 @@ export async function runMultiWorkerMediaAcceptance({
       );
       await store.writeJournal(
         store.newJournalEntry({
-          intentId: store.newIntentId(),
+          intentId,
           kind: 'RETIRE',
           state: 'RETIRE_PENDING_COMMIT',
           objectKey: key,
@@ -273,7 +277,7 @@ export async function runMultiWorkerMediaAcceptance({
     // 3. Uncommitted ambiguous upload in live/ (must be quarantined, never deleted!)
     const unrefKey = `packages/MW-PKT-1/SOAL-UNREF/00000000-0000-4000-8000-000000000003-unref.png`;
     const unrefBytes = png('uncommitted-upload');
-    const unrefIntent = store.newIntentId();
+    const unrefIntent = '33333333-3333-4333-8333-000000000003';
     fs.mkdirSync(path.dirname(store.livePath(unrefKey)), { recursive: true });
     fs.writeFileSync(store.livePath(unrefKey), unrefBytes);
     await store.writeJournal(

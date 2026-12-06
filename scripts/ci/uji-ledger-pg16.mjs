@@ -279,7 +279,7 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
   await bootstrap.query('SET LOCAL enable_seqscan = off');
   const explainAns = (
     await bootstrap.query(
-      'EXPLAIN (FORMAT JSON) SELECT id, id_soal, revision FROM public.exam_answers WHERE attempt_id = $1',
+      'EXPLAIN (FORMAT JSON) SELECT attempt_id, id_soal, revision FROM public.exam_answers WHERE attempt_id = $1',
       [attemptId]
     )
   ).rows[0]['QUERY PLAN'][0].Plan;
