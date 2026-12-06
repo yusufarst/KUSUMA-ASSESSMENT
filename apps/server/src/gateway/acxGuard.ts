@@ -2,8 +2,15 @@ import type { FastifyRequest } from 'fastify';
 import { sha256Hex } from '../auth/password.js';
 import { withVerifiedSessionDbContext } from '../auth/internalAuthDb.js';
 import type { AuthService, AuthenticatedContext } from '../auth/service.js';
-import type { AuthDbPool } from '../auth/types.js';
+import { AuthServiceError, type ApprovedAppRole, type AuthDbPool } from '../auth/types.js';
 import { GatewayError } from './errors.js';
+
+export type ExamContinuityCallerContext =
+  | AuthenticatedContext
+  | {
+      readonly claimContext: AuthenticatedContext['claimContext'];
+      readonly claimedRole: ApprovedAppRole;
+    };
 
 export type ExamContinuityState = 'ACTIVE' | 'INACTIVE' | 'UNKNOWN';
 export type AcxExecutionClass = 'MANUAL_STAFF_OPERATION' | 'AUTOMATIC_SYSTEM_OPERATION';
@@ -185,10 +192,11 @@ function throwIfDisruptiveBlocked(status: ExamContinuityStatus): void {
  */
 export async function checkExamContinuityState(
   pool: AuthDbPool,
-  authCtx: AuthenticatedContext,
+  authCtx: ExamContinuityCallerContext,
   periodId?: string
 ): Promise<ExamContinuityStatus> {
-  if (!['ADMIN', 'PENGAWAS', 'GURU'].includes(authCtx.session.role)) {
+  const callerRole = 'session' in authCtx ? authCtx.session.role : authCtx.claimedRole;
+  if (!['ADMIN', 'PENGAWAS', 'GURU'].includes(callerRole)) {
     return unknownContinuityStatus();
   }
 
@@ -205,12 +213,16 @@ export async function checkExamContinuityState(
       },
       {
         requiredRoles: ['ADMIN', 'PENGAWAS', 'GURU'],
+        allowMustChangePassword: false,
         statementTimeoutMs: 5_000,
       }
     );
 
     return parseContinuityStatusPayload(raw);
-  } catch {
+  } catch (err) {
+    if (err instanceof AuthServiceError || err instanceof GatewayError) {
+      throw err;
+    }
     return unknownContinuityStatus();
   }
 }

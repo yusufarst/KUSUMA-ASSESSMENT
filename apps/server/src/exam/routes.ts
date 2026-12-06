@@ -8,6 +8,7 @@ import {
   checkExamContinuityState,
   executeStaffAcxInTransaction,
   prepareStaffAcxMutation,
+  type ExamContinuityCallerContext,
 } from '../gateway/acxGuard.js';
 import { GatewayError, mapPgErrorToGatewayReply, throwIfExamPayloadRejected } from '../gateway/errors.js';
 import { canonicalAnswerArraySchema } from '../gateway/rpcRegistry.js';
@@ -312,10 +313,13 @@ export function registerExamRoutes(app: FastifyInstance, deps: ExamRoutesDeps): 
   app.get('/api/exam/continuity/status', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const claimOnly = authenticateOfficialGatewayClaimsOnly(request, authService, config);
-      let callerCtx: Parameters<typeof checkExamContinuityState>[1];
+      let callerCtx: ExamContinuityCallerContext;
       if (claimOnly) {
         assertAllowedExamRole(claimOnly.claims.app_role, ['ADMIN', 'PENGAWAS', 'GURU'], '/api/exam/continuity/status');
-        callerCtx = { claimContext: claimOnly.claimContext } as Parameters<typeof checkExamContinuityState>[1];
+        callerCtx = {
+          claimContext: claimOnly.claimContext,
+          claimedRole: claimOnly.claims.app_role,
+        };
       } else {
         const authCtx = await authenticateGatewayCaller(request, authService, config, {
           allowMustChangePassword: false,
