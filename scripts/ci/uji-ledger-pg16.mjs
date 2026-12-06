@@ -12,6 +12,7 @@ const freshDb = 'mas_v4_sl2_test_ci_fresh';
 const upgradeDb = 'mas_v4_sl2_test_ci_upgrade';
 const roles = ['mas_migrator', 'mas_app_runtime'];
 const lock = 'SELECT public.rpc_lock_exam_maintenance() AS state';
+const startPractice = "SELECT public.rpc_start_practice_exam('PAKET-SINTETIS') AS admission";
 const attemptId = randomUUID();
 
 function verifiedEntries(root) {
@@ -81,6 +82,56 @@ const verifyLedger = async (client, expected, manifest) => {
   assert.equal(result.appliedCount, expected);
 };
 
+async function verifyOfficialAdmission({ bootstrap, runtime, studentRuntime, admin, student }) {
+  const token = randomBytes(5).toString('hex');
+  const nonce = randomBytes(32).toString('base64url');
+  await bootstrap.query(`
+    UPDATE public.exam_periods SET is_current = FALSE WHERE is_current;
+    INSERT INTO public.exam_periods (period_id,nama_periode,academic_year,semester,exam_type,is_current)
+    VALUES ('PERIODE-UJI-A','Periode Uji A','2026/2027','GANJIL','SINTETIS',TRUE),
+           ('PERIODE-UJI-B','Periode Uji B','2026/2027','GENAP','SINTETIS',FALSE);
+    INSERT INTO public.rooms (ruang_id,nama_ruang,period_id)
+    VALUES ('RUANG-SINTETIS','Ruang Sintetis','PERIODE-UJI-A');
+    INSERT INTO public.question_packages (paket_id,nama_paket,mapel,mode_default,period_id)
+    VALUES ('PAKET-RESMI-UJI','Paket Resmi Uji','MTK','OFFICIAL','PERIODE-UJI-A');
+  `);
+  await bootstrap.query(`
+    INSERT INTO public.exam_sessions (sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,token,status,period_id)
+    SELECT 'SESI-RESMI-UJI','Sesi Resmi Uji',started::date,started::time,started::time,90,$1,'AKTIF','PERIODE-UJI-A'
+    FROM (SELECT (clock_timestamp() - interval '1 minute') AT TIME ZONE 'Asia/Jakarta' AS started) AS schedule
+  `, [token]);
+  await bootstrap.query(`
+    INSERT INTO public.exam_participants (peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,period_id)
+    VALUES ('ROSTER-UJI','SESI-RESMI-UJI','PESERTA-SINTETIS','PAKET-RESMI-UJI','MTK','RUANG-SINTETIS','PERIODE-UJI-A')
+  `);
+  const start = "SELECT public.rpc_start_official_exam('SESI-RESMI-UJI','PAKET-RESMI-UJI',$1,$2) AS admission";
+  const resume = "SELECT public.rpc_resume_official_exam('SESI-RESMI-UJI','PAKET-RESMI-UJI',$1) AS admission";
+  await startClaims(studentRuntime, student);
+  await assert.rejects(studentRuntime.query(start, ['', nonce]), { code: '42501' });
+  await studentRuntime.query('ROLLBACK');
+  await startClaims(studentRuntime, student);
+  const { admission } = await record(studentRuntime, start, [token, nonce]);
+  assert.equal(admission.allowed, true);
+  assert.equal(admission.mode, 'OFFICIAL');
+  await studentRuntime.query('COMMIT');
+  await startClaims(studentRuntime, student);
+  await assert.rejects(studentRuntime.query(resume, [randomBytes(32).toString('base64url')]), { code: '42501' });
+  await studentRuntime.query('ROLLBACK');
+  await startClaims(studentRuntime, student);
+  assert.equal((await record(studentRuntime, resume, [nonce])).admission.attempt_id, admission.attempt_id);
+  await studentRuntime.query('COMMIT');
+  await bootstrap.query(`
+    UPDATE public.exam_periods SET is_current = FALSE WHERE period_id = 'PERIODE-UJI-A';
+    UPDATE public.exam_periods SET is_current = TRUE WHERE period_id = 'PERIODE-UJI-B';
+  `);
+  await startClaims(runtime, admin);
+  assert.equal(await state(runtime), 'ACTIVE');
+  await assert.rejects(runtime.query('SELECT public.rpc_begin_media_maintenance_fence()'), { code: '55P03' });
+  await runtime.query('ROLLBACK');
+  await bootstrap.query("UPDATE public.exam_attempts SET status='STOPPED' WHERE id=$1", [admission.attempt_id]);
+  await bootstrap.query("UPDATE public.exam_sessions SET status='SELESAI' WHERE sesi_id='SESI-RESMI-UJI'");
+}
+
 export async function runLedgerAcceptance({ root, controller, connect, milestones }) {
   const migrations = verifiedEntries(root);
   const manifest = migrations.map(({ entry }) => entry);
@@ -117,6 +168,10 @@ export async function runLedgerAcceptance({ root, controller, connect, milestone
      VALUES ('PAKET-SINTETIS','Paket Sintetis','MTK','PRACTICE')`
   );
   await bootstrap.query(
+    `INSERT INTO public.practice_package_assignments (id_penugasan,id_siswa,paket_id)
+     VALUES ('PENUGASAN-SINTETIS','PESERTA-SINTETIS','PAKET-SINTETIS')`
+  );
+  await bootstrap.query(
     `INSERT INTO public.exam_attempts (id, attempt_code, mode, paket_id, id_siswa, status)
      VALUES ($1,'PERCOBAAN-SINTETIS','PRACTICE','PAKET-SINTETIS','PESERTA-SINTETIS','IN_PROGRESS')`, [attemptId]
   );
@@ -148,11 +203,33 @@ export async function runLedgerAcceptance({ root, controller, connect, milestone
   assert.deepEqual(await fixtureRows(), before);
   await bootstrap.query("UPDATE public.exam_attempts SET status='STOPPED' WHERE id=$1", [attemptId]);
 
+  const studentRuntime = await connect(upgradeDb, 'mas_app_runtime', credentials.mas_app_runtime);
+  await verifyOfficialAdmission({ bootstrap, runtime, studentRuntime, admin, student });
+  milestones.push({ test: 'RPC ujian resmi memeriksa token dan kelanjutan serta memblokir pemeliharaan setelah periode aktif berubah', protected: true });
+  await startClaims(studentRuntime, student);
+  await studentRuntime.query("SET LOCAL lock_timeout = '400ms'");
+  await startClaims(runtime, admin);
+  assert.equal(await state(runtime), 'INACTIVE');
+  await assert.rejects(studentRuntime.query(startPractice), { code: '55P03' });
+  await studentRuntime.query('ROLLBACK');
+  await runtime.query('ROLLBACK');
+  await startClaims(studentRuntime, student);
+  const { admission } = await record(studentRuntime, startPractice);
+  assert.equal(admission.allowed, true);
+  assert.equal(admission.mode, 'PRACTICE');
+  assert.notEqual(admission.attempt_id, attemptId);
+  await studentRuntime.query('ROLLBACK');
+
   await startClaims(runtime, admin);
   assert.equal(await state(runtime), 'INACTIVE');
   const { fence } = await record(runtime, 'SELECT public.rpc_begin_media_maintenance_fence() AS fence');
   await runtime.query('COMMIT');
   await assert.rejects(bootstrap.query("UPDATE public.exam_attempts SET status='IN_PROGRESS' WHERE id=$1", [attemptId]), { code: '55P03' });
+  await startClaims(studentRuntime, student);
+  await assert.rejects(studentRuntime.query(startPractice), { code: '55P03' });
+  await studentRuntime.query('ROLLBACK');
+  assert.equal((await record(bootstrap, "SELECT count(*)::int AS count FROM public.exam_attempts WHERE mode='PRACTICE'")).count, 1);
+  milestones.push({ test: 'RPC latihan menunggu pengunci, terbuka setelah rollback, dan menolak saat penanda persisten aktif', protected: true });
   await startClaims(runtime, student);
   await assert.rejects(runtime.query('SELECT public.rpc_finish_media_maintenance_fence($1)', [fence]), { code: '42501' });
   await runtime.query('ROLLBACK');

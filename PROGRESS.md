@@ -2,14 +2,14 @@
 
 Penerapan produksi **NO-GO**. Rilis penerus imutabel menunggu penerimaan wajib. [Master Acceptance Register](MASTER-ACCEPTANCE-REGISTER.md) memuat sebelas workstream yang disepakati.
 
-## Hasil terukur
+## Hasil PostgreSQL 16
 
-- Checkpoint frontend sebelumnya lulus 292/292 regresi, 15/15 skenario autentikasi browser, dan 6/6 skenario ujian serta cache PWA dengan data sintetis.
-- Kode koordinasi pemeliharaan lulus 33/33 regresi server terarah dan 4/4 uji orkestrasi dengan stub. Angka ini berlaku pada cakupannya masing-masing.
-- Jadwal siswa yang kosong memicu nol tick timer dalam tiga menit simulasi, sebelumnya enam. Font Inter dimuat dari aset lokal pada browser sintetis. Register kinerja mencatat 8 PASS, 23 NOT VERIFIED, dan 4 NOT APPLICABLE.
+CI pada PostgreSQL 16.16 dan Node.js v24.22.3 lulus saat menjalankan enam skenario koneksi independen dengan data sintetis. Skema lengkap berhasil dipasang dari nol dan ditingkatkan dari ledger 42 ke 43. Uji memastikan rollback sebelum pencatatan ledger, jawaban sintetis tetap utuh, pembatasan peran runtime, serta penanda pemeliharaan tetap aktif saat otorisasi dicabut. [Log CI dan artefak](https://github.com/yusufarst/KUSUMA-ASSESSMENT/actions/runs/47624381670).
 
-## Penerimaan berikutnya
+Checkpoint ini memperluas runner untuk masuk dan melanjutkan ujian resmi, mengganti periode berjalan ketika ujian masih aktif, serta menguji masuk latihan saat transaksi pemeliharaan dan penanda aktif. Hasilnya mengikuti eksekusi commit ini.
 
-Workflow PostgreSQL 16 membuat klaster baru dan memakai data sintetis. Urutan pengujian mencakup pengunci dengan koneksi independen, bootstrap dan upgrade ledger, kegagalan migrasi, otorisasi, dan pelestarian fixture. Status dan URL hasil CI dicatat setelah eksekusi terverifikasi.
+## Hasil lokal lain
 
-Penerimaan fitur dan aksesibilitas seluruh peran, uji kapasitas serta ketahanan staging, perangkat fisik, dan PWA terpasang masih terbuka.
+- Data sintetis terdahulu mencatat 292/292 regresi frontend, 15/15 skenario autentikasi browser, dan 6/6 skenario ujian serta cache PWA. Angka berlaku pada build dan cakupannya masing-masing.
+- Register kinerja mencatat 8 PASS, 0 FAIL, 23 NOT VERIFIED, dan 4 NOT APPLICABLE. Jadwal siswa yang kosong memicu nol tick timer dalam tiga menit simulasi, sebelumnya enam.
+- Penerimaan fitur dan aksesibilitas seluruh peran, prosedur pemulihan host, kapasitas, ketahanan, perangkat fisik, dan PWA terpasang masih terbuka.

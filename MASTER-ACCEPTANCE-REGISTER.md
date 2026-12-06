@@ -18,11 +18,11 @@ Penerapan produksi **NO-GO**. Kandidat penerus belum disegel.
 
 ## A01 — Koordinasi pemeliharaan atomik lintas periode
 
-33/33 regresi terarah, 4/4 uji orkestrasi dengan stub. Pelaksanaan SQL 16 belum terjadi.
+CI PostgreSQL 16.16 lulus enam skenario koneksi independen pada fixture dan uji skema nyata tentang pengunci, penanda, pencabutan sesi, serta perlindungan jawaban. Hasil unit lama tetap tersimpan sesuai lingkupnya.
 
 Penerimaan pada skema penuh serta pemulihan setelah putus proses atau perubahan otorisasi masih terbuka.
 
-Aksi berikutnya. Jalankan klaster sintetis native PG16 melalui CI yang ditinjau dan uji jalur pemulihan.
+Aksi berikutnya. Uji penerimaan dari RPC dan alur pemulihan dengan fixture skema nyata.
 
 ## A02 — Seluruh 35 persyaratan kinerja
 
@@ -50,11 +50,11 @@ Aksi berikutnya. Verifikasi status sumber dan batas akses pada pengujian lokal s
 
 ## A05 — Sinkronisasi GitHub publik tersanitasi
 
-Commit publik terverifikasi 90cb7b241287f5eba0ec3bad58b1457247206bd7. Publikasi checkpoint sebelumnya mencocokkan 351 blob.
+Commit f0a0b651457125c2ed271667546f0a893d8c4c8c diverifikasi pada GitHub main. Manifest cocok dengan 358 blob dan dua pemindaian lulus.
 
-Publikasi register master dan CI baru perlu tinjauan per berkas dan gerbang ulang.
+Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.
 
-Aksi berikutnya. Siapkan kandidat cermin berisi register yang disanitasi dan runner CI yang ditinjau.
+Aksi berikutnya. Sinkronkan hasil CI yang telah diverifikasi bersama perubahan berikut yang relevan.
 
 ## A06 — Aksesibilitas empat peran
 
@@ -82,11 +82,11 @@ Aksi berikutnya. Siapkan pin kandidat setelah sumber akhir dan hasil regresi pen
 
 ## A09 — PostgreSQL 16 native
 
-Pemeriksaan sintaks runner lulus. Biner native belum tersedia di workspace Windows sehingga SQL belum berjalan.
+GitHub Actions lulus pada PostgreSQL 16.16 dan Node.js v24.22.3. Bootstrap 43, upgrade 42→43, rollback paksa, hash 42 langkah, pelestarian fixture, pembatasan peran, dan pembersihan klaster dikonfirmasi.
 
-Baseline belum dijalankan pada PostgreSQL 16 aktual. Jalur fixture perlu portabilitas Linux dan pengujian skema penuh.
+Penerimaan seluruh jalur A01 belum lengkap. Uji ini belum memverifikasi pemulihan host dan batas operasional staging.
 
-Aksi berikutnya. Siapkan CI native yang hanya bisa membaca repositori. Pantau hasil untuk commit tepat.
+Aksi berikutnya. Tambahkan uji skema penuh untuk jalur aplikasi dan uji ulang pada commit yang dipin.
 
 ## A10 — Beban dan ketahanan representatif
 
@@ -102,4 +102,4 @@ Aksi berikutnya. Setelah kandidat ada, lengkapi runner dan instruksi dengan pin 
 
 Skenario PWA terpasang, rotasi layar, jaringan nyata dan perilaku perangkat belum diverifikasi.
 
-Aksi berikutnya. Siapkan checklist perangkat dan catat hasil pada kandidat terpilih setelah alat dan akun sintetis diotorisasi.
+Aksi berikutnya. Gunakan checklist untuk menguji kandidat terpilih saat perangkat dan akun sintetis tersedia.

@@ -15,14 +15,14 @@
       "buktiImplementasi": "Migrasi kerja 43, pengunci bersama untuk aktivasi, pengunci eksklusif untuk pemeliharaan, penanda persisten media.",
       "kekurangan": "Penerimaan pada skema penuh serta pemulihan setelah putus proses atau perubahan otorisasi masih terbuka.",
       "ujiWajib": "Koneksi independen, periode lain, dua Admin dan pekerja, jeda sebelum buka, rollback, timeout, crash, perizinan dan perlindungan jawaban.",
-      "hasilUji": "33/33 regresi terarah, 4/4 uji orkestrasi dengan stub. Pelaksanaan SQL 16 belum terjadi.",
+      "hasilUji": "CI PostgreSQL 16.16 lulus enam skenario koneksi independen pada fixture dan uji skema nyata tentang pengunci, penanda, pencabutan sesi, serta perlindungan jawaban. Hasil unit lama tetap tersimpan sesuai lingkupnya.",
       "dependensi": [
         "A09",
         "A04"
       ],
       "perbaikan": "Jalankan pengujian silang jalur aktivasi, pembatasan media dan pemulihan penanda. Perbaiki temuan yang muncul pada PostgreSQL 16.",
-      "penghalang": "PostgreSQL 16 native tidak tersedia pada pemeriksaan lokal sebelumnya.",
-      "aksiBerikutnya": "Jalankan klaster sintetis native PG16 melalui CI yang ditinjau dan uji jalur pemulihan.",
+      "penghalang": "Verifikasi efek tingkat aplikasi lintas pekerja, jalur RPC yang belum tercakup, dan pemulihan penanda pada host memerlukan bukti tambahan.",
+      "aksiBerikutnya": "Uji penerimaan dari RPC dan alur pemulihan dengan fixture skema nyata.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -113,13 +113,13 @@
       "implementasi": "IMPLEMENTED",
       "penerimaan": "PASS",
       "buktiImplementasi": "Publikasi awal dan satu sinkronisasi rutin sudah berhasil. Pemeriksaan baca-saja mengonfirmasi HEAD main.",
-      "kekurangan": "Publikasi register master dan CI baru perlu tinjauan per berkas dan gerbang ulang.",
+      "kekurangan": "Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.",
       "ujiWajib": "Periksa target, konteks, rahasia, manifest, pohon Git, hasil remote dan keterbatasan alur CI.",
-      "hasilUji": "Commit publik terverifikasi 90cb7b241287f5eba0ec3bad58b1457247206bd7. Publikasi checkpoint sebelumnya mencocokkan 351 blob.",
+      "hasilUji": "Commit f0a0b651457125c2ed271667546f0a893d8c4c8c diverifikasi pada GitHub main. Manifest cocok dengan 358 blob dan dua pemindaian lulus.",
       "dependensi": [],
       "perbaikan": "Gunakan manifest tersendiri dengan SHA induk terpin. Proyeksikan ringkasan tanpa artefak privat.",
       "penghalang": "Gerbang publikasi harus diterapkan saat konten baru disiapkan.",
-      "aksiBerikutnya": "Siapkan kandidat cermin berisi register yang disanitasi dan runner CI yang ditinjau.",
+      "aksiBerikutnya": "Sinkronkan hasil CI yang telah diverifikasi bersama perubahan berikut yang relevan.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -208,15 +208,15 @@
       "implementasi": "IN PROGRESS",
       "penerimaan": "NOT VERIFIED",
       "buktiImplementasi": "Runner fixture lokal ada. Cermin publik memiliki 42 dari 43 SQL yang diusulkan sebelum penyesuaian berikut.",
-      "kekurangan": "Baseline belum dijalankan pada PostgreSQL 16 aktual. Jalur fixture perlu portabilitas Linux dan pengujian skema penuh.",
+      "kekurangan": "Penerimaan seluruh jalur A01 belum lengkap. Uji ini belum memverifikasi pemulihan host dan batas operasional staging.",
       "ujiWajib": "Versi 16, syarat klaster, hash 42 langkah, bootstrap, upgrade, pemisahan akses, data, dan seluruh kondisi A01.",
-      "hasilUji": "Pemeriksaan sintaks runner lulus. Biner native belum tersedia di workspace Windows sehingga SQL belum berjalan.",
+      "hasilUji": "GitHub Actions lulus pada PostgreSQL 16.16 dan Node.js v24.22.3. Bootstrap 43, upgrade 42→43, rollback paksa, hash 42 langkah, pelestarian fixture, pembatasan peran, dan pembersihan klaster dikonfirmasi.",
       "dependensi": [
         "A05"
       ],
       "perbaikan": "Adaptasikan runner ke native PG16 terisolasi dan jalankan pada CI GitHub gratis setelah semua input lolos tinjauan.",
-      "penghalang": "Perlu verifikasi input publik dan izin Actions untuk membuat uji cloud.",
-      "aksiBerikutnya": "Siapkan CI native yang hanya bisa membaca repositori. Pantau hasil untuk commit tepat.",
+      "penghalang": "Gerbang runner native telah dibuka. Verifikasi lengkap seluruh jalur A01 dan uji data staging kandidat belum tercakup.",
+      "aksiBerikutnya": "Tambahkan uji skema penuh untuk jalur aplikasi dan uji ulang pada commit yang dipin.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     },
     {
@@ -267,7 +267,7 @@
       ],
       "perbaikan": "Siapkan daftar periksa pemilik dan perluas skenario browser yang dapat direproduksi.",
       "penghalang": "Perangkat fisik yang dapat dioperasikan untuk uji belum tersedia.",
-      "aksiBerikutnya": "Siapkan checklist perangkat dan catat hasil pada kandidat terpilih setelah alat dan akun sintetis diotorisasi.",
+      "aksiBerikutnya": "Gunakan checklist untuk menguji kandidat terpilih saat perangkat dan akun sintetis tersedia.",
       "terakhirDiverifikasi": "2026-12-06 WIB"
     }
   ]
