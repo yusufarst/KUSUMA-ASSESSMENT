@@ -1,6 +1,6 @@
 # Penerimaan KUSUMA ASSESSMENT
 
-Penerapan produksi **NO-GO**. Kandidat imutabel **MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6** (`963562dadc116704163d23e51593a75a2b9aa8a81c2755aa00bae32f5be32376`) disegel lokal beserta CI PG16 run `47665182423` dan runner `SL10-RC6` (`MAS-V4-SL10-RC6-1000U-7200S`); penerapan produksi tetap NO-GO menunggu staging A10, uji perangkat fisik A11, dan persetujuan pemilik.
+Penerapan produksi **NO-GO**. Kandidat imutabel **MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6** (`963562dadc116704163d23e51593a75a2b9aa8a81c2755aa00bae32f5be32376`) disegel lokal beserta CI PG16 run `47665182423` (`14/14`) dan runner real-app terautentikasi `SL10-RC6-R2` (`MAS-V4-SL10-RC6-R2-1000U-7200S`, CI PG16 smoke run `47673304984` `20/20` PASS_CI_SMOKE, `acceptanceEligible=false`); penerapan produksi tetap NO-GO menunggu preflight baca-saja, staging A10, uji perangkat fisik A11, dan persetujuan pemilik.
 
 **Tiga indikator capaian workstream:**
 - Baseline historis pra-penangguhan A07 (RC4): **4/11 (36,4%)**
@@ -55,11 +55,11 @@ Aksi berikutnya: Verifikasi konektor kolektor & cadangan nyata saat otorisasi st
 
 ## A05 — Sinkronisasi GitHub publik tersanitasi
 
-Cermin publik GitHub main terverifikasi pada rantai RC6: agy-rc6-ci3 commit ad3cc10dbbb6978675b417867baa4edf6df8d222 (manifest 0eca1f79c5d239b5e3fcf62b686cb740fb01c4728416601c0837253f084efc6e, 386 berkas, CI PG16 run 47665182423 14/14 PASS) dilanjutkan sinkronisasi akhir agy-rc6-final.
+Cermin publik GitHub main terverifikasi pada rantai RC6 dan SL10-RC6-R2: agy-rc6-ci3 commit ad3cc10dbbb6978675b417867baa4edf6df8d222 (run 47665182423 14/14 PASS), agy-rc6-final (6b0fc8fa0bde05608c73ffec772cf5990784b026), lalu agy-rc6-r2-ci4 commit 9534192675bef6347b26abfc63b410f68641f6fd (CI PG16.16 run 47673304984 14/14 + 20/20 real-app smoke PASS) dan proyeksi akhir agy-rc6-r2-final (tanpa berkas host privat SL10 dan tanpa mengubah apps/** atau docs/panduan/01..05).
 
 Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.
 
-Aksi berikutnya: Sinkronkan ulang setelah ada penerimaan staging A10/A11 untuk kandidat RC6.
+Aksi berikutnya: Sinkronkan ulang setelah ada hasil preflight baca-saja & penerimaan staging A10/A11 untuk kandidat RC6.
 
 ## A06 — Aksesibilitas empat peran
 
@@ -79,27 +79,27 @@ Aksi berikutnya: Pertahankan berkas panduan utuh sampai pemilik memerintahkan pe
 
 ## A08 — Kandidat penerus imutabel
 
-verifikasi-rc6.json memverifikasi 184/184 anggota rilis, 158/158 payload sumber, ledger 44 langkah, pin env.ts identik (a387afff...), nol pelanggaran, dan origin produksi tunggal; sl10-rc6 --self-test & --mock-test PASS (hostExecutionOccurred=false); 26/26 unit server (224), 42/42 Vitest web (314), CI PG16 14/14, dan 5/5 Edge v16 PASS.
+verifikasi-rc6.json memverifikasi 184/184 anggota rilis, 158/158 payload sumber, ledger 44 langkah; sl10-rc6-r2-pins.mjs --verify-archives lulus 11/11 (L42P-R2, RC4, RC5, RC6, env.ts a387afff..., lockfile a68a6124...); sl10-rc6-r2 adaptor real-app lulus CI PG16 run 47673304984 (14/14 integrasi + 20/20 smoke nyata, HTTP 500 GET /api/exam/continuity/status terprobe eksplisit); 26/26 unit server (224), 42/42 Vitest web (314), CI PG16 14/14, dan 5/5 Edge v16 PASS.
 
-Eksekusi beban SL10-RC6 pada host staging nyata dan uji perangkat berada pada cakupan A10 dan A11.
+Eksekusi beban SL10-RC6-R2 pada host staging nyata dan uji perangkat berada pada cakupan A10 dan A11. Catatan temuan transparan: smoke real-app SL10-RC6-R2 menemukan cacat prasyarat pada kandidat RC6 berupa HTTP 500 di GET /api/exam/continuity/status (exam/routes.ts:318 -> acxGuard.ts:191; tidak dipakai apps/web dan tidak memengaruhi blocking ACX, RC6 dipertahankan imutabel tanpa membuat RC7 sampai keputusan pemilik).
 
 Aksi berikutnya: Jalankan runner SL10-RC6 terpin pada staging host sekolah berizin saat A10 dimulai.
 
 ## A09 — PostgreSQL 16 native
 
-CI GitHub Actions run 47665182423 pada commit ad3cc10dbbb6978675b417867baa4edf6df8d222 (PG 16.16) lulus Step 5 dan Step 6 (14/14 skenario PG16 PASS, Index Scan EXPLAIN S12+S14 termasuk exS14PackagesPage=0,26 ms & exS14QuestionsPage=0,211 ms, 33 trace / 2 sampel RUM S13); melengkapi run 47656672513.
+CI GitHub Actions run 47665182423 (commit ad3cc10dbbb6978675b417867baa4edf6df8d222) dan run 47673304984 (agy-rc6-r2-ci4 commit 9534192675bef6347b26abfc63b410f68641f6fd, PG 16.16) lulus penuh: Step 6 14/14 integrasi PASS & Step 7 20/20 skenario nyata SL10-RC6-R2 PASS (guard stale 3 jam -> ACTIVE & fence -> UNKNOWN memblokir, SIGKILL restart 260.6ms, 0 lost answers, cleanupVerified=true).
 
-Mesin lokal Windows tidak memiliki biner PG16 dan probe raw khusus Rocky Linux menunggu A10.
+Mesin lokal Windows tidak memiliki biner PG16 dan probe spesifik host Linux nyata (/etc/os-release Ubuntu vs Rocky Linux & firewall) menunggu preflight serta staging A10.
 
 Aksi berikutnya: Eksekusi upgrade 42->44 sintetis pada staging host sekolah berizin saat A10 dimulai.
 
 ## A10 — Beban dan ketahanan representatif
 
-Protokol PENERIMAAN-BEBAN-STAGING.md dipin ke RC6 (target 1.000 pengguna / 7.200 detik / 20 skenario; historis L39P MAX_SAFE=850/3600s non-transferable; Sustained500_90m tetap OWNER WAIVED / NOT TESTED). Verifikasi lokal PASS pada isolasi --self-test (8 permukaan, 10 penolakan negatif, hostExecutionOccurred=false), host-session --self-test, engine --self-test, dan --mock-test (20 skenario, classification=MOCK_ONLY_NOT_HOST_ACCEPTANCE, acceptanceEligible=false). Belum ada eksekusi host staging.
+Lokal PASS: sl10-rc6-r2-pins.mjs --verify-archives 11/11, isolasi --self-test 8 permukaan/11 penolakan, host-session --self-test, adapter --self-test, 5/5 simulasi Git Bash fail-closed (exit 32/33/34/0). CI PG 16.16 native run 47673304984 (commit 9534192675bef6347b26abfc63b410f68641f6fd) LULUS 20/20 skenario nyata (18 normal + 2 fault S17/S18 terpisah + 4 StudentOnly) dengan usesRealAppEndpoints=true, hostExecutionOccurred=false, acceptanceEligible=false, enduranceAccepted=false, 0 lostAnswers, 0 duplicateSubmissions, stale 3h=ACTIVE, fence=UNKNOWN. Catatan jujur: ci1 (47670994575), ci2 (47671467943), dan ci3 (47672435650) gagal terlebih dahulu sebelum ci4 lulus dan memvalidasi kontrak sebenarnya. Eksekusi host staging 1.000U/7.200s tetap BELUM DILAKUKAN.
 
-Belum ada eksekusi kandidat RC6 di host staging sekolah nyata untuk Ramp100..Ramp1000, kapasitas aman 1.000 pengguna, endurance 7.200s, serta pengaitan mock harness (/api/sl10-rc6/scenario/*) ke eksekusi endpoint live terautentikasi.
+Belum ada preflight host sekolah maupun eksekusi beban staging nyata kandidat RC6 untuk Ramp100..Ramp1000, Mixed1000 (960/20/15/5), StudentOnly1000, dan endurance 7.200 detik. Temuan transparan di biner imutabel RC6: GET /api/exam/continuity/status mengembalikan HTTP 500 (exam/routes.ts:318 -> acxGuard.ts:191); adaptor S13/S20 menggunakan POST /api/database/rpc/rpc_get_exam_continuity_status sambil tetap mengaudit cacat tsb untuk pertimbangan RC7 bila pemilik mengotorisasi.
 
-Aksi berikutnya: Otorisasi terpisah eksekusi staging terisolasi A10 kandidat MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6 dengan runner SL10-RC6 pada host sekolah (pertahankan L42P-R2 & status NO-GO).
+Aksi berikutnya: Berikan otorisasi terpisah HANYA untuk preflight baca-saja staging (sl10-rc6-r2-host-driver.sh preflight) terhadap MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC6 terlebih dahulu sebelum memutuskan otorisasi eksekusi beban atau opsional RC7.
 
 ## A11 — Perangkat fisik dan PWA terpasang
 
