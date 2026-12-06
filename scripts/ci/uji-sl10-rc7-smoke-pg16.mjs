@@ -610,6 +610,15 @@ try {
   const proctor = { id: `${RUN_TAG}-PROC-1`, uid: randomUUID(), email: `${RUN_TAG.toLowerCase()}-proc1@example.invalid`, password: runtimeAccountPassword, ruangId: R1A };
   const proctorB = { id: `${RUN_TAG}-PROC-2`, uid: randomUUID(), email: `${RUN_TAG.toLowerCase()}-proc2@example.invalid`, password: runtimeAccountPassword, ruangId: R1B };
 
+  const studentContinuityProbe = {
+    id: `${RUN_TAG}-STU-PROBE`,
+    uid: randomUUID(),
+    nis: `${RUN_TAG}-NIS-PROBE`,
+    email: `${RUN_TAG.toLowerCase()}-stuprobe@example.invalid`,
+    password: runtimeAccountPassword,
+    ruangId: R1A,
+  };
+
   const mixedStudents = Array.from({ length: 12 }, (_, i) => {
     const id = `${RUN_TAG}-STU-${String(i + 1).padStart(3, '0')}`;
     return { id, uid: randomUUID(), nis: `${RUN_TAG}-NIS-${i + 1}`, email: `${id.toLowerCase()}@example.invalid`, password: runtimeAccountPassword, ruangId: i % 2 === 0 ? R1A : R1B };
@@ -669,7 +678,7 @@ try {
     ]
   );
 
-  for (const st of [...mixedStudents, ...soloStudents]) {
+  for (const st of [...mixedStudents, ...soloStudents, studentContinuityProbe]) {
     await migrator.query(
       `INSERT INTO auth.users (id, email, email_verified, password_hash, password_algo, account_env)
        VALUES ($1, $2, TRUE, $3, 'argon2id', 'OFFICIAL');`,
@@ -769,7 +778,7 @@ try {
     const admClean = await loginActor(admin.id, admin.password, 'ADMIN', 'adm-1');
     const guruClean = await loginActor(teacher.id, teacher.password, 'GURU', 'guru-1');
     const procClean = await loginActor(proctor.id, proctor.password, 'PENGAWAS', 'proc-1');
-    const stuClean = await loginActor(mixedStudents[0].id, mixedStudents[0].password, 'SISWA', 'stu-1');
+    const stuClean = await loginActor(studentContinuityProbe.id, studentContinuityProbe.password, 'SISWA', 'stu-probe');
     const revLogin = await loginActor(adminRevokeProbe.id, adminRevokeProbe.password, 'ADMIN', 'adm-rev');
     const mcpLogin = await loginActor(adminMustChange.id, adminMustChange.password, 'ADMIN', 'adm-mcp');
 
@@ -893,6 +902,15 @@ try {
     const httpRestored = await callCont(admClean.accessToken);
     assert.equal(httpRestored.status, 200);
     assert.equal(httpRestored.json.continuityState, 'INACTIVE');
+
+    // Cleanly close Part B sessions so Part C scenarios start with clean SAS state
+    for (const sClean of [stuClean, admClean, guruClean, procClean]) {
+      await fetch(`${workerHandle.info.origin}/api/auth/logout`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${sClean.accessToken}` },
+        body: JSON.stringify({ refresh_token: sClean.refreshToken }),
+      });
+    }
 
     continuityRouteRegression = {
       adminStatus: admRes.status,
@@ -1091,20 +1109,26 @@ try {
   await workerHandle.stop('SIGTERM');
   workerHandle = null;
 
+  // 1) Check tampered migration hash BEFORE dropping any table so UNSUPPORTED_SCHEMA triggers first
+  await migrator.query("UPDATE mas_meta.schema_migrations SET sha256_hex = repeat('0', 64) WHERE seq_no = 44;");
+  const l44TamperedHash = await queryAuthoritativeExamContinuity(migrator);
+  assert.equal(l44TamperedHash.continuityState, 'UNKNOWN');
+  assert.equal(l44TamperedHash.reasonCode, 'UNSUPPORTED_SCHEMA');
+  await migrator.query(
+    "UPDATE mas_meta.schema_migrations SET sha256_hex = '21f2392a31aaf452af5ffb75c78e1b1e68431631b5f61513f7acb2f4ef72f89e' WHERE seq_no = 44;"
+  );
+
+  // 2) Drop exam_maintenance_fence on L44 -> must fail closed to MISSING_REQUIRED_OBJECT (never silent 0 fallback)
   await migrator.query('DROP TABLE public.exam_maintenance_fence;');
   const l44MissingFence = await queryAuthoritativeExamContinuity(migrator);
   assert.equal(l44MissingFence.continuityState, 'UNKNOWN');
   assert.equal(l44MissingFence.reasonCode, 'MISSING_REQUIRED_OBJECT');
 
+  // 3) Drop base required table -> must fail closed to MISSING_REQUIRED_OBJECT
   await migrator.query('DROP TABLE public.violation_states CASCADE;');
   const l44MissingViolation = await queryAuthoritativeExamContinuity(migrator);
   assert.equal(l44MissingViolation.continuityState, 'UNKNOWN');
   assert.equal(l44MissingViolation.reasonCode, 'MISSING_REQUIRED_OBJECT');
-
-  await migrator.query("UPDATE mas_meta.schema_migrations SET sha256_hex = repeat('0', 64) WHERE seq_no = 44;");
-  const l44TamperedHash = await queryAuthoritativeExamContinuity(migrator);
-  assert.equal(l44TamperedHash.continuityState, 'UNKNOWN');
-  assert.equal(l44TamperedHash.reasonCode, 'UNSUPPORTED_SCHEMA');
 
   ledger44Compatibility = {
     cleanBeforeState: l44CleanBefore.continuityState,
