@@ -485,6 +485,16 @@ export const APPROVED_MIGRATION_MANIFEST: readonly ApprovedMigrationEntry[] = Ob
     sha256: '7325538da66a6939fd6e358f7baba81dfc32823d64702ca426184a38377263f0',
     approvalClassification: 'APPROVED_STANDALONE',
   },
+  {
+    seqNo: 44,
+    migrationName: '0024_sl9_media_maintenance_fence_recovery.sql',
+    relativePath: 'apps/server/db/standalone-migrations/0024_sl9_media_maintenance_fence_recovery.sql',
+    sourceCategory: 'STANDALONE_POST_HARDENING',
+    executionRole: 'mas_migrator',
+    byteSize: 6564,
+    sha256: '21f2392a31aaf452af5ffb75c78e1b1e68431631b5f61513f7acb2f4ef72f89e',
+    approvalClassification: 'APPROVED_STANDALONE',
+  },
 ]);
 
 export const HISTORICAL_SL2_BASELINE_COUNT = 23;

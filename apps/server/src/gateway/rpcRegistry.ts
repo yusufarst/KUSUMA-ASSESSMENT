@@ -2224,5 +2224,15 @@ export const DENIED_RPCS: Readonly<Record<string, DeniedRpcEntry>> = Object.free
     category: 'INTERNAL_ONLY',
     reason: 'Helper pemetaan ruang fisik internal SQL (L41P), bukan RPC klien.',
   },
+  rpc_get_media_maintenance_fence_status: {
+    rpcName: 'rpc_get_media_maintenance_fence_status',
+    category: 'SL5_MEDIA_ONLY',
+    reason: 'Hanya lewat `/api/media/reconcile/fence` (otorisasi Admin resmi).',
+  },
+  rpc_recover_media_maintenance_fence: {
+    rpcName: 'rpc_recover_media_maintenance_fence',
+    category: 'SL5_MEDIA_ONLY',
+    reason: 'Pemulihan penanda media wajib lewat `/api/media/reconcile/recover` (ACX + reauth + idempotensi + rekonsiliasi jurnal).',
+  },
 });
 

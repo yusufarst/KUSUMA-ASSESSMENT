@@ -286,6 +286,75 @@ export async function withDurableMediaMaintenanceFence<T>(
   return result;
 }
 
+export interface RecoveredMediaMaintenanceFenceInfo {
+  alreadyClear: boolean;
+  mode?: 'SAME_SESSION_RESUME' | 'REVOKED_SESSION_TAKEOVER';
+  previousFenceId?: string;
+  activeFenceId?: string;
+  previousActorUserId?: string;
+  previousActorSessionId?: string;
+}
+
+export async function withRecoveredMediaMaintenanceFence<T>(
+  pool: AuthDbPool,
+  authCtx: AuthenticatedContext,
+  opts: { expectedFenceId: string; reason: string; allowTakeover: boolean },
+  run: (recovery: RecoveredMediaMaintenanceFenceInfo, verifyBudget: () => void) => Promise<T>
+): Promise<T> {
+  const started = performance.now();
+  const claims = { ...authCtx.claimContext, lockForMutation: true };
+  const options = { requiredRoles: ['ADMIN'] as AuthenticatedContext['session']['role'][], statementTimeoutMs: 5_000 };
+  const rec = await withVerifiedSessionDbContext(pool, claims, async (tx) => {
+    const res = await tx.query<{ recovery: Record<string, unknown> }>(
+      'SELECT public.rpc_recover_media_maintenance_fence($1::uuid, $2::text, $3::boolean) AS recovery;',
+      [opts.expectedFenceId, opts.reason, opts.allowTakeover]
+    );
+    return res.rows[0]?.recovery ?? {};
+  }, options);
+
+  const verifyBudget = () => {
+    if (performance.now() - started >= 90_000) {
+      throw new GatewayError('EXAM_CONTINUITY_BLOCKED', 409, 'Batas waktu pemeliharaan tercapai. Status perlu diperiksa panitia.');
+    }
+  };
+
+  if (rec.already_clear === true) {
+    return run({ alreadyClear: true }, verifyBudget);
+  }
+
+  const activeFenceId = rec.active_fence_id;
+  if (
+    rec.recovered !== true ||
+    typeof activeFenceId !== 'string' ||
+    !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(activeFenceId)
+  ) {
+    throw new GatewayError('EXAM_CONTINUITY_BLOCKED', 409, 'Pemulihan pengunci pemeliharaan tidak dapat dikonfirmasi.');
+  }
+
+  const info: RecoveredMediaMaintenanceFenceInfo = {
+    alreadyClear: false,
+    mode: rec.mode === 'SAME_SESSION_RESUME' ? 'SAME_SESSION_RESUME' : 'REVOKED_SESSION_TAKEOVER',
+    activeFenceId,
+    ...(typeof rec.previous_fence_id === 'string' ? { previousFenceId: rec.previous_fence_id } : {}),
+    ...(typeof rec.previous_actor_user_id === 'string' ? { previousActorUserId: rec.previous_actor_user_id } : {}),
+    ...(typeof rec.previous_actor_session_id === 'string'
+      ? { previousActorSessionId: rec.previous_actor_session_id }
+      : {}),
+  };
+
+  const result = await run(info, verifyBudget);
+  await withVerifiedSessionDbContext(pool, claims, async (tx) => {
+    const finished = await tx.query<{ finished: boolean }>(
+      'SELECT public.rpc_finish_media_maintenance_fence($1::uuid) AS finished;',
+      [activeFenceId]
+    );
+    if (finished.rows[0]?.finished !== true) {
+      throw new GatewayError('EXAM_CONTINUITY_BLOCKED', 409, 'Penyelesaian pemeliharaan pascapemulihan belum dapat dikonfirmasi.');
+    }
+  }, options);
+  return result;
+}
+
 export async function assertDisruptiveOpAllowed(
   pool: AuthDbPool,
   authCtx: AuthenticatedContext

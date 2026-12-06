@@ -8,6 +8,7 @@ import {
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const prefix42 = 'ecfc1f800f065379f94892ce2a58bc50b74d08a1ce69fc69880ca73e606e7795';
+const step43Sha = '7325538da66a6939fd6e358f7baba81dfc32823d64702ca426184a38377263f0';
 const freshDb = 'mas_v4_sl2_test_ci_fresh';
 const upgradeDb = 'mas_v4_sl2_test_ci_upgrade';
 const roles = ['mas_migrator', 'mas_app_runtime'];
@@ -17,11 +18,12 @@ const attemptId = randomUUID();
 
 function verifiedEntries(root) {
   const manifest = APPROVED_MIGRATION_MANIFEST;
-  assert.equal(manifest.length, 43);
+  assert.equal(manifest.length, 44);
   const prefix = manifest.slice(0, 42).map(item => [
     item.seqNo, item.migrationName, item.sourceCategory, item.sha256, item.byteSize,
   ].join('|')).join('\n') + '\n';
   assert.equal(sha(prefix), prefix42);
+  assert.equal(manifest[42].sha256, step43Sha);
   return manifest.map((entry, index) => {
     assert.equal(entry.seqNo, index + 1);
     assert.equal(entry.executionRole, index ? 'mas_migrator' : 'postgres');
@@ -135,7 +137,13 @@ async function verifyOfficialAdmission({ bootstrap, runtime, studentRuntime, adm
 export async function runLedgerAcceptance({ root, controller, connect, disconnect, milestones, setPhase }) {
   const migrations = verifiedEntries(root);
   const manifest = migrations.map(({ entry }) => entry);
-  milestones.push({ test: 'hash input dan ledger historis', count: 43, prefix42, migration43: manifest.at(-1).sha256 });
+  milestones.push({
+    test: 'hash input dan ledger historis',
+    count: 44,
+    prefix42,
+    migration43: manifest[42].sha256,
+    migration44: manifest[43].sha256,
+  });
   const credentials = Object.fromEntries(roles.map(role => [role, randomBytes(24).toString('base64url')]));
 
   async function database(name, limit) {
@@ -152,11 +160,12 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
     return { bootstrap, migrator };
   }
 
-  const fresh = await database(freshDb, 43);
+  const fresh = await database(freshDb, 44);
   assert.equal((await record(fresh.bootstrap, "SELECT to_regclass('public.exam_maintenance_fence') IS NOT NULL AS available")).available, true);
+  assert.equal((await record(fresh.bootstrap, "SELECT to_regprocedure('public.rpc_recover_media_maintenance_fence(uuid,text,boolean)') IS NOT NULL AS available")).available, true);
   await disconnect(fresh.migrator);
   await disconnect(fresh.bootstrap);
-  milestones.push({ test: 'bootstrap database sintetis kosong', applied: 43 });
+  milestones.push({ test: 'bootstrap database sintetis kosong', applied: 44 });
 
   const { bootstrap, migrator } = await database(upgradeDb, 42);
   const admin = await seedUser(bootstrap, 'ADMIN');
@@ -187,15 +196,23 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
   });
   const before = await fixtureRows();
   assert.equal(before.answer.revision, 7);
+
   await assert.rejects(applyStep(migrator, migrations[42], true), { code: '22012' });
   await verifyLedger(bootstrap, 42, manifest.slice(0, 42));
   assert.equal((await record(bootstrap, "SELECT to_regclass('public.exam_maintenance_fence') IS NULL AS absent")).absent, true);
   assert.deepEqual(await fixtureRows(), before);
   await applyStep(migrator, migrations[42]);
-  await verifyLedger(bootstrap, 43, manifest);
+  await verifyLedger(bootstrap, 43, manifest.slice(0, 43));
+
+  await assert.rejects(applyStep(migrator, migrations[43], true), { code: '22012' });
+  await verifyLedger(bootstrap, 43, manifest.slice(0, 43));
+  assert.equal((await record(bootstrap, "SELECT to_regprocedure('public.rpc_recover_media_maintenance_fence(uuid,text,boolean)') IS NULL AS absent")).absent, true);
+  assert.deepEqual(await fixtureRows(), before);
+  await applyStep(migrator, migrations[43]);
+  await verifyLedger(bootstrap, 44, manifest);
   assert.deepEqual(await fixtureRows(), before);
   await disconnect(migrator);
-  milestones.push({ test: 'upgrade 42→43 dengan rollback dan preservasi record sintetis', reapplied: 1, historical: 42 });
+  milestones.push({ test: 'upgrade 42→44 dengan rollback pada 43/44 dan preservasi record sintetis', reapplied: 2, historical: 42 });
 
   const runtime = await connect(upgradeDb, 'mas_app_runtime', credentials.mas_app_runtime);
   await assert.rejects(runtime.query('SELECT id FROM auth.users'), { code: '42501' });
@@ -247,4 +264,51 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
   assert.equal(pending.count, 1);
   assert.deepEqual((await fixtureRows()).answer, before.answer);
   milestones.push({ test: 'peran runtime, aktivitas ujian, penanda, dan pencabutan otorisasi pada skema nyata', protected: true });
+
+  // A02 PERF-26 / PERF-27 PostgreSQL 16 index & query plan verification
+  setPhase('perf_explain');
+  const idxCounts = await record(
+    bootstrap,
+    `SELECT count(*)::int AS total_indexes
+     FROM pg_indexes
+     WHERE schemaname = 'public'
+       AND tablename IN ('exam_attempts', 'exam_answers', 'exam_sessions', 'exam_media_assets', 'questions')`
+  );
+  assert.ok(idxCounts.total_indexes >= 15);
+  await bootstrap.query('BEGIN');
+  await bootstrap.query('SET LOCAL enable_seqscan = off');
+  const explainAns = (
+    await bootstrap.query(
+      'EXPLAIN (FORMAT JSON) SELECT id, id_soal, revision FROM public.exam_answers WHERE attempt_id = $1',
+      [attemptId]
+    )
+  ).rows[0]['QUERY PLAN'][0].Plan;
+  const explainAtt = (
+    await bootstrap.query(
+      "EXPLAIN (FORMAT JSON) SELECT id, status FROM public.exam_attempts WHERE id = $1 AND status = 'IN_PROGRESS'",
+      [attemptId]
+    )
+  ).rows[0]['QUERY PLAN'][0].Plan;
+  await bootstrap.query('ROLLBACK');
+  const hasIndexNode = plan => /Index/i.test(String(plan?.['Node Type'] ?? '')) || (Array.isArray(plan?.Plans) && plan.Plans.some(hasIndexNode));
+  assert.equal(hasIndexNode(explainAns), true);
+  assert.equal(hasIndexNode(explainAtt), true);
+  milestones.push({
+    test: 'rencana kueri indeks PostgreSQL 16 (PERF-26/PERF-27)',
+    totalIndexes: idxCounts.total_indexes,
+    examAnswersNode: explainAns['Node Type'],
+    examAttemptsNode: explainAtt['Node Type'],
+  });
+
+  await bootstrap.query('DELETE FROM public.exam_maintenance_fence WHERE fence_id = $1', [fence]);
+  await disconnect(studentRuntime);
+  await disconnect(runtime);
+  await disconnect(bootstrap);
+
+  return {
+    upgradeDb,
+    runtimePassword: credentials.mas_app_runtime,
+    preservedAttemptId: attemptId,
+    preservedRevision: before.answer.revision,
+  };
 }

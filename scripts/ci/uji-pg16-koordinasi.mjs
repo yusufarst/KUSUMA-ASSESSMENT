@@ -8,12 +8,15 @@ import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { runLedgerAcceptance } from './uji-ledger-pg16.mjs';
+import { runMultiWorkerMediaAcceptance } from './uji-pekerja-media-pg16.mjs';
+import { runLinuxCollectorAndBackupAcceptance } from './uji-kolektor-dan-backup-linux.mjs';
 
 const execute = promisify(execFile);
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.realpathSync.native(path.resolve(directory, '../..'));
 const hosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted' && process.platform === 'linux';
 const migration = 'apps/server/db/standalone-migrations/0023_sl9_exam_maintenance_coordination.sql';
+const migration44 = 'apps/server/db/standalone-migrations/0024_sl9_media_maintenance_fence_recovery.sql';
 const pgBin = process.argv[2];
 const resolve = (file, exists = true) => {
   const absolute = path.resolve(root, file);
@@ -58,6 +61,12 @@ const fixture = `
   CREATE ROLE mas_app_runtime NOLOGIN;
   CREATE ROLE mas_maintenance NOLOGIN;
   CREATE SCHEMA auth;
+  CREATE TABLE auth.sessions (
+    id uuid PRIMARY KEY,
+    status text NOT NULL DEFAULT 'ACTIVE',
+    fenced_at timestamptz,
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '1 hour'
+  );
   CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS
     'SELECT (current_setting(''request.jwt.claims'', true)::jsonb->>''sub'')::uuid';
   CREATE FUNCTION public.current_app_role() RETURNS text LANGUAGE sql AS
@@ -99,8 +108,9 @@ async function connect(database = 'postgres', user = 'postgres', credential = pa
 }
 
 async function disconnect(client) {
-  await client.end();
+  if (!clients.has(client)) return;
   clients.delete(client);
+  await client.end();
 }
 
 const claim = (role, sub = randomUUID(), sid = randomUUID()) => ({ role: 'authenticated', app_role: role, env: 'OFFICIAL', sub, sid });
@@ -150,7 +160,9 @@ try {
   await controller.query(fixture);
   await controller.query('BEGIN');
   await controller.query(fs.readFileSync(resolve(migration), 'utf8'));
+  await controller.query(fs.readFileSync(resolve(migration44), 'utf8'));
   await controller.query('COMMIT');
+  await controller.query('INSERT INTO auth.sessions (id) VALUES ($1), ($2)', [admin.sid, otherAdmin.sid]);
   const one = await connect();
   const two = await connect();
 
@@ -221,14 +233,44 @@ try {
   cases.push('Siswa dilarang memperoleh lindung dan tabel internal tidak dapat dibaca oleh peran aplikasi.');
   await disconnect(one);
   await disconnect(two);
+
   phase = 'ledger';
-  await runLedgerAcceptance({ root, controller, connect, disconnect, milestones, setPhase: value => { phase = value; } });
+  const ledgerCtx = await runLedgerAcceptance({ root, controller, connect, disconnect, milestones, setPhase: value => { phase = value; } });
+
+  phase = 'multi_worker_media';
+  await runMultiWorkerMediaAcceptance({
+    root,
+    port,
+    dbName: ledgerCtx.upgradeDb,
+    runtimePassword: ledgerCtx.runtimePassword,
+    connect,
+    disconnect,
+    milestones,
+    preservedAttemptId: ledgerCtx.preservedAttemptId,
+    preservedRevision: ledgerCtx.preservedRevision,
+  });
+
+  phase = 'linux_collector_backup';
+  await runLinuxCollectorAndBackupAcceptance({
+    root,
+    pgBinDir: bin,
+    port,
+    dbName: ledgerCtx.upgradeDb,
+    password,
+    controller,
+    connect,
+    disconnect,
+    preservedAttemptId: ledgerCtx.preservedAttemptId,
+    preservedRevision: ledgerCtx.preservedRevision,
+    milestones,
+  });
+
   completed = true;
 } catch (error) {
   const code = typeof error?.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : 'ASSERTION_OR_UNCLASSIFIED';
   const migrationStep = Number.isInteger(error?.migrationStep) ? error.migrationStep : null;
-  milestones.push({ phase, error: code, migrationStep });
-  console.error(JSON.stringify({ phase, error: code, migrationStep }));
+  milestones.push({ phase, error: code, message: String(error?.message ?? '').slice(0, 180), migrationStep });
+  console.error(JSON.stringify({ phase, error: code, message: String(error?.message ?? '').slice(0, 180), migrationStep }));
   process.exitCode = 1;
 } finally {
   await Promise.allSettled(Array.from(clients, client => disconnect(client)));
@@ -247,4 +289,3 @@ try {
   }
   if (!stopped) process.exitCode = 1;
 }
-

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/penerimaan-pg16.yml'
       - 'scripts/ci/**'
+      - 'apps/server/src/**'
       - 'apps/server/db/standalone-migrations/**'
       - 'apps/server/src/db/migrationManifest.ts'
       - 'migrations/**'
@@ -22,7 +23,7 @@ jobs:
   postgres16:
     if: github.repository == 'yusufarst/KUSUMA-ASSESSMENT' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - name: Checkout commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -33,10 +34,12 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Pasang dependensi runtime sesuai lockfile
+      - name: Pasang dependensi dan build backend sesuai lockfile
         working-directory: apps/server
-        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
-      - name: Verifikasi klaster baru dan migrasi
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm run build
+      - name: Verifikasi klaster baru, migrasi, pekerja media lintas proses, kolektor dan pemulihan
         run: node scripts/ci/uji-pg16-koordinasi.mjs
       - name: Simpan hasil yang disanitasi
         if: always()

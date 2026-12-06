@@ -1,9 +1,15 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { withVerifiedSessionDbContext } from '../auth/internalAuthDb.js';
 import type { AuthService } from '../auth/service.js';
 import type { AuthDbPool } from '../auth/types.js';
 import type { ServerConfig } from '../config/env.js';
 import { DbTransactionRolledBackError } from '../db/context.js';
-import { executeStaffAcxInTransaction, prepareStaffAcxMutation, withDurableMediaMaintenanceFence } from '../gateway/acxGuard.js';
+import {
+  executeStaffAcxInTransaction,
+  prepareStaffAcxMutation,
+  withDurableMediaMaintenanceFence,
+  withRecoveredMediaMaintenanceFence,
+} from '../gateway/acxGuard.js';
 import { GatewayError } from '../gateway/errors.js';
 import { assertOfficialEnvironmentRequest, authenticateGatewayCaller, authenticateOfficialGatewayClaimsOnly } from '../simulation/routes.js';
 import {
@@ -615,6 +621,147 @@ export function registerMediaRoutes(app: FastifyInstance, deps: MediaRoutesDeps)
               return { result: summary, auditSummary: { ...summary, failures: report.failures.length }, responseStatusForIdem: 200 };
             },
           })
+        );
+        if (txExec.idempotentReplay) {
+          return sendSl5Json(reply, 200, { ...txExec.cachedResponseSummary, idempotentReplay: true });
+        }
+        return sendSl5Json(reply, 200, { ok: true, ...txExec.result });
+      } finally {
+        reconcileRunning = false;
+      }
+    } catch (err) {
+      return mapSl5Error(err, reply, request);
+    }
+  });
+
+  // ------------------------------------------------------------------ Admin fence inspection & recovery (A01/A09)
+  app.get('/api/media/reconcile/fence', async (request, reply) => {
+    try {
+      const authCtx = await authenticateGatewayCaller(request, authService, config, { allowMustChangePassword: false });
+      assertOfficialEnvironmentRequest(request, authCtx);
+      if (authCtx.session.role !== 'ADMIN') {
+        throw new GatewayError('FORBIDDEN_ROLE', 403, 'Status penanda pemeliharaan media hanya untuk Admin.');
+      }
+      const status = await withVerifiedSessionDbContext(
+        pool,
+        authCtx.claimContext,
+        async (tx) => {
+          const res = await tx.query<{ status: Record<string, unknown> }>(
+            `SELECT public.rpc_get_media_maintenance_fence_status() AS status;`
+          );
+          return res.rows[0]?.status ?? { active: false, fence_id: null };
+        },
+        { requiredRoles: ['ADMIN'], statementTimeoutMs: 5_000 }
+      );
+      return sendSl5Json(reply, 200, { ok: true, ...status });
+    } catch (err) {
+      return mapSl5Error(err, reply, request);
+    }
+  });
+
+  app.post('/api/media/reconcile/recover', async (request, reply) => {
+    try {
+      const authCtx = await authenticateGatewayCaller(request, authService, config, { allowMustChangePassword: false });
+      assertOfficialEnvironmentRequest(request, authCtx);
+      if (authCtx.session.role !== 'ADMIN') {
+        throw new GatewayError('FORBIDDEN_ROLE', 403, 'Pemulihan penanda pemeliharaan media hanya untuk Admin.');
+      }
+      if (!store || !media) {
+        return storageDisabled(reply, request);
+      }
+      const b = (request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+        ? request.body
+        : {}) as Record<string, unknown>;
+      const expectedFenceId = typeof b.expected_fence_id === 'string' ? b.expected_fence_id.trim() : '';
+      const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+      const allowTakeover = b.takeover_revoked_session === true;
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(expectedFenceId)) {
+        throw new GatewayError('INPUT_INVALID', 400, 'ID penanda pemeliharaan (expected_fence_id) harus berupa UUID yang valid.');
+      }
+      if (reason.length < 10 || reason.length > 300) {
+        throw new GatewayError('INPUT_INVALID', 400, 'Alasan pemulihan penanda wajib diisi (10-300 karakter).');
+      }
+      if (reconcileRunning) {
+        throw new GatewayError('MEDIA_RECONCILE_IN_PROGRESS', 409, 'Rekonsiliasi media sedang berjalan.');
+      }
+      reconcileRunning = true;
+      try {
+        const guard = await prepareStaffAcxMutation({
+          request,
+          authCtx,
+          authService,
+          policy: {
+            actionName: 'MEDIA_RECONCILE_RECOVER',
+            requiresConfirmationForStaff: true,
+            requiresReauth: true,
+            blockedDuringActiveExam: true,
+            recordContinuityState: true,
+          },
+          canonicalPayload: {
+            scope: 'MEDIA_JOURNAL_RECOVER',
+            expected_fence_id: expectedFenceId.toLowerCase(),
+            takeover_revoked_session: allowTakeover,
+            reason,
+          },
+          targetId: expectedFenceId.toLowerCase(),
+          affectedCount: 1,
+          bodyConfirmFlag: b._confirm,
+          bodyReauthPassword: b._reauth_password,
+          bodyIdempotencyKey: b._idempotency_key,
+        });
+        await store.init();
+        const txExec = await withRecoveredMediaMaintenanceFence(
+          pool,
+          authCtx,
+          { expectedFenceId: expectedFenceId.toLowerCase(), reason, allowTakeover },
+          (recovery, verifyBudget) =>
+            executeStaffAcxInTransaction<Record<string, unknown>>({
+              pool,
+              authCtx,
+              guard,
+              targetResource: '/api/media/reconcile/recover',
+              requiredRoles: ['ADMIN'],
+              statementTimeoutMs: 30_000,
+              ...(recovery.activeFenceId ? { maintenanceFenceId: recovery.activeFenceId } : {}),
+              executeMutation: async (tx) => {
+                if (recovery.alreadyClear) {
+                  const summary: Record<string, unknown> = {
+                    recovered: false,
+                    alreadyClear: true,
+                    expectedFenceId: expectedFenceId.toLowerCase(),
+                    reasonLength: reason.length,
+                  };
+                  return { result: summary, auditSummary: summary, responseStatusForIdem: 200 };
+                }
+                const report = await reconcileMediaJournal(
+                  store,
+                  async (keys) => {
+                    const res = await tx.query<{ result: { items?: MediaRegistryFact[] } }>(
+                      `SELECT public.rpc_sl5_media_reconcile_lookup($1::text[]) AS result;`,
+                      [keys]
+                    );
+                    return res.rows[0]?.result?.items ?? [];
+                  },
+                  { sweepStaging: false, maxEntries: 25, beforeIntentMutation: verifyBudget }
+                );
+                const summary: Record<string, unknown> = {
+                  recovered: true,
+                  alreadyClear: false,
+                  mode: recovery.mode ?? null,
+                  previousFenceId: recovery.previousFenceId ?? expectedFenceId.toLowerCase(),
+                  activeFenceId: recovery.activeFenceId ?? null,
+                  previousActorUserId: recovery.previousActorUserId ?? null,
+                  previousActorSessionId: recovery.previousActorSessionId ?? null,
+                  ...report,
+                  failures: report.failures.slice(0, 50),
+                };
+                return {
+                  result: summary,
+                  auditSummary: { ...summary, reason, failures: report.failures.length },
+                  responseStatusForIdem: 200,
+                };
+              },
+            })
         );
         if (txExec.idempotentReplay) {
           return sendSl5Json(reply, 200, { ...txExec.cachedResponseSummary, idempotentReplay: true });

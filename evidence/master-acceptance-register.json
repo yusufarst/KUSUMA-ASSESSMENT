@@ -1,5 +1,10 @@
 {
   "lastVerified": "2026-12-06 WIB",
+  "previousVerifiedPublication": {
+    "commit": "6ae125fa9b0fc144e5bc591ffa7653a5e9d3afba",
+    "tree": "aad10f63bd35337be6f112f244eab7f2f3efd04b",
+    "manifestSha256": "4a6834a2c321827b56da29e1b386020ca84d74ca15500dc007ff86b10978c75e"
+  },
   "workstreams": [
     {
       "id": "A01",
@@ -115,7 +120,7 @@
       "buktiImplementasi": "Publikasi awal dan satu sinkronisasi rutin sudah berhasil. Pemeriksaan baca-saja mengonfirmasi HEAD main.",
       "kekurangan": "Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.",
       "ujiWajib": "Periksa target, konteks, rahasia, manifest, pohon Git, hasil remote dan keterbatasan alur CI.",
-      "hasilUji": "GitHub main terverifikasi pada 2079725b89ab8af9413f5cc0c14cf86997f3f427. Sebanyak 364 blob diperiksa terhadap manifest. Snapshot dan blob lolos dengan satu pengecualian yang telah diklasifikasi. Panduan dan hasil CI terpilih sudah dipublikasikan.",
+      "hasilUji": "Referensi publikasi terverifikasi sebelumnya (induk): 6ae125fa9b0fc144e5bc591ffa7653a5e9d3afba (364 blob, manifest 4a6834a2c321827b56da29e1b386020ca84d74ca15500dc007ff86b10978c75e). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.",
       "dependensi": [],
       "perbaikan": "Gunakan manifest tersendiri dengan SHA induk terpin. Proyeksikan ringkasan tanpa artefak privat.",
       "penghalang": "Gerbang publikasi harus diterapkan saat konten baru disiapkan.",

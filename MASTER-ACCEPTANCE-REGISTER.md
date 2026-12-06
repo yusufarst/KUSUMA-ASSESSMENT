@@ -50,7 +50,7 @@ Aksi berikutnya. Verifikasi status sumber dan batas akses pada pengujian lokal s
 
 ## A05 — Sinkronisasi GitHub publik tersanitasi
 
-GitHub main terverifikasi pada 2079725b89ab8af9413f5cc0c14cf86997f3f427. Sebanyak 364 blob diperiksa terhadap manifest. Snapshot dan blob lolos dengan satu pengecualian yang telah diklasifikasi. Panduan dan hasil CI terpilih sudah dipublikasikan.
+Referensi publikasi terverifikasi sebelumnya (induk): 6ae125fa9b0fc144e5bc591ffa7653a5e9d3afba (364 blob, manifest 4a6834a2c321827b56da29e1b386020ca84d74ca15500dc007ff86b10978c75e). HEAD aktual diverifikasi secara eksternal pada repositori publik setelah push.
 
 Sinkronisasi tetap diperlukan saat ada checkpoint berikut. Register publik telah disanitasi.
 
