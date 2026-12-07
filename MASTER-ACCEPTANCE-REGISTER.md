@@ -1,6 +1,6 @@
 # Penerimaan KUSUMA ASSESSMENT
 
-Penerapan produksi **NO-GO**. Kandidat penerus imutabel **MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7** (`b6a785131e8f3c51123036892a38cba348806fafdf8329979bdc0904b13a5bed`, mempertahankan L42P-R2 & RC4..RC6 utuh di disk) disegel lokal beserta CI PG16 run `47692767106` (`14/14`) dan perkakas remediated `SL10-RC7-R2` (`MAS-V4-SL10-RC7-R2-1000U-7200S`, bootstrap `0->44` sekali pakai, penolakan `L35_STAGING_LEGACY`, `20/20` Mixed + `4` StudentOnly + fail-loud cleanup, `acceptanceEligible=false`); penerapan produksi tetap NO-GO menunggu preflight baca-saja staging PS1 `SL10-RC7-R2`, staging A10, uji perangkat fisik A11, dan persetujuan pemilik.
+Penerapan produksi **NO-GO**. Kandidat penerus imutabel **MAS-V4-SL9-RELEASE-2026-12-06-L44P-KUSUMA-RC7** (`b6a785131e8f3c51123036892a38cba348806fafdf8329979bdc0904b13a5bed`, mempertahankan L42P-R2 & RC4..RC6 utuh di disk) tervalidasi bersama perkakas operasional **SL10-RC7-R3** (`MAS-V4-SL10-RC7-R3-1000U-7200S`, melestarikan 26/26 pin `SL10-RC7-R2`) serta lulus penuh CI PostgreSQL 16.16 Native run `47735218892` (`agy-rc7-r3-ci2`, Step 5, Step 6 `14/14`, Step 7 `R2 20/20 + 4`, Step 8 `uji-sl10-rc7-r3-pg16.mjs` PASS, `hostExecutionOccurred=false`, `acceptanceEligible=false`, `enduranceAccepted=false`); penerapan produksi tetap **NO-GO** menunggu provisioning & uji beban host staging A10 berizin, uji perangkat fisik A11, dan persetujuan pemilik.
 
 **Tiga indikator capaian workstream:**
 - Baseline historis pra-penangguhan A07 (RC4): **4/11 (36,4%)**
@@ -23,7 +23,7 @@ Penerapan produksi **NO-GO**. Kandidat penerus imutabel **MAS-V4-SL9-RELEASE-202
 
 ## A01 — Koordinasi pemeliharaan atomik lintas periode
 
-CI PostgreSQL 16.16 native run 47692767106 (agy-rc7-r2-ci4 commit c7a55c52dc0e69cd82c090b0ab2ef20480c95419) & run 47682936158 (agy-rc7-ci3) lulus penuh: Step 5 koordinasi, Step 6 14/14 integrasi PASS, Step 7 20/20 SL10-RC7-R2 (bootstrap 0->44 sekali pakai, tolak L35 UNSUPPORTED_LEDGER_35, L42/L44 compatibility, fail-loud cleanup) PASS; dilengkapi regresi unit backend 27/27 berkas (230/230 test, regresi-backend-unit-v17-rc7.log) dan baseline historis run 47665182423 & 47673304984.
+CI PostgreSQL 16.16 native run 47692767106 (agy-rc7-r2-ci4 commit c7a55c52dc0e69cd82c090b0ab2ef20480c95419) & run 47682936158 (agy-rc7-ci3) lulus penuh: Step 5 koordinasi, Step 6 14/14 integrasi PASS, Step 7 20/20 SL10-RC7-R2 (bootstrap 0->44 sekali pakai, tolak L35 UNSUPPORTED_LEDGER_35, L42/L44 compatibility, fail-loud cleanup) PASS; dilengkapi regresi unit backend 27/27 berkas (230/230 test, regresi-backend-unit-v17-rc7.log) dan baseline historis run 47665182423 & 47673304984. Dilengkapi CI PostgreSQL 16.16 native SL10-RC7-R3 run 47735218892 (commit e0f89cdd386f5df69fdfae3265bd9c4416d5d2e7): skrip Bash single-tx REPEATABLE READ READ ONLY, konsistensi snapshot antartabel + visibilitas pg_locks live, peer Unix socket + RLS, L42_PROD->L44_PROD upgrade, & pembatalan mid-run watchdog lulus; host sekolah tetap belum dieksekusi.
 
 Eksekusi pada host staging sekolah nyata dan konkurensi pekerja produksi sesungguhnya belum dijalankan.
 
@@ -35,7 +35,7 @@ Aksi berikutnya: Jalankan validasi A01 lintas pekerja dan pemulihan pada staging
 
 20 butir yang bergantung pada host staging nyata (Nginx/Brotli, ramp & endurance 1.000 pengguna / 7.200 detik SL10-RC7-R2 untuk kandidat RC7), CWV lapangan (PERF-34), dan perangkat fisik (PERF-35) masih terbuka.
 
-Aksi berikutnya: Eksekusi preflight baca-saja lalu profil beban SL10-RC7-R2 (1.000 pengguna / 7.200s) pada staging nyata (A10) dan perangkat fisik (A11) untuk RC7.
+Aksi berikutnya: Eksekusi `sl10-rc7-r3-provision.ps1 -Action Provision` lalu lanjutkan uji beban SL10-RC7-R3 pada staging nyata (A10) dan perangkat fisik (A11) untuk RC7.
 
 ## A03 — Penerimaan fitur empat peran
 
@@ -87,7 +87,7 @@ Aksi berikutnya: Jalankan preflight baca-saja staging SL10-RC7-R2 lalu fase prov
 
 ## A09 — PostgreSQL 16 native
 
-CI GitHub Actions run 47692767106 (agy-rc7-r2-ci4 commit c7a55c52dc0e69cd82c090b0ab2ef20480c95419, PG 16.16) lulus penuh Step 5, Step 6 (14/14 integrasi PASS), dan Step 7 (sl10-rc7-r2-session-core: reproduksi bug DB kosong MIGRATION_LEDGER_MISSING, bootstrap disetujui 0->44 + verifikasi digest exact, tolak L35_STAGING_LEGACY [mas_v4_sl2_dev & mas_v4_sl2_test] sebagai UNSUPPORTED_LEDGER_35 -> UNKNOWN tanpa mutasi, tolak 5 target + tabrakan DB tanpa DROP, cleanup fail-loud SL10_RC7_R2_CLEANUP_FAILED, 20/20 Mixed + 4 StudentOnly PASS, L42/L44 compatibility PASS), melengkapi run 47682936158 & baseline 47665182423/47673304984.
+CI GitHub Actions run 47692767106 (agy-rc7-r2-ci4 commit c7a55c52dc0e69cd82c090b0ab2ef20480c95419, PG 16.16) lulus penuh Step 5, Step 6 (14/14 integrasi PASS), dan Step 7 (sl10-rc7-r2-session-core: reproduksi bug DB kosong MIGRATION_LEDGER_MISSING, bootstrap disetujui 0->44 + verifikasi digest exact, tolak L35_STAGING_LEGACY [mas_v4_sl2_dev & mas_v4_sl2_test] sebagai UNSUPPORTED_LEDGER_35 -> UNKNOWN tanpa mutasi, tolak 5 target + tabrakan DB tanpa DROP, cleanup fail-loud SL10_RC7_R2_CLEANUP_FAILED, 20/20 Mixed + 4 StudentOnly PASS, L42/L44 compatibility PASS), melengkapi run 47682936158 & baseline 47665182423/47673304984. Ditambah verifikasi PG 16.16 native SL10-RC7-R3 run 47735218892 (`agy-rc7-r3-ci2`, `e0f89cdd386f5df69fdfae3265bd9c4416d5d2e7`): rekonsiliasi katalog langsung **23 kolom inti (5+8+2+2+3+3) + 4 kolom fence**, kueri single-tx `REPEATABLE READ READ ONLY`, auth `unix_peer`, penolakan `L35_STAGING_LEGACY` (`mas_v4_sl2_dev`/`test` tetap utuh), upgrade `L42_PROD->L44_PROD`, dan pembatalan watchdog mid-run lewat `runSl10Rc7R2SessionCore` PASS penuh (setelah `agy-rc7-r3-ci1` `47734339857` gagal penyiapan DB `0003p`).
 
 Mesin lokal Windows tidak memiliki biner PG16 dan probe spesifik host Linux nyata (/etc/os-release Ubuntu vs Rocky Linux & firewall) menunggu preflight serta staging A10.
 
@@ -95,11 +95,11 @@ Aksi berikutnya: Eksekusi upgrade 42->44 sintetis pada staging host sekolah beri
 
 ## A10 — Beban dan ketahanan representatif
 
-Lokal PASS: sl10-rc7-r2-pins.mjs --verify-all 26/26 (16 arsip + 10 perkakas), isolasi 8 permukaan/15 penolakan, host-session --self-test, Git Bash bash -n & driver --self-test (17 cek, nol mktemp, L35/L42/L44/malformed fail-closed), sl10-rc7-r2-preflight.ps1 -Action SelfTest (18 cek) & LocalCheck PASS. CI PG 16.16 native run 47692767106 (agy-rc7-r2-ci4 commit c7a55c52dc0e69cd82c090b0ab2ef20480c95419) LULUS PENUH: reproduksi DB kosong MIGRATION_LEDGER_MISSING, penolakan 5 target + tabrakan DB tanpa DROP, cleanup failure propagation SL10_RC7_R2_CLEANUP_FAILED, 20/20 Mixed (achievedUsers=18, achievedPeakInFlight=9, s18RecoveryTimeMs=252.6ms, 0 lostAnswers) + 4 StudentOnly melalui runSl10Rc7R2SessionCore nyata, penolakan L35_STAGING_LEGACY -> UNSUPPORTED_LEDGER_35 (mas_v4_sl2_dev/test tetap utuh), L42/L44 compatibility, malformed rejections, cleanupVerified=true; hostExecutionOccurred=false, acceptanceEligible=false, enduranceAccepted=false. Catatan jujur: ci1 (47691287453: env.ts cermin LF 0c411c19...), ci2 (47691989813: rotasi secret worker S18), dan ci3 (47692355152: revert lokal pra-commit) gagal sebelum ci4 lulus lengkap. Eksekusi host staging 1.000U/7.200s tetap BELUM DILAKUKAN.
+Lokal SL10-RC7-R3 PASS (19/19 Grup A/B/D/E/F/G, failed=0, `bukti-uji-lokal-sl10-rc7-r3.json`), pin R2 26/26 & R3 12/12 allMatched=true, Windows PowerShell PS 5.1 entrypoints (`preflight.ps1`, `provision.ps1`, `run.ps1`) + deterministic `tar.exe --format=ustar` + `Format-R3WinArg` + `Invoke-R3ProcessCapture` (`ProcessStartInfo`) lolos. CI GitHub Actions PG 16.16 native `agy-rc7-r3-ci2` run 47735218892 (`e0f89cdd386f5df69fdfae3265bd9c4416d5d2e7`) LULUS PENUH Steps 5, 6 (14/14), 7 (R2 20/20 + 4), dan Step 8 (`uji-sl10-rc7-r3-pg16.mjs`: 23+4 kolom PG16, single-tx snapshot, unix_peer, RLS, tolak L35, L42_PROD->L44_PROD upgrade, safety-lib PGID kill + canary, & mid-run safety abort lewat `runSl10Rc7R2SessionCore`), setelah jujur mencatat percobaan `agy-rc7-r3-ci1` (`47734339857`) gagal setup `0003p`. Melengkapi CI PG16 SL10-RC7-R2 run 47692767106. Eksekusi host staging nyata (`provision` dan beban 1.000U/7.200s) TETAP BELUM DILAKUKAN (`hostExecutionOccurred=false`, `acceptanceEligible=false`, `enduranceAccepted=false`, `NO-GO`).
 
 Belum ada eksekusi beban staging nyata kandidat RC7 pada host sekolah untuk Ramp100..Ramp1000, Mixed1000 (960/20/15/5), StudentOnly1000, dan endurance 7.200 detik (staging runner/kandidat server masih perlu fase provisioning terpisah sesudah preflight).
 
-Aksi berikutnya: Jalankan SATU langkah berikut oleh pemilik: preflight baca-saja PowerShell `scripts/ops/school-local/sl10/sl10-rc7-r2-preflight.ps1 -Action RemotePreflight -IncludeDbContinuity` terhadap kandidat imutabel RC7.
+Aksi berikutnya: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\ops\school-local\sl10\sl10-rc7-r3-provision.ps1 -Action Provision
 
 ## A11 — Perangkat fisik dan PWA terpasang
 
@@ -107,4 +107,4 @@ Aksi berikutnya: Jalankan SATU langkah berikut oleh pemilik: preflight baca-saja
 
 Skenario PWA terpasang dari ikon, rotasi layar fisik, jaringan Wi-Fi/seluler sekolah nyata, dan pembaca layar pada kandidat RC7 belum diverifikasi.
 
-Aksi berikutnya: Uji kandidat RC7 pada perangkat fisik Android/iOS dengan akun sintetis saat staging A10 dibuka.
+Aksi berikutnya: Uji kandidat RC7 pada perangkat fisik Android/iOS dengan akun sintetis setelah `sl10-rc7-r3-provision.ps1 -Action Provision` & staging A10 dibuka.
