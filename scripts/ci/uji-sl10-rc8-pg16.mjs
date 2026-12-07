@@ -243,7 +243,7 @@ try {
   // Catalog audit: 0017 helper + _sl10_* functions + internal trigger revocation
   const helperAudit = await mainCtx.boot.query(`
     SELECT p.proname, p.prosecdef, COALESCE(array_to_string(p.proconfig, ','), '') AS cfg,
-           has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AS pub_exec,
+           has_function_privilege('public', p.oid, 'EXECUTE') AS pub_exec,
            has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec,
            has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec
     FROM pg_proc p
@@ -323,7 +323,7 @@ try {
   ]);
   const prodCtx = await bootstrapDatabase(portProd, 'mas_v4_prod', PRODUCTION_MIGRATION_MANIFEST, 48);
   const prodIdent = (await prodCtx.boot.query('SELECT environment_class, database_name, allow_synthetic_fixtures FROM mas_meta.environment_identity WHERE singleton_id = 1;')).rows[0];
-  assert.equal(prodIdent.environment_class, 'PRODUCTION');
+  assert.equal(prodIdent.environment_class, 'MAS_V4_PRODUCTION');
   assert.equal(prodIdent.database_name, 'mas_v4_prod');
   assert.equal(prodIdent.allow_synthetic_fixtures, false);
   await closeDb(prodCtx.migrator);
@@ -717,6 +717,8 @@ try {
     p_sesi_id: SESI, p_paket_id: PKG_OFF, p_session_token: SESI_TOK, p_continuity_nonce: n2b,
   });
   assert.equal(s2Restart.json().reset_count, 1);
+  const resetAt2 = s2Restart.json().answer_reset_at;
+  assert.ok(resetAt2);
 
   const staleResetSave = await rpc(tokS2, 'rpc_save_answer_batch', {
     p_attempt_id: att2,
@@ -733,6 +735,7 @@ try {
     p_attempt_id: att2,
     p_answers: [{ id_soal: 'Q-PG1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' }],
     p_expected_reset_count: 1,
+    p_expected_answer_reset_at: resetAt2,
     p_continuity_nonce: n2b,
   });
   assert.equal(okS2.json().saved, true);
@@ -742,7 +745,7 @@ try {
   let lastIncId = null;
   for (let strike = 1; strike <= 4; strike += 1) {
     const rep = await rpc(tokS2, 'rpc_report_violation_pending', {
-      p_attempt_id: att2, p_reason: 'FOCUS_LOST', p_event_uuid: randomUUID(), p_expected_reset_count: 1, p_continuity_nonce: n2b,
+      p_attempt_id: att2, p_reason: 'FOCUS_LOST', p_event_uuid: randomUUID(), p_expected_reset_count: 1, p_expected_answer_reset_at: resetAt2, p_continuity_nonce: n2b,
     });
     const incId = rep.json().incident_id;
     lastIncId = incId;
@@ -763,6 +766,7 @@ try {
       p_incident_id: incId,
       p_final_answers: [{ id_soal: 'Q-PG2', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 1 }],
       p_expected_reset_count: 1,
+      p_expected_answer_reset_at: resetAt2,
       p_continuity_nonce: n2b,
     });
     assert.equal(fin.json().merged_answers, 0);
@@ -780,6 +784,7 @@ try {
           p_attempt_id: att2,
           p_answers: [{ id_soal: 'Q-PG2', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 1 }],
           p_expected_reset_count: 1,
+          p_expected_answer_reset_at: resetAt2,
           p_continuity_nonce: n2b,
         });
         assert.equal(blkSave.json().saved, false);
@@ -787,12 +792,12 @@ try {
         logForReviewId = (await migrator.query('SELECT id FROM public.violation_logs WHERE attempt_id=$1 ORDER BY created_at DESC LIMIT 1;', [att2])).rows[0]?.id;
       }
       const unl = await staffMutate(tokP1, 'rpc_sl6_issue_exam_unlock', {
-        p_attempt_id: att2, p_purpose: 'VIOLATION', p_ttl_seconds: 90, p_reason_code: 'VERIFIED_ENVIRONMENT', p_reason_note: 'Dicek pengawas ruang',
+        p_attempt_id: att2, p_purpose: 'VIOLATION', p_ttl_seconds: 90, p_reason_code: 'PROCTOR_INSPECTION_CLEARED', p_reason_note: 'Dicek pengawas ruang',
       });
       assert.equal(unl.statusCode, 200);
       const tokenCode = unl.json().token_code;
       const red = await rpc(tokS2, 'rpc_redeem_proctor_token', {
-        p_attempt_id: att2, p_token_code: tokenCode,
+        p_attempt_id: att2, p_token_code: tokenCode, p_new_continuity_nonce: n2b,
       });
       assert.equal(red.statusCode, 200);
       assert.equal(red.json().redeemed, true);
@@ -868,9 +873,7 @@ try {
   } finally {
     await closeDb(rtConn);
   }
-  await assert.rejects(migrator.query('DELETE FROM public.exam_flag_reviews;'), /APPEND_ONLY/i);
-
-  // #086 non-destructive flag review reversal preserves violation_logs & exam_answers
+  // #086 non-destructive flag review reversal preserves violation_logs & exam_answers + append-only delete/truncate block (#057)
   const vCountBefore = (await migrator.query('SELECT count(*)::int AS c FROM public.violation_logs WHERE attempt_id=$1;', [att2])).rows[0].c;
   const revRes = await staffMutate(tokP1, 'rpc_staff_record_flag_review', {
     p_attempt_id: att2,
@@ -884,6 +887,8 @@ try {
   assert.equal(revRes.json().recorded, true);
   const vCountAfter = (await migrator.query('SELECT count(*)::int AS c FROM public.violation_logs WHERE attempt_id=$1;', [att2])).rows[0].c;
   assert.equal(vCountAfter, vCountBefore);
+  await assert.rejects(migrator.query('DELETE FROM public.exam_flag_reviews;'), /APPEND_ONLY/i);
+  await assert.rejects(migrator.query('TRUNCATE public.exam_flag_reviews;'), /APPEND_ONLY/i);
 
   // #082 BAP lock + addendum
   const bapFin = await staffMutate(tokP1, 'rpc_upsert_room_minutes', {
