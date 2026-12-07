@@ -1,9 +1,7 @@
-# Pembaruan CI Cermin Publik KUSUMA ASSESSMENT (`SL10-RC8` — `agy-rc8-ci5`)
+# Pembaruan CI Cermin Publik KUSUMA ASSESSMENT (`SL10-RC8` — `agy-rc8-ci6`)
 
-Perbaikan terarah pada **migrasi `0026`**, **migrasi `0028`**, **`migrationManifest.ts`**, dan skrip uji **`scripts/ci/uji-sl10-rc8-pg16.mjs`** pasca-verifikasi **GitHub Actions PG16 Run `47797139718` (`agy-rc8-ci4`)**:
+Perbaikan terarah 1 alias SQL pada **migrasi `0028`** (`canonical_items`) dan pembaruan **`migrationManifest.ts`** (`seqNo 48`) pasca-verifikasi **GitHub Actions PG16 Run `47800326679` (`agy-rc8-ci5`)**:
 
-- **Status Step 4–6 & `R01..R02` pada `47797139718`:** Build backend TypeScript (`Step 4`), ledger 48 & media/backup (`Step 5`), `14/14` integrasi backend PG16 (`Step 6`), serta `R01` & `R02` seluruhnya **LULUS**.
-- **Perbaikan Akar Masalah `R03` (`0026` & `migrationManifest.ts`):** Memperbaiki `public.rpc_staff_verify_submission_receipt(TEXT)` agar membaca `SELECT * INTO v_scope FROM public._l41_can_view_subject_analytics(v_res.paket_id, v_res.mapel)` dan mengecek `COALESCE(v_scope.allowed, FALSE)` (menghindari kesalahan tipe `42804: argument of NOT must be type boolean, not type record` yang menghasilkan HTTP `500`), serta memperbarui hash & ukuran `seqNo 46` (`0026`) pada manifes migrasi.
-- **Perbaikan Preventif `R05` (`0028` & `migrationManifest.ts`):** Memperbaiki cabang fallback `canonical_items` pada `public.rpc_staff_get_post_exam_review_analytics` agar menghitung `sc.o_status` melalui `_sl5_score_item(...)` bukan `'UNKNOWN'::text` untuk item tanpa `exam_result_item_evidence`, serta memperbarui hash & ukuran `seqNo 48` (`0028`) pada manifes migrasi.
-- **Pembaruan Uji `uji-sl10-rc8-pg16.mjs`:** Menambahkan cakupan uji `GURU` (`200` / `403`) pada verifikasi tanda terima (`R03`), melengkapi paket analitik `PKG_AN` menjadi 5 butir (`QA-1..QA-5`) dengan distraktor salah bersama berfrekuensi rendah pada `R05`, pesan diagnostik kode status/body pada asersi `R03..R06`, serta pembersihan stream SSE pada `R06`.
-- Seluruh 430 berkas lainnya tetap identik byte-per-byte dari `agy-rc8-ci4`; status produksi tetap **`NO-GO`**.
+- **Status Step 4–6 & `R01..R04` pada `47800326679`:** Build backend TypeScript (`Step 4`), ledger 48 & media/backup (`Step 5`), `14/14` integrasi backend PG16 (`Step 6`), serta seluruh suite `R01`, `R02`, `R03` (termasuk cakupan `GURU` MTK/BIO), dan `R04` (`suitesPassed: 4`) seluruhnya **LULUS**.
+- **Perbaikan `agy-rc8-ci6` (`0028` & `migrationManifest.ts`):** Mengubah alias korelasi `CROSS JOIN LATERAL public._sl5_score_item(...) AS sc` -> `AS sct` (`sct.o_status`) agar tidak bertabrakan dengan alias `FROM sim_cohort sc` (`SQLSTATE 42712`) pada cabang `v_sample_size >= 5` di `R05`.
+- Seluruh 432 berkas lainnya tetap identik byte-per-byte dari `agy-rc8-ci5`; status produksi tetap **`NO-GO`**.

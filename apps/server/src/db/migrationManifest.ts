@@ -531,8 +531,8 @@ export const APPROVED_MIGRATION_MANIFEST: readonly ApprovedMigrationEntry[] = Ob
     relativePath: 'apps/server/db/standalone-migrations/0028_sl10_wp09_post_exam_review_analytics_and_forensics.sql',
     sourceCategory: 'STANDALONE_POST_HARDENING',
     executionRole: 'mas_migrator',
-    byteSize: 46566,
-    sha256: '56246278928dab5af8c099032a3d827ef54586e3bec9ee94c30ea66878784d24',
+    byteSize: 46568,
+    sha256: '88603fee36dbe1394e82f9d1b72a6d48d819b12bacd56e9f1283c7ebd4863bb0',
     approvalClassification: 'APPROVED_STANDALONE',
   },
 ]);
