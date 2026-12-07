@@ -346,7 +346,7 @@ r3_write_safety_state_atomic() {
 
 r3_pgid_alive_count() {
   local pgid="$1"
-  ps -eo pid=,pgid= 2>/dev/null | awk -v g="$pgid" '$2==g {c++} END{print c+0}'
+  ps -eo pid=,pgid=,stat= 2>/dev/null | awk -v g="$pgid" '$2==g && substr($3,1,1)!="Z" {c++} END{print c+0}'
 }
 
 r3_terminate_process_group_verified() {

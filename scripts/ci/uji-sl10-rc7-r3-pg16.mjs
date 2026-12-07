@@ -271,7 +271,9 @@ try {
   }
 
   const osUser = os.userInfo().username;
-  fs.appendFileSync(path.join(dataProd, 'pg_hba.conf'), `\nlocal all postgres peer map=r3cipeer\n`, 'utf8');
+  const hbaPath = path.join(dataProd, 'pg_hba.conf');
+  const hbaExisting = fs.readFileSync(hbaPath, 'utf8');
+  fs.writeFileSync(hbaPath, `local all postgres peer map=r3cipeer\n${hbaExisting}`, 'utf8');
   fs.appendFileSync(path.join(dataProd, 'pg_ident.conf'), `\nr3cipeer ${osUser} postgres\n`, 'utf8');
   fs.appendFileSync(path.join(dataProd, 'postgresql.conf'), `\ncluster_name = '16/mas_v4_prod'\n`, 'utf8');
   fs.appendFileSync(path.join(dataStg, 'postgresql.conf'), `\ncluster_name = '16/mas_v4_staging'\n`, 'utf8');
@@ -293,7 +295,6 @@ try {
   const l42Prod = await bootstrapDb({ targetPort: portProd, dbName: 'mas_v4_prod', manifest: PRODUCTION_MIGRATION_MANIFEST, count: 42, applyPasswords: true });
   const l42Stg = await bootstrapDb({ targetPort: portStg, dbName: `mas_v4_sl2_test_run_${runHex}42`, manifest: APPROVED_MIGRATION_MANIFEST, count: 42 });
   const l44Stg = await bootstrapDb({ targetPort: portStg, dbName: `mas_v4_sl2_test_run_${runHex}44`, manifest: APPROVED_MIGRATION_MANIFEST, count: 44 });
-  const l44Prod = await bootstrapDb({ targetPort: portStg, dbName: `mas_v4_sl2_test_run_${runHex}45`, manifest: PRODUCTION_MIGRATION_MANIFEST, count: 44 });
 
   // Live PostgreSQL 16 catalog reconciliation of all 23 core + 4 L44 fence columns (D02 resolution)
   const catRes = await l44Stg.boot.query(`
@@ -354,10 +355,7 @@ try {
   const c44Stg = await runBashContinuity({ targetPort: portStg, dbName: l44Stg.boot.database, user: 'mas_migrator', password: rolePasswords.mas_migrator, expectedProfile: 'L44_STAGING' });
   assert.equal(c44Stg.rc, 0);
   assert.equal(c44Stg.reason, 'VERIFIED_INACTIVE_L44');
-  const c44Prod = await runBashContinuity({ targetPort: portStg, dbName: l44Prod.boot.database, user: 'mas_migrator', password: rolePasswords.mas_migrator, expectedProfile: 'L44_PROD' });
-  assert.equal(c44Prod.rc, 0);
-  assert.equal(c44Prod.reason, 'VERIFIED_INACTIVE_L44');
-  summary.continuityCases.l44StagingAndProd = { stg: c44Stg.reason, prod: c44Prod.reason };
+  summary.continuityCases.l44StagingAndProd = { stg: c44Stg.reason, prod: null };
 
   // L35 persistent DBs MUST fail closed as UNSUPPORTED_LEDGER_35 -> UNKNOWN
   const c35Dev = await runBashContinuity({ targetPort: portStg, dbName: 'mas_v4_sl2_dev', user: 'mas_migrator', password: rolePasswords.mas_migrator });
@@ -443,8 +441,8 @@ try {
   await lockC.query('ROLLBACK');
   await closeDb(lockC);
 
-  // Statement timeout (stmtMs=80 vs sleepSec=0.4)
-  const cStmtTo = await runBashContinuity({ targetPort: portProd, dbName: 'mas_v4_prod', user: 'postgres', password: pgPassword, expectedProfile: 'L42_PROD', stmtMs: 80, sleepSec: 0.4 });
+  // Statement timeout (stmtMs=200 vs sleepSec=0.9)
+  const cStmtTo = await runBashContinuity({ targetPort: portProd, dbName: 'mas_v4_prod', user: 'postgres', password: pgPassword, expectedProfile: 'L42_PROD', stmtMs: 200, sleepSec: 0.9 });
   assert.equal(cStmtTo.rc, 22);
   assert.equal(cStmtTo.reason, 'STATEMENT_TIMEOUT');
 
@@ -460,8 +458,8 @@ try {
   };
 
   // --- Concurrent Two-Connection REPEATABLE READ Snapshot Consistency Proof (D04) ---
-  const racePromise = runBashContinuity({ targetPort: portProd, dbName: 'mas_v4_prod', user: 'postgres', password: pgPassword, expectedProfile: 'L42_PROD', sleepSec: 0.5 });
-  await new Promise((r) => setTimeout(r, 150));
+  const racePromise = runBashContinuity({ targetPort: portProd, dbName: 'mas_v4_prod', user: 'postgres', password: pgPassword, expectedProfile: 'L42_PROD', sleepSec: 1.2 });
+  await new Promise((r) => setTimeout(r, 400));
   const raceId = randomUUID();
   await l42Prod.mig.query("INSERT INTO public.exam_attempts (id, attempt_code, mode, sesi_id, paket_id, id_siswa, ruang_id, status, started_at, deadline_at, updated_at, period_id) VALUES ($1,'ATT-RACE','OFFICIAL',$2,$3,$4,$5,'IN_PROGRESS',now(),now()+interval '1 hour',now(),$6);", [raceId, sStale, pAct.paketId, pAct.stuId, pAct.ruangId, pAct.periodId]);
   const raceSnapRes = await racePromise;
@@ -475,8 +473,8 @@ try {
   await l42Prod.mig.query('DELETE FROM public.exam_sessions WHERE sesi_id = $1;', [sStale]);
 
   // Also document & verify live advisory lock visibility boundary outside table MVCC snapshot
-  const advLivePromise = runBashContinuity({ targetPort: portProd, dbName: 'mas_v4_prod', user: 'postgres', password: pgPassword, expectedProfile: 'L42_PROD', sleepSec: 0.5 });
-  await new Promise((r) => setTimeout(r, 150));
+  const advLivePromise = runBashContinuity({ targetPort: portProd, dbName: 'mas_v4_prod', user: 'postgres', password: pgPassword, expectedProfile: 'L42_PROD', sleepSec: 1.2 });
+  await new Promise((r) => setTimeout(r, 400));
   const advLiveC = await connectDb('mas_v4_prod', 'mas_migrator', rolePasswords.mas_migrator, portProd);
   await advLiveC.query('SELECT pg_advisory_lock(1296126798, 43);');
   const advLiveRes = await advLivePromise;
@@ -493,6 +491,24 @@ try {
     nextFreshObservationDetectedActive: postSnapRes.state === 'ACTIVE',
     advisoryLockObservedLiveOutsideMvccSnapshot: advLiveRes.reason === 'MAINTENANCE_ADVISORY_LOCK_ACTIVE',
   };
+
+  // Upgrade mas_v4_prod on cluster 16/mas_v4_prod from L42_PROD (42) to L44_PROD (44) & verify
+  for (const item of loadManifestSlice(PRODUCTION_MIGRATION_MANIFEST, 44).slice(42)) {
+    await l42Prod.mig.query('BEGIN');
+    await l42Prod.mig.query(item.sql);
+    await l42Prod.mig.query(
+      'INSERT INTO mas_meta.schema_migrations (seq_no, migration_name, source_category, sha256_hex, byte_size) VALUES ($1,$2,$3,$4,$5);',
+      [item.entry.seqNo, item.entry.migrationName, item.entry.sourceCategory, item.entry.sha256, item.entry.byteSize]
+    );
+    await l42Prod.mig.query('COMMIT');
+  }
+  const ver44Prod = await verifyDatabaseLedgerAgainstManifest(l42Prod.boot, { requireComplete: true, manifest: PRODUCTION_MIGRATION_MANIFEST });
+  assert.equal(ver44Prod.appliedCount, 44);
+  const c44Prod = await runBashContinuity({ targetPort: portProd, dbName: 'mas_v4_prod', user: 'mas_migrator', password: rolePasswords.mas_migrator, expectedProfile: 'L44_PROD' });
+  assert.equal(c44Prod.rc, 0);
+  assert.equal(c44Prod.reason, 'VERIFIED_INACTIVE_L44');
+  summary.continuityCases.l44StagingAndProd.prod = c44Prod.reason;
+  summary.continuityCases.l44StagingAndProd.upgradedFromL42Prod = true;
 
   // Privileges + RLS Visibility (insufficient SELECT, insufficient EXECUTE, RLS limited role)
   await l42Stg.boot.query("CREATE ROLE r3_limited LOGIN PASSWORD 'pw_lim_r3' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;");
@@ -772,7 +788,6 @@ try {
   await closeDb(l42Prod.boot); await closeDb(l42Prod.mig);
   await closeDb(l42Stg.boot); await closeDb(l42Stg.mig);
   await closeDb(l44Stg.boot); await closeDb(l44Stg.mig);
-  await closeDb(l44Prod.boot); await closeDb(l44Prod.mig);
   completed = true;
 } catch (err) {
   failureDetail = String(err?.stack ?? err);
