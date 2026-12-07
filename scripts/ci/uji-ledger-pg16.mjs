@@ -203,8 +203,21 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
      VALUES ($1,'SOAL-SINTETIS','{"selected":"A"}','A',7)`, [attemptId]
   );
   const fixtureRows = async () => ({
-    attempt: await record(bootstrap, 'SELECT * FROM public.exam_attempts WHERE id=$1', [attemptId]),
-    answer: await record(bootstrap, 'SELECT * FROM public.exam_answers WHERE attempt_id=$1', [attemptId]),
+    attempt: await record(
+      bootstrap,
+      `SELECT id, attempt_code, mode, sesi_id, paket_id, id_siswa, ruang_id, period_id,
+              first_login_at, started_at, deadline_at, submitted_at, question_seed,
+              continuity_nonce, reset_count, answer_reset_at, status, created_at, updated_at
+       FROM public.exam_attempts WHERE id=$1`,
+      [attemptId]
+    ),
+    answer: await record(
+      bootstrap,
+      `SELECT attempt_id, id_soal, answer_json, legacy_answer, is_doubt, revision,
+              source, created_at, updated_at
+       FROM public.exam_answers WHERE attempt_id=$1`,
+      [attemptId]
+    ),
   });
   const before = await fixtureRows();
   assert.equal(before.answer.revision, 7);
