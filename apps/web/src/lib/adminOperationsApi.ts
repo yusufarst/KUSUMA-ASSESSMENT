@@ -503,12 +503,16 @@ export async function fetchParticipantAuditTrail(
 
 export async function adminIssueParticipantToken(
   accessToken: string,
-  args: { attemptId: string; purpose: 'REENTRY' | 'VIOLATION' }
+  args: { attemptId: string; purpose: 'REENTRY' | 'VIOLATION'; reasonCode?: string | null; reasonNote?: string | null }
 ): Promise<IssueProctorTokenRpcResponse> {
+  const cleanCode = args.reasonCode?.trim();
+  const cleanNote = args.reasonNote?.trim();
   return callInsforgeRpc<IssueProctorTokenRpcResponse>('rpc_issue_proctor_token', accessToken, {
     p_attempt_id: args.attemptId,
     p_purpose: args.purpose,
     p_ttl_minutes: 10,
+    ...(cleanCode ? { p_reason_code: cleanCode } : {}),
+    ...(cleanNote ? { p_reason_note: cleanNote } : {}),
   });
 }
 

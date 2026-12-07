@@ -403,6 +403,8 @@ describe('Workstreams B, D, E, F — Persistent Auth Refresh, Sidebar IA, 1-Clic
     // Restore snapshot for offline reload test in RepresentativeExamPage
     await saveCachedAttemptQuestions({
       attemptId,
+      idSiswa: 'SIS-01',
+      userId: 'uid-siswa',
       paketId: 'PKT-1',
       resetCount: 0,
       answerResetAt: null,

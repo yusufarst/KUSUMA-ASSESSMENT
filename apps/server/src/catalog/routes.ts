@@ -14,6 +14,19 @@ import { SL5_JSON_SECURITY_HEADERS } from '../sl5/http.js';
 
 export const ADMIN_CATALOG_PACKAGES_PATH = '/api/admin/catalog/packages';
 export const ADMIN_CATALOG_QUESTIONS_PATH = '/api/admin/catalog/questions';
+export const ADMIN_CATALOG_EXPORT_INTENT_PATH = '/api/admin/catalog/packages/:paketId/export-intent';
+
+const EXPORT_QUOTA_LIMIT = 20;
+const EXPORT_QUOTA_WINDOW_MS = 15 * 60 * 1000;
+const EXPORT_QUOTA_MAX_ENTRIES = 1000;
+
+const ExportIntentBodySchema = z
+  .object({
+    format: z.enum(['CSV', 'JSON', 'XLSX', 'PRINT', 'PDF']).optional().default('CSV'),
+    itemCount: z.coerce.number().int().min(0).max(50_000).optional().default(0),
+    reason: z.string().trim().max(300).optional().default(''),
+  })
+  .strict();
 
 export interface AdminCatalogRoutesDeps {
   readonly config: ServerConfig;
@@ -79,7 +92,7 @@ async function authenticateCatalogCaller(
   request: FastifyRequest,
   authService: AuthService,
   config: ServerConfig
-): Promise<{ claimContext: AuthenticatedContext['claimContext']; role: 'ADMIN' | 'GURU' }> {
+): Promise<{ claimContext: AuthenticatedContext['claimContext']; role: 'ADMIN' | 'GURU'; userId: string }> {
   const claimOnly = authenticateOfficialGatewayClaimsOnly(request, authService, config);
   if (claimOnly) {
     const role = claimOnly.claims.app_role;
@@ -90,7 +103,7 @@ async function authenticateCatalogCaller(
         `Peran ${role} tidak memiliki akses ke katalog paket dan bank soal.`
       );
     }
-    return { claimContext: claimOnly.claimContext, role };
+    return { claimContext: claimOnly.claimContext, role, userId: claimOnly.claims.sub };
   }
 
   const callerCtx = await authenticateGatewayCaller(request, authService, config, {
@@ -106,7 +119,34 @@ async function authenticateCatalogCaller(
       `Peran ${role} tidak memiliki akses ke katalog paket dan bank soal.`
     );
   }
-  return { claimContext: callerCtx.claimContext, role };
+  return { claimContext: callerCtx.claimContext, role, userId: callerCtx.session.userId };
+}
+
+async function recordBestEffortQbankAudit(
+  tx: { query: (sql: string, values?: unknown[]) => Promise<unknown> },
+  args: {
+    paketId: string;
+    mapel: string | null;
+    actionType: 'SENSITIVE_READ' | 'BULK_EXPORT';
+    itemCount: number;
+    summary: string;
+  }
+): Promise<void> {
+  try {
+    await tx.query('SAVEPOINT sl10_qbank_audit');
+    await tx.query(
+      `SELECT public._sl10_record_qbank_access_audit($1::text, $2::text, $3::text, $4::int, $5::text);`,
+      [args.paketId, args.mapel, args.actionType, args.itemCount, args.summary]
+    );
+    await tx.query('RELEASE SAVEPOINT sl10_qbank_audit');
+  } catch {
+    try {
+      await tx.query('ROLLBACK TO SAVEPOINT sl10_qbank_audit');
+      await tx.query('RELEASE SAVEPOINT sl10_qbank_audit');
+    } catch {
+      // Ignore best-effort rollback failure on minimal unit-test mock pools
+    }
+  }
 }
 
 function sendSecureCatalogJson(
@@ -122,6 +162,42 @@ function sendSecureCatalogJson(
 
 export function registerAdminCatalogRoutes(app: FastifyInstance, deps: AdminCatalogRoutesDeps): void {
   const { config, pool, authService } = deps;
+  const exportQuotaByActor = new Map<string, number[]>();
+
+  function consumeExportQuota(
+    actorKey: string,
+    nowMs: number
+  ): { allowed: true; remainingQuota: number } | { allowed: false; remainingQuota: 0; retryAfterSec: number } {
+    const cutoff = nowMs - EXPORT_QUOTA_WINDOW_MS;
+    const prev = exportQuotaByActor.get(actorKey) ?? [];
+    const active = prev.filter((ts) => ts > cutoff);
+    if (active.length === 0) {
+      exportQuotaByActor.delete(actorKey);
+    }
+    if (active.length >= EXPORT_QUOTA_LIMIT) {
+      exportQuotaByActor.set(actorKey, active);
+      const oldest = active[0] ?? nowMs;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + EXPORT_QUOTA_WINDOW_MS - nowMs) / 1000));
+      return { allowed: false, remainingQuota: 0, retryAfterSec };
+    }
+    if (!exportQuotaByActor.has(actorKey) && exportQuotaByActor.size >= EXPORT_QUOTA_MAX_ENTRIES) {
+      for (const [k, stamps] of exportQuotaByActor) {
+        if (!stamps.some((ts) => ts > cutoff)) {
+          exportQuotaByActor.delete(k);
+        }
+      }
+      if (exportQuotaByActor.size >= EXPORT_QUOTA_MAX_ENTRIES) {
+        const oldestKey = exportQuotaByActor.keys().next().value;
+        if (oldestKey !== undefined) {
+          exportQuotaByActor.delete(oldestKey);
+        }
+      }
+    }
+    const next = [...active, nowMs];
+    exportQuotaByActor.delete(actorKey);
+    exportQuotaByActor.set(actorKey, next);
+    return { allowed: true, remainingQuota: EXPORT_QUOTA_LIMIT - next.length };
+  }
 
   app.get(ADMIN_CATALOG_PACKAGES_PATH, async (request, reply) => {
     try {
@@ -378,30 +454,54 @@ export function registerAdminCatalogRoutes(app: FastifyInstance, deps: AdminCata
         pool,
         caller.claimContext,
         async (tx) => {
-          const summaryRes = await tx.query<{
+          const limitIdx = filterParams.length + 1;
+          const offsetIdx = filterParams.length + 2;
+          const combinedRes = await tx.query<{
             total_in_package: number;
             active_question_count: number;
             inactive_question_count: number;
             max_urutan: number;
             filtered_total: number;
+            rows_json: Record<string, unknown>[];
           }>(
-            `SELECT count(*)::int AS total_in_package, count(*) FILTER (WHERE q.status = 'AKTIF')::int AS active_question_count, count(*) FILTER (WHERE q.status <> 'AKTIF')::int AS inactive_question_count, COALESCE(max(q.urutan), 0)::int AS max_urutan, count(*) FILTER (WHERE ${filteredPred})::int AS filtered_total FROM public.rpc_admin_list_questions($1::text) q;`,
-            filterParams
+            `WITH base AS MATERIALIZED (
+              SELECT q.id, q.package_id, q.paket_id, q.id_soal, q.urutan, q.jenis_soal, q.pertanyaan_html, q.opsi_a, q.opsi_b, q.opsi_c, q.opsi_d, q.opsi_e, q.kunci_jawaban, q.media_keys, q.poin, q.status, q.pembahasan, q.created_at, q.updated_at
+              FROM public.rpc_admin_list_questions($1::text) q
+            ),
+            summary AS (
+              SELECT
+                count(*)::int AS total_in_package,
+                count(*) FILTER (WHERE q.status = 'AKTIF')::int AS active_question_count,
+                count(*) FILTER (WHERE q.status <> 'AKTIF')::int AS inactive_question_count,
+                COALESCE(max(q.urutan), 0)::int AS max_urutan,
+                count(*) FILTER (WHERE ${filteredPred})::int AS filtered_total
+              FROM base q
+            ),
+            paged AS (
+              SELECT q.id, q.package_id, q.paket_id, q.id_soal, q.urutan, q.jenis_soal, q.pertanyaan_html, q.opsi_a, q.opsi_b, q.opsi_c, q.opsi_d, q.opsi_e, q.kunci_jawaban, q.media_keys, q.poin, q.status, q.pembahasan, q.created_at, q.updated_at
+              FROM base q
+              ${filteredWhere}
+              ${orderBySql}
+              LIMIT $${limitIdx}::int OFFSET $${offsetIdx}::int
+            )
+            SELECT
+              summary.total_in_package,
+              summary.active_question_count,
+              summary.inactive_question_count,
+              summary.max_urutan,
+              summary.filtered_total,
+              COALESCE((SELECT jsonb_agg(row_to_json(q) ${orderBySql}) FROM paged q), '[]'::jsonb) AS rows_json
+            FROM summary;`,
+            [...filterParams, query.pageSize, offset]
           );
-          const sRow = summaryRes.rows[0];
+          const sRow = combinedRes.rows[0];
           const totalInPackage = Number(sRow?.total_in_package) || 0;
           const activeQuestionCount = Number(sRow?.active_question_count) || 0;
           const inactiveQuestionCount = Number(sRow?.inactive_question_count) || 0;
           const maxUrutan = Number(sRow?.max_urutan) || 0;
           const totalCount = Number(sRow?.filtered_total) || 0;
           const totalPages = Math.max(1, Math.ceil(totalCount / query.pageSize));
-
-          const limitIdx = filterParams.length + 1;
-          const offsetIdx = filterParams.length + 2;
-          const rowsRes = await tx.query<Record<string, unknown>>(
-            `SELECT q.id, q.package_id, q.paket_id, q.id_soal, q.urutan, q.jenis_soal, q.pertanyaan_html, q.opsi_a, q.opsi_b, q.opsi_c, q.opsi_d, q.opsi_e, q.kunci_jawaban, q.media_keys, q.poin, q.status, q.pembahasan, q.created_at, q.updated_at FROM public.rpc_admin_list_questions($1::text) q ${filteredWhere} ${orderBySql} LIMIT $${limitIdx}::int OFFSET $${offsetIdx}::int;`,
-            [...filterParams, query.pageSize, offset]
-          );
+          const rawRows = Array.isArray(sRow?.rows_json) ? sRow.rows_json : [];
           const periodArchivedClause = caller.role === 'ADMIN' ? ' AND qp.archived_at IS NULL' : '';
           const pkgRes = await tx.query<{
             id: string;
@@ -433,7 +533,7 @@ export function registerAdminCatalogRoutes(app: FastifyInstance, deps: AdminCata
             [[cleanPaket]]
           );
 
-          const rows = rowsRes.rows.map((q) => ({
+          const rows = rawRows.map((q) => ({
             ...q,
             poin: Number(q.poin) || 1,
             media_keys: Array.isArray(q.media_keys) ? q.media_keys : [],
@@ -442,6 +542,13 @@ export function registerAdminCatalogRoutes(app: FastifyInstance, deps: AdminCata
           const activeAttemptCount = Number(attRow?.active_attempt_count) || 0;
           const totalAttemptCount = Number(attRow?.total_attempt_count) || 0;
           const rawMeta = pkgRes.rows[0];
+          await recordBestEffortQbankAudit(tx, {
+            paketId: cleanPaket,
+            mapel: rawMeta?.mapel ?? null,
+            actionType: 'SENSITIVE_READ',
+            itemCount: rows.length,
+            summary: `GET catalog questions page=${query.page} size=${query.pageSize}`,
+          });
           const packageMeta = rawMeta
             ? {
                 ...rawMeta,
@@ -472,6 +579,115 @@ export function registerAdminCatalogRoutes(app: FastifyInstance, deps: AdminCata
           requiredRoles: CATALOG_ALLOWED_ROLES,
           allowMustChangePassword: false,
           statementTimeoutMs: 10_000,
+        }
+      );
+
+      return sendSecureCatalogJson(reply, 200, result);
+    } catch (err) {
+      return mapPgErrorToGatewayReply(err, reply, request.id);
+    }
+  });
+
+  app.post(ADMIN_CATALOG_EXPORT_INTENT_PATH, async (request, reply) => {
+    try {
+      const caller = await authenticateCatalogCaller(request, authService, config);
+      const rawParams = (request.params as { paketId?: unknown } | undefined) ?? {};
+      const cleanPaket = typeof rawParams.paketId === 'string' ? rawParams.paketId.trim() : '';
+      if (!cleanPaket || cleanPaket.length > 128) {
+        throw new GatewayError('INVALID_CATALOG_QUERY', 400, 'Kode paket soal tidak valid.');
+      }
+
+      const parsedBody = ExportIntentBodySchema.safeParse(request.body ?? {});
+      if (!parsedBody.success) {
+        throw new GatewayError(
+          'INVALID_CATALOG_QUERY',
+          400,
+          parsedBody.error.issues[0]?.message ?? 'Parameter niat ekspor bank soal tidak valid.'
+        );
+      }
+      const body = parsedBody.data;
+
+      const result = await withVerifiedSessionDbContext(
+        pool,
+        caller.claimContext,
+        async (tx) => {
+          const pkgRes = await tx.query<{
+            paket_id: string;
+            mapel: string;
+            authorized: boolean;
+            server_now?: string;
+          }>(
+            `SELECT qp.paket_id, qp.mapel,
+              CASE WHEN $2::text = 'ADMIN' THEN TRUE ELSE public.sl5_is_assigned_teacher_subject(qp.mapel) END AS authorized,
+              clock_timestamp() AS server_now
+             FROM public.question_packages qp
+             WHERE qp.paket_id = $1::text
+               AND ($2::text <> 'ADMIN' OR qp.archived_at IS NULL)
+             LIMIT 1;`,
+            [cleanPaket, caller.role]
+          );
+          const pkg = pkgRes.rows[0];
+          if (!pkg) {
+            if (caller.role === 'GURU') {
+              throw new GatewayError(
+                'FORBIDDEN',
+                403,
+                'Akses ekspor ditolak: paket soal tidak tersedia atau di luar cakupan mapel Anda.'
+              );
+            }
+            throw new GatewayError('NOT_FOUND', 404, 'Paket soal tidak ditemukan.');
+          }
+          if (!pkg.authorized) {
+            throw new GatewayError(
+              'FORBIDDEN',
+              403,
+              'Akses ekspor ditolak: paket soal berada di luar mata pelajaran penugasan Anda.'
+            );
+          }
+
+          const quota = consumeExportQuota(caller.userId, Date.now());
+          if (!quota.allowed) {
+            throw new GatewayError(
+              'EXPORT_QUOTA_EXCEEDED',
+              429,
+              'Batas kuota ekspor bank soal sementara terlampaui. Tunggu beberapa menit sebelum mencoba lagi.',
+              {
+                extraHeaders: {
+                  'Retry-After': String(quota.retryAfterSec),
+                },
+                details: {
+                  retryAfterSeconds: quota.retryAfterSec,
+                  windowSeconds: Math.floor(EXPORT_QUOTA_WINDOW_MS / 1000),
+                },
+              }
+            );
+          }
+
+          await tx.query(
+            `SELECT public._sl10_record_qbank_access_audit($1::text, $2::text, 'BULK_EXPORT', $3::int, $4::text);`,
+            [
+              cleanPaket,
+              pkg.mapel,
+              body.itemCount,
+              `POST export-intent format=${body.format}${body.reason ? ` reason=${body.reason}` : ''}`,
+            ]
+          );
+
+          return {
+            ok: true,
+            paketId: cleanPaket,
+            mapel: pkg.mapel,
+            format: body.format,
+            itemCount: body.itemCount,
+            remainingQuota: quota.remainingQuota,
+            windowSeconds: Math.floor(EXPORT_QUOTA_WINDOW_MS / 1000),
+            recordedAt: pkg.server_now ?? new Date().toISOString(),
+          };
+        },
+        {
+          requiredRoles: CATALOG_ALLOWED_ROLES,
+          allowMustChangePassword: false,
+          statementTimeoutMs: 8_000,
         }
       );
 

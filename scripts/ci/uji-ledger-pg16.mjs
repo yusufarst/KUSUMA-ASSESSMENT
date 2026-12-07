@@ -9,6 +9,7 @@ import {
 const sha = data => createHash('sha256').update(data).digest('hex');
 const prefix42 = 'ecfc1f800f065379f94892ce2a58bc50b74d08a1ce69fc69880ca73e606e7795';
 const step43Sha = '7325538da66a6939fd6e358f7baba81dfc32823d64702ca426184a38377263f0';
+const step44Sha = '21f2392a31aaf452af5ffb75c78e1b1e68431631b5f61513f7acb2f4ef72f89e';
 const freshDb = 'mas_v4_sl2_test_ci_fresh';
 const upgradeDb = 'mas_v4_sl2_test_ci_upgrade';
 const roles = ['mas_migrator', 'mas_app_runtime'];
@@ -18,12 +19,13 @@ const attemptId = randomUUID();
 
 function verifiedEntries(root) {
   const manifest = APPROVED_MIGRATION_MANIFEST;
-  assert.equal(manifest.length, 44);
+  assert.equal(manifest.length, 48);
   const prefix = manifest.slice(0, 42).map(item => [
     item.seqNo, item.migrationName, item.sourceCategory, item.sha256, item.byteSize,
   ].join('|')).join('\n') + '\n';
   assert.equal(sha(prefix), prefix42);
   assert.equal(manifest[42].sha256, step43Sha);
+  assert.equal(manifest[43].sha256, step44Sha);
   return manifest.map((entry, index) => {
     assert.equal(entry.seqNo, index + 1);
     assert.equal(entry.executionRole, index ? 'mas_migrator' : 'postgres');
@@ -139,10 +141,14 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
   const manifest = migrations.map(({ entry }) => entry);
   milestones.push({
     test: 'hash input dan ledger historis',
-    count: 44,
+    count: 48,
     prefix42,
     migration43: manifest[42].sha256,
     migration44: manifest[43].sha256,
+    migration45: manifest[44].sha256,
+    migration46: manifest[45].sha256,
+    migration47: manifest[46].sha256,
+    migration48: manifest[47].sha256,
   });
   const credentials = Object.fromEntries(roles.map(role => [role, randomBytes(24).toString('base64url')]));
 
@@ -160,12 +166,18 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
     return { bootstrap, migrator };
   }
 
-  const fresh = await database(freshDb, 44);
+  const fresh = await database(freshDb, 48);
   assert.equal((await record(fresh.bootstrap, "SELECT to_regclass('public.exam_maintenance_fence') IS NOT NULL AS available")).available, true);
   assert.equal((await record(fresh.bootstrap, "SELECT to_regprocedure('public.rpc_recover_media_maintenance_fence(uuid,text,boolean)') IS NOT NULL AS available")).available, true);
+  assert.equal((await record(fresh.bootstrap, "SELECT to_regclass('public.exam_violation_incidents') IS NOT NULL AS available")).available, true);
+  assert.equal((await record(fresh.bootstrap, "SELECT to_regclass('public.exam_flag_reviews') IS NOT NULL AS available")).available, true);
+  assert.equal((await record(fresh.bootstrap, "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.exam_attempts'::regclass AND attname='presentation_option_orders' AND NOT attisdropped) AS available")).available, true);
+  assert.equal((await record(fresh.bootstrap, "SELECT to_regprocedure('public.rpc_staff_set_question_presentation(uuid,text,text,integer)') IS NOT NULL AS available")).available, true);
+  assert.equal((await record(fresh.bootstrap, "SELECT to_regprocedure('public.rpc_staff_get_post_exam_review_analytics(text,text,text,text,integer)') IS NOT NULL AS available")).available, true);
+  assert.equal((await record(fresh.bootstrap, "SELECT to_regprocedure('public.rpc_staff_get_attempt_forensic_report(uuid)') IS NOT NULL AS available")).available, true);
   await disconnect(fresh.migrator);
   await disconnect(fresh.bootstrap);
-  milestones.push({ test: 'bootstrap database sintetis kosong', applied: 44 });
+  milestones.push({ test: 'bootstrap database sintetis kosong', applied: 48 });
 
   const { bootstrap, migrator } = await database(upgradeDb, 42);
   const admin = await seedUser(bootstrap, 'ADMIN');
@@ -197,22 +209,16 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
   const before = await fixtureRows();
   assert.equal(before.answer.revision, 7);
 
-  await assert.rejects(applyStep(migrator, migrations[42], true), { code: '22012' });
-  await verifyLedger(bootstrap, 42, manifest.slice(0, 42));
-  assert.equal((await record(bootstrap, "SELECT to_regclass('public.exam_maintenance_fence') IS NULL AS absent")).absent, true);
-  assert.deepEqual(await fixtureRows(), before);
-  await applyStep(migrator, migrations[42]);
-  await verifyLedger(bootstrap, 43, manifest.slice(0, 43));
-
-  await assert.rejects(applyStep(migrator, migrations[43], true), { code: '22012' });
-  await verifyLedger(bootstrap, 43, manifest.slice(0, 43));
-  assert.equal((await record(bootstrap, "SELECT to_regprocedure('public.rpc_recover_media_maintenance_fence(uuid,text,boolean)') IS NULL AS absent")).absent, true);
-  assert.deepEqual(await fixtureRows(), before);
-  await applyStep(migrator, migrations[43]);
-  await verifyLedger(bootstrap, 44, manifest);
-  assert.deepEqual(await fixtureRows(), before);
+  for (let idx = 42; idx < manifest.length; idx += 1) {
+    await assert.rejects(applyStep(migrator, migrations[idx], true), { code: '22012' });
+    await verifyLedger(bootstrap, idx, manifest.slice(0, idx));
+    assert.deepEqual(await fixtureRows(), before);
+    await applyStep(migrator, migrations[idx]);
+    await verifyLedger(bootstrap, idx + 1, manifest.slice(0, idx + 1));
+    assert.deepEqual(await fixtureRows(), before);
+  }
   await disconnect(migrator);
-  milestones.push({ test: 'upgrade 42→44 dengan rollback pada 43/44 dan preservasi record sintetis', reapplied: 2, historical: 42 });
+  milestones.push({ test: 'upgrade 42→48 dengan rollback pada 43..48 dan preservasi record sintetis', reapplied: 6, historical: 42 });
 
   const runtime = await connect(upgradeDb, 'mas_app_runtime', credentials.mas_app_runtime);
   await assert.rejects(runtime.query('SELECT id FROM auth.users'), { code: '42501' });

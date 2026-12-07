@@ -1,7 +1,27 @@
 import { sendWithAcx } from '@/lib/acx/acxClient';
+import { getSyncCachedBrowserDeviceId } from '@/lib/deviceProfile';
 import { shapeRecordsQueryForRole } from '@/lib/restRoleContract';
 import { updateServerClockAnchor } from '@/lib/serverClock';
 import type { AuthSession, UserRole } from '@/types/domain';
+
+export const CLIENT_BUILD_VERSION = (import.meta.env.VITE_APP_BUILD_VERSION || '10.8.0').trim();
+
+export function compareClientBuildVersions(actual: string, minimum: string): number {
+  const parseTuple = (v: string): number[] | null => {
+    const m = v.trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/i);
+    if (!m) return null;
+    return [Number(m[1] ?? 0), Number(m[2] ?? 0), Number(m[3] ?? 0)];
+  };
+  const a = parseTuple(actual);
+  const b = parseTuple(minimum);
+  if (a && b) {
+    for (let i = 0; i < 3; i += 1) {
+      if (a[i]! !== b[i]!) return a[i]! < b[i]! ? -1 : 1;
+    }
+    return 0;
+  }
+  return actual.localeCompare(minimum);
+}
 
 const DEFAULT_STAGING_URL = 'http://localhost:3100';
 
@@ -439,6 +459,9 @@ export interface BackendPublicConfigStatus {
   disableSignup: boolean | null;
   passwordMinLength: number | null;
   requireNumber: boolean | null;
+  minClientBuild?: string | null;
+  serverBuildVersion?: string | null;
+  capabilities?: Record<string, boolean>;
   checkedAtIso: string;
   errorMessage?: string;
 }
@@ -473,6 +496,28 @@ export function translateInsforgeError(status: number, rawMessage: string, code 
   isAuthExpired: boolean;
 } {
   const lower = rawMessage.toLowerCase();
+  if (status === 426 || code === 'CLIENT_BUILD_OUTDATED') {
+    return {
+      userMessage:
+        rawMessage && rawMessage !== 'HTTP 426'
+          ? rawMessage
+          : 'Versi aplikasi peramban Anda sudah usang untuk memulai ujian.',
+      recoveryHint:
+        'Muat ulang halaman (Refresh) untuk memperbarui aplikasi sebelum memulai ujian resmi.',
+      isAuthExpired: false,
+    };
+  }
+  if (code === 'NETWORK_NOT_ALLOWED') {
+    return {
+      userMessage:
+        rawMessage && rawMessage !== 'HTTP 403'
+          ? rawMessage
+          : 'Akses ujian hanya diizinkan dari jaringan resmi sekolah.',
+      recoveryHint:
+        'Hubungkan perangkat ke jaringan lokal atau Wi-Fi resmi ruang ujian sekolah lalu muat ulang halaman.',
+      isAuthExpired: false,
+    };
+  }
   if (status === 403 && (lower.includes('csrf') || code.startsWith('CSRF_'))) {
     return {
       userMessage: 'Permintaan ditolak oleh pemeriksaan keamanan peramban.',
@@ -749,6 +794,7 @@ export async function callInsforgeRpc<T>(
               headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${bearer}`,
+                'X-Client-Build': CLIENT_BUILD_VERSION,
                 ...acxHeaders,
               },
               signal: AbortSignal.timeout(20_000),
@@ -1097,12 +1143,18 @@ export async function probeInsforgePublicConfig(): Promise<BackendPublicConfigSt
         disableSignup?: boolean;
         passwordMinLength?: number;
         requireNumber?: boolean;
+        minClientBuild?: string | null;
+        serverBuildVersion?: string | null;
+        capabilities?: Record<string, boolean>;
       };
       const value: BackendPublicConfigStatus = {
         reachable: true,
         disableSignup: Boolean(data.disableSignup),
         passwordMinLength: typeof data.passwordMinLength === 'number' ? data.passwordMinLength : null,
         requireNumber: typeof data.requireNumber === 'boolean' ? data.requireNumber : null,
+        minClientBuild: typeof data.minClientBuild === 'string' && data.minClientBuild.trim() ? data.minClientBuild.trim() : null,
+        serverBuildVersion: typeof data.serverBuildVersion === 'string' && data.serverBuildVersion.trim() ? data.serverBuildVersion.trim() : null,
+        capabilities: data.capabilities && typeof data.capabilities === 'object' ? data.capabilities : undefined,
         checkedAtIso: new Date().toISOString(),
       };
       cachedPublicConfig = { expiresAtMs: Date.now() + 15_000, value };
@@ -1191,6 +1243,7 @@ export async function loginViaInsforgeEdge(
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
+                'X-Client-Build': CLIENT_BUILD_VERSION,
                 ...(INSFORGE_PUBLIC_CONFIG.anonKey
                   ? { Authorization: `Bearer ${INSFORGE_PUBLIC_CONFIG.anonKey}` }
                   : {}),
@@ -1200,6 +1253,7 @@ export async function loginViaInsforgeEdge(
                 identifier: cleanIdent,
                 password: params.password,
                 role_hint: params.roleHint,
+                device_id: getSyncCachedBrowserDeviceId(),
                 ...(params.transferTicket ? { transfer_ticket: params.transferTicket } : {}),
               }),
               ...(timeoutController ? { signal: timeoutController.signal } : {}),

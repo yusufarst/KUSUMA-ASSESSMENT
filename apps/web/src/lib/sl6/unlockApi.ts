@@ -25,6 +25,8 @@ export interface ExamUnlockIssueResponse {
   credential: 'TOKEN_AND_QR_SINGLE_USE';
   violation_tokens_used: number;
   reentry_tokens_used: number;
+  reason_code?: string | null;
+  reason_note?: string | null;
   server_now: string;
 }
 
@@ -41,13 +43,17 @@ export interface ExamUnlockStatus {
 
 export async function issueExamUnlockRpc(
   accessToken: string,
-  args: { attemptId: string; purpose: UnlockPurpose; ttlSeconds?: number }
+  args: { attemptId: string; purpose: UnlockPurpose; ttlSeconds?: number; reasonCode?: string | null; reasonNote?: string | null }
 ): Promise<ExamUnlockIssueResponse> {
   const ttl = Math.min(UNLOCK_TTL_MAX_SECONDS, Math.max(UNLOCK_TTL_MIN_SECONDS, Math.round(args.ttlSeconds ?? UNLOCK_TTL_DEFAULT_SECONDS)));
+  const cleanCode = args.reasonCode?.trim();
+  const cleanNote = args.reasonNote?.trim();
   const res = await callInsforgeRpc<ExamUnlockIssueResponse>('rpc_sl6_issue_exam_unlock', accessToken, {
     p_attempt_id: args.attemptId,
     p_purpose: args.purpose,
     p_ttl_seconds: ttl,
+    ...(cleanCode ? { p_reason_code: cleanCode } : {}),
+    ...(cleanNote ? { p_reason_note: cleanNote } : {}),
   });
   if (!res || !/^\d{6}$/.test(String(res.token_code)) || !QR_PAYLOAD_RE.test(String(res.qr_payload))) {
     throw new Error('Respons server untuk otorisasi buka kunci tidak lengkap.');

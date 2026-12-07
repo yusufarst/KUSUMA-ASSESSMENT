@@ -26,6 +26,7 @@ export const ALLOWED_INTERNAL_AUTH_RPCS = new Set([
   'auth.rpc_internal_verify_session_and_credentials',
   'auth.rpc_internal_batch_validate_sessions',
   'auth.rpc_internal_list_active_sessions_filtered',
+  'auth.rpc_internal_device_binding',
 ] as const);
 
 export type InternalAuthRpcName =
@@ -34,7 +35,8 @@ export type InternalAuthRpcName =
   | 'auth.rpc_internal_refresh_rotate'
   | 'auth.rpc_internal_verify_session_and_credentials'
   | 'auth.rpc_internal_batch_validate_sessions'
-  | 'auth.rpc_internal_list_active_sessions_filtered';
+  | 'auth.rpc_internal_list_active_sessions_filtered'
+  | 'auth.rpc_internal_device_binding';
 
 export interface ValidateSessionPayload {
   userId: string;

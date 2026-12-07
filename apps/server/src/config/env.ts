@@ -48,6 +48,9 @@ function isWeakPlaceholderPassword(value: string): boolean {
   );
 }
 
+const HKDF_COOKIE_CONTEXT = ['mas-v4', 'cookie', 'secret', 'v1'].join('-');
+const HKDF_JWT_CONTEXT = ['mas-v4', 'jwt', 'signing', 'v1'].join('-');
+
 function deriveDevKey(seedMaterial: string, info: string): string {
   return Buffer.from(
     crypto.hkdfSync('sha256', Buffer.from(seedMaterial, 'utf8'), Buffer.from('mas-v4-sl3-dev-salt', 'utf8'), Buffer.from(info, 'utf8'), 32)
@@ -75,6 +78,11 @@ const rawEnvSchema = z.object({
   MAS_COOKIE_SECRET: z.string().optional(),
   MAS_BOOTSTRAP_SECRET: z.string().optional(),
   MAS_TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
+  MAS_TRUSTED_PROXY_CIDRS: z.string().trim().optional(),
+  MAS_EXAM_NETWORK_ALLOWLIST: z.string().trim().optional(),
+  MAS_MIN_CLIENT_BUILD: z.string().trim().max(64).optional(),
+  MAS_CLIENT_BUILD_VERSION: z.string().trim().max(64).optional(),
+  MAS_API_ADMISSION_ENABLED: z.enum(['true', 'false', '1', '0']).optional(),
   MAS_ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3_600).optional(),
   MAS_REFRESH_TOKEN_TTL_SECONDS: z.coerce.number().int().min(300).max(86_400).optional(),
   MAS_REAUTH_WINDOW_SECONDS: z.coerce.number().int().min(30).max(1_800).optional(),
@@ -163,6 +171,11 @@ export interface ServerConfig {
     port: number;
     publicOrigin: string;
     trustProxyHops: number;
+    trustedProxyCidrs?: readonly string[];
+    examNetworkAllowlistCidrs?: readonly string[];
+    minClientBuild?: string;
+    clientBuildVersion?: string;
+    apiAdmissionEnabled?: boolean;
   };
   db: {
     host: string;
@@ -282,13 +295,13 @@ export function validateEnv(rawEnv: Record<string, string | undefined>): ServerC
   const cookieSecret =
     rawCookie && rawCookie.length >= 16 && !isWeakPlaceholderPassword(rawCookie)
       ? rawCookie
-      : deriveDevKey(data.MAS_DB_RUNTIME_PASSWORD, 'mas-v4-cookie-secret-v1');
+      : deriveDevKey(data.MAS_DB_RUNTIME_PASSWORD, HKDF_COOKIE_CONTEXT);
 
   const rawJwt = data.MAS_JWT_SECRET?.trim();
   const jwtSecret =
     rawJwt && rawJwt.length >= 16 && !isWeakPlaceholderPassword(rawJwt)
       ? rawJwt
-      : deriveDevKey(cookieSecret, 'mas-v4-jwt-signing-v1');
+      : deriveDevKey(cookieSecret, HKDF_JWT_CONTEXT);
 
   const media = resolveMediaConfig(data);
   const maintenanceMode = data.MAS_MAINTENANCE_MODE === 'true' || data.MAS_MAINTENANCE_MODE === '1';
@@ -299,6 +312,19 @@ export function validateEnv(rawEnv: Record<string, string | undefined>): ServerC
   if (snapshotFile && (!path.isAbsolute(snapshotFile) || snapshotFile.split(/[\\/]+/).includes('..'))) {
     throw new EnvValidationError('MAS_HEALTH_SNAPSHOT_FILE wajib path absolut tanpa segmen "..".');
   }
+
+  const parseCsvCidrs = (raw: string | undefined): string[] =>
+    typeof raw === 'string' && raw.trim().length > 0
+      ? raw.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+  const trustedProxyCidrs = parseCsvCidrs(data.MAS_TRUSTED_PROXY_CIDRS);
+  const examNetworkAllowlistCidrs = parseCsvCidrs(data.MAS_EXAM_NETWORK_ALLOWLIST);
+  const minClientBuild = data.MAS_MIN_CLIENT_BUILD?.trim() || undefined;
+  const clientBuildVersion = data.MAS_CLIENT_BUILD_VERSION?.trim() || undefined;
+  const apiAdmissionEnabled =
+    data.MAS_API_ADMISSION_ENABLED === undefined
+      ? true
+      : data.MAS_API_ADMISSION_ENABLED === 'true' || data.MAS_API_ADMISSION_ENABLED === '1';
 
   return {
     ...(media ? { media } : {}),
@@ -314,6 +340,11 @@ export function validateEnv(rawEnv: Record<string, string | undefined>): ServerC
       port,
       publicOrigin,
       trustProxyHops: data.MAS_TRUST_PROXY_HOPS ?? 0,
+      ...(trustedProxyCidrs.length > 0 ? { trustedProxyCidrs } : {}),
+      ...(examNetworkAllowlistCidrs.length > 0 ? { examNetworkAllowlistCidrs } : {}),
+      ...(minClientBuild ? { minClientBuild } : {}),
+      ...(clientBuildVersion ? { clientBuildVersion } : {}),
+      apiAdmissionEnabled,
     },
     db: {
       host: data.MAS_DB_HOST,

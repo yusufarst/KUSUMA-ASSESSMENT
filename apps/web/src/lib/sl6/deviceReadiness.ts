@@ -5,11 +5,24 @@
  */
 export type ReadinessLevel = 'OK' | 'WARN' | 'FAIL' | 'UNVERIFIABLE';
 
+export type ReadinessClassification = 'OBJECTIVE_CAPABILITY' | 'UNKNOWN_UNVERIFIABLE';
+
 export interface ReadinessCheck {
-  id: 'BROWSER' | 'STORAGE' | 'NETWORK' | 'SCREEN' | 'FULLSCREEN' | 'BATTERY' | 'DEVICE_INTEGRITY';
+  id:
+    | 'BROWSER'
+    | 'STORAGE'
+    | 'NETWORK'
+    | 'SCREEN'
+    | 'FULLSCREEN'
+    | 'BATTERY'
+    | 'OS_COMPATIBILITY'
+    | 'DEVICE_INTEGRITY'
+    | 'PLATFORM_LIMITATIONS';
   label: string;
   level: ReadinessLevel;
   detail: string;
+  recoveryHint?: string;
+  classification?: ReadinessClassification;
 }
 
 export interface ReadinessEnv {
@@ -20,6 +33,10 @@ export interface ReadinessEnv {
   viewportWidth: number;
   fullscreenSupported: boolean;
   standalone: boolean;
+  visibilityApiSupported?: boolean;
+  broadcastChannelOrStorageSupported?: boolean;
+  ownPagePipControlSupported?: boolean;
+  visualViewportSupported?: boolean;
   storageProbe: () => Promise<{ writable: boolean; quotaBytes: number | null; usageBytes: number | null }>;
   battery: () => Promise<{ level: number; charging: boolean } | null>;
 }
@@ -33,7 +50,16 @@ export async function evaluateDeviceReadiness(env: ReadinessEnv): Promise<Readin
     id: 'BROWSER',
     label: 'Browser',
     level: modern ? 'OK' : 'FAIL',
-    detail: modern ? 'Browser mendukung penyimpanan jawaban dan koneksi aman.' : 'Browser terlalu lama. Gunakan Chrome, Edge, Firefox, atau Safari versi terbaru.',
+    detail: modern
+      ? 'Browser mendukung penyimpanan jawaban dan koneksi aman.'
+      : 'Browser terlalu lama atau fitur penyimpanan/kripto tidak tersedia.',
+    classification: 'OBJECTIVE_CAPABILITY',
+    ...(modern
+      ? {}
+      : {
+          recoveryHint:
+            'Buka ulang halaman menggunakan Chrome, Edge, Firefox, atau Safari versi terbaru (nonaktifkan mode blokir skrip/penyimpanan total).',
+        }),
   });
 
   let storage: Awaited<ReturnType<ReadinessEnv['storageProbe']>>;
@@ -42,30 +68,68 @@ export async function evaluateDeviceReadiness(env: ReadinessEnv): Promise<Readin
   } catch {
     storage = { writable: false, quotaBytes: null, usageBytes: null };
   }
-  const free = storage.quotaBytes !== null && storage.usageBytes !== null ? storage.quotaBytes - storage.usageBytes : null;
+  const free =
+    storage.quotaBytes !== null && storage.usageBytes !== null
+      ? storage.quotaBytes - storage.usageBytes
+      : null;
+  const storageLevel: ReadinessLevel = !storage.writable
+    ? 'WARN'
+    : free !== null && free < 50 * MIB
+      ? 'WARN'
+      : 'OK';
   checks.push({
     id: 'STORAGE',
     label: 'Penyimpanan jawaban',
-    level: !storage.writable ? 'WARN' : free !== null && free < 50 * MIB ? 'WARN' : 'OK',
+    level: storageLevel,
     detail: !storage.writable
-      ? 'Penyimpanan browser tidak dapat ditulis (mode penyamaran?). Jawaban tetap dikirim ke server, tetapi cadangan lokal tidak tersedia.'
+      ? 'Penyimpanan browser tidak dapat ditulis (kemungkinan mode penyamaran).'
       : free !== null && free < 50 * MIB
-        ? `Ruang penyimpanan tersisa sekitar ${Math.max(0, Math.round(free / MIB))} MB. Kosongkan sebagian ruang bila memungkinkan.`
+        ? `Ruang penyimpanan tersisa sekitar ${Math.max(0, Math.round(free / MIB))} MB.`
         : 'Jawaban dapat disimpan sementara di perangkat ini.',
+    classification: 'OBJECTIVE_CAPABILITY',
+    ...(!storage.writable
+      ? {
+          recoveryHint:
+            'Gunakan jendela peramban reguler (bukan Incognito/Private) agar draf lokal aman saat koneksi terputus.',
+        }
+      : free !== null && free < 50 * MIB
+        ? {
+            recoveryHint:
+              'Kosongkan sebagian ruang penyimpanan perangkat agar sinkronisasi gambar soal berjalan lancar.',
+          }
+        : {}),
   });
 
   checks.push({
     id: 'NETWORK',
     label: 'Jaringan',
     level: env.online ? 'OK' : 'WARN',
-    detail: env.online ? 'Perangkat terhubung ke jaringan.' : 'Perangkat sedang offline. Sambungkan ke Wi-Fi sekolah sebelum mulai.',
+    detail: env.online
+      ? 'Perangkat terhubung ke jaringan.'
+      : 'Perangkat sedang offline sebelum sesi dimulai.',
+    classification: 'OBJECTIVE_CAPABILITY',
+    ...(env.online
+      ? {}
+      : {
+          recoveryHint: 'Sambungkan perangkat ke Wi-Fi ujian sekolah lalu tekan Periksa Ulang.',
+        }),
   });
 
   checks.push({
     id: 'SCREEN',
     label: 'Ukuran layar',
     level: env.viewportWidth >= 320 ? 'OK' : 'WARN',
-    detail: env.viewportWidth >= 320 ? 'Layar cukup untuk menampilkan soal.' : 'Layar sangat sempit; putar perangkat atau gunakan perangkat lain.',
+    detail:
+      env.viewportWidth >= 320
+        ? 'Layar cukup untuk menampilkan soal.'
+        : 'Lebar viewport sangat sempit (< 320 px).',
+    classification: 'OBJECTIVE_CAPABILITY',
+    ...(env.viewportWidth >= 320
+      ? {}
+      : {
+          recoveryHint:
+            'Putar layar ke posisi lebih nyaman atau tutup tampilan multi-jendela sebelum menekan Mulai.',
+        }),
   });
 
   checks.push({
@@ -75,7 +139,14 @@ export async function evaluateDeviceReadiness(env: ReadinessEnv): Promise<Readin
     detail:
       env.fullscreenSupported || env.standalone
         ? 'Mode layar penuh tersedia.'
-        : 'Browser ini tidak mendukung layar penuh (umum di iPhone). Ujian tetap berjalan; jangan berpindah aplikasi.',
+        : 'Browser ini tidak mendukung layar penuh standar (umum di iPhone/Safari).',
+    classification: 'OBJECTIVE_CAPABILITY',
+    ...(env.fullscreenSupported || env.standalone
+      ? {}
+      : {
+          recoveryHint:
+            'Ujian tetap dapat berjalan penuh pada area layar aman atau melalui ikon Tambahkan ke Layar Utama.',
+        }),
   });
 
   let battery: Awaited<ReturnType<ReadinessEnv['battery']>> = null;
@@ -86,22 +157,66 @@ export async function evaluateDeviceReadiness(env: ReadinessEnv): Promise<Readin
   }
   checks.push(
     battery === null
-      ? { id: 'BATTERY', label: 'Baterai', level: 'UNVERIFIABLE', detail: 'Browser ini tidak memberi informasi baterai. Pastikan baterai cukup atau perangkat diisi daya.' }
+      ? {
+          id: 'BATTERY',
+          label: 'Baterai',
+          level: 'UNVERIFIABLE',
+          classification: 'UNKNOWN_UNVERIFIABLE',
+          detail:
+            'Browser ini tidak memberi informasi baterai. Pastikan baterai cukup atau perangkat diisi daya.',
+        }
       : {
           id: 'BATTERY',
           label: 'Baterai',
           level: battery.charging || battery.level >= 0.3 ? 'OK' : battery.level >= 0.15 ? 'WARN' : 'FAIL',
+          classification: 'OBJECTIVE_CAPABILITY',
           detail: battery.charging
             ? `Sedang diisi daya (${Math.round(battery.level * 100)}%).`
             : `Baterai ${Math.round(battery.level * 100)}%${battery.level < 0.3 ? ' — sambungkan pengisi daya sebelum mulai.' : '.'}`,
+          ...(battery.charging || battery.level >= 0.3
+            ? {}
+            : {
+                recoveryHint: 'Hubungkan pengisi daya atau powerbank agar perangkat tidak mati saat ujian.',
+              }),
         }
   );
+
+  // WP-10 #161: Capability-based OS & browser feature check (NEVER blacklists by User-Agent string).
+  const hasVisibility = env.visibilityApiSupported ?? true;
+  const hasTabCoord = env.broadcastChannelOrStorageSupported ?? true;
+  const osCapOk = hasVisibility && hasTabCoord;
+  checks.push({
+    id: 'OS_COMPATIBILITY',
+    label: 'Kompatibilitas fitur OS/peramban',
+    level: osCapOk ? 'OK' : 'WARN',
+    classification: 'OBJECTIVE_CAPABILITY',
+    detail: osCapOk
+      ? 'Fitur fokus halaman, penyimpanan sinkronisasi, dan kontrol tata letak responsif tersedia tanpa bergantung jenis OS.'
+      : 'Sebagian API koordinator tab/visibilitas terbatas pada peramban ini; sistem otomatis memakai fallback aman.',
+    ...(osCapOk
+      ? {}
+      : {
+          recoveryHint:
+            'Gunakan satu tab aktif saja selama ujian atau perbarui aplikasi peramban bawaan perangkat.',
+        }),
+  });
 
   checks.push({
     id: 'DEVICE_INTEGRITY',
     label: 'Keamanan perangkat',
     level: 'UNVERIFIABLE',
-    detail: 'Pemeriksaan keamanan dilakukan sesuai ketentuan pelaksanaan asesmen.',
+    classification: 'UNKNOWN_UNVERIFIABLE',
+    detail:
+      'Root/jailbreak, USB debugging, dan keutuhan OS tidak dapat diverifikasi di peramban (status UNKNOWN). Hal ini tidak pernah dianggap pelanggaran.',
+  });
+
+  checks.push({
+    id: 'PLATFORM_LIMITATIONS',
+    label: 'Batas pengamatan sistem',
+    level: 'UNVERIFIABLE',
+    classification: 'UNKNOWN_UNVERIFIABLE',
+    detail:
+      'Split-screen, floating window, Picture-in-Picture aplikasi lain, notifikasi/telepon, dan VPN/jaringan seluler berada di luar batas peramban dan diawasi langsung oleh Pengawas Ruang.',
   });
   return checks;
 }
@@ -112,18 +227,24 @@ export function summarizeReadiness(checks: readonly ReadinessCheck[]): 'READY' |
   return 'READY';
 }
 
-/** Real browser environment (no network calls; the storage probe writes and deletes one tiny IndexedDB record). */
+/** Real browser environment (feature-detection only; ZERO User-Agent blacklisting and ZERO network calls). */
 export function browserReadinessEnv(): ReadinessEnv {
   const nav = typeof navigator !== 'undefined' ? navigator : undefined;
   const doc = typeof document !== 'undefined' ? document : undefined;
+  const win = typeof window !== 'undefined' ? window : undefined;
   return {
     hasIndexedDb: typeof indexedDB !== 'undefined',
     hasCryptoSubtle: typeof crypto !== 'undefined' && Boolean(crypto.subtle),
     hasFetch: typeof fetch === 'function',
     online: nav ? nav.onLine !== false : true,
-    viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    viewportWidth: win ? win.innerWidth : 1024,
     fullscreenSupported: Boolean(doc?.documentElement && 'requestFullscreen' in doc.documentElement),
-    standalone: typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches,
+    standalone: Boolean(win && typeof win.matchMedia === 'function' && win.matchMedia('(display-mode: standalone)').matches),
+    visibilityApiSupported: Boolean(doc && 'visibilityState' in doc),
+    broadcastChannelOrStorageSupported:
+      typeof BroadcastChannel === 'function' || Boolean(win && 'localStorage' in win),
+    ownPagePipControlSupported: Boolean(doc && 'exitPictureInPicture' in doc),
+    visualViewportSupported: Boolean(win && 'visualViewport' in win),
     storageProbe: async () => {
       let quotaBytes: number | null = null;
       let usageBytes: number | null = null;

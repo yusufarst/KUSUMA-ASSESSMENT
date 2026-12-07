@@ -1,11 +1,14 @@
 import type { LiveExamQuestion, QuestionType, StudentAnswerValue } from '@/types/domain';
 
 const DB_NAME = 'mas_v4_exam_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_META = 'attempt_meta';
 const STORE_NONCES = 'continuity_nonces';
 const STORE_ANSWERS = 'answer_records';
 const STORE_QUESTIONS = 'attempt_questions';
+const STORE_INCIDENTS = 'incident_journal';
+const STORE_TOMBSTONES = 'terminal_tombstones';
+const STORE_BROWSER_PROFILE = 'browser_profile';
 const BROADCAST_CHANNEL_NAME = 'mas_v4_exam_sync';
 
 export type AnswerSyncState = 'LOCAL_SAVED' | 'SYNCING' | 'SERVER_CONFIRMED' | 'SYNC_DELAYED';
@@ -83,15 +86,48 @@ export interface ExamCrossTabMessage {
   timestampMs: number;
 }
 
+export interface StoredIncidentJournalEntry {
+  incidentId: string;
+  attemptId: string;
+  resetCount: number;
+  answerResetAt: string | null;
+  continuityNonce: string | null;
+  primaryReason: string;
+  signals: string[];
+  startedAtMs: number;
+  lastSignalAtMs: number;
+  returnedAtMs: number | null;
+  durationMs: number;
+  serverAcked: boolean;
+  updatedAtMs: number;
+}
+
+export interface TerminalAttemptTombstone {
+  attemptId: string;
+  reason: 'SUBMITTED' | 'STOPPED_BY_PROCTOR' | 'EXPIRED' | 'RESET' | 'FORBIDDEN';
+  markedAtMs: number;
+}
+
+export interface ItemAckEntry {
+  id_soal: string;
+  revision: number;
+  status: 'ACCEPTED' | 'REPLAYED' | 'STALE';
+  server_revision?: number;
+}
+
 const memoryMeta = new Map<string, StoredAttemptMeta>();
 const memoryNonces = new Map<string, StoredContinuityNonce>();
 const memoryAnswers = new Map<string, LocalAnswerRecord>();
 const memoryQuestions = new Map<string, CachedAttemptQuestionsSnapshot>();
+const memoryIncidents = new Map<string, StoredIncidentJournalEntry>();
+const memoryTombstones = new Map<string, TerminalAttemptTombstone>();
+const memoryBrowserProfile = new Map<string, unknown>();
 
 export interface CachedAttemptQuestionsSnapshot {
   attemptId: string;
   idSiswa?: string | null;
   userId?: string | null;
+  continuityNonce?: string | null;
   paketId: string;
   resetCount: number;
   answerResetAt: string | null;
@@ -179,6 +215,16 @@ function openExamDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(STORE_QUESTIONS)) {
           db.createObjectStore(STORE_QUESTIONS, { keyPath: 'attemptId' });
         }
+        if (!db.objectStoreNames.contains(STORE_INCIDENTS)) {
+          const incStore = db.createObjectStore(STORE_INCIDENTS, { keyPath: 'incidentId' });
+          incStore.createIndex('by_attempt', 'attemptId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORE_TOMBSTONES)) {
+          db.createObjectStore(STORE_TOMBSTONES, { keyPath: 'attemptId' });
+        }
+        if (!db.objectStoreNames.contains(STORE_BROWSER_PROFILE)) {
+          db.createObjectStore(STORE_BROWSER_PROFILE, { keyPath: 'key' });
+        }
       };
       req.onsuccess = () => {
         const db = req.result;
@@ -224,6 +270,9 @@ export function resetInMemoryExamStorageForTest(): void {
   memoryNonces.clear();
   memoryAnswers.clear();
   memoryQuestions.clear();
+  memoryIncidents.clear();
+  memoryTombstones.clear();
+  memoryBrowserProfile.clear();
   opQueues.clear();
   cachedDbPromise = null;
   idbRuntimeFailed = false;
@@ -786,10 +835,28 @@ export async function markBatchSyncing(
   });
 }
 
+export function chunkAnswerBatch<T>(items: readonly T[], maxPerBatch = 250): T[][] {
+  const safeSize = Math.max(1, Math.min(250, Math.floor(maxPerBatch)));
+  if (items.length <= safeSize) {
+    return items.length === 0 ? [] : [[...items]];
+  }
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
+  }
+  return chunks;
+}
+
 export async function acknowledgeBatchSaved(
   attemptId: string,
   items: Array<{ idSoal: string; sentRevision: number }>,
-  options?: { expectedAnswerResetAt?: string | null; serverAnswerResetAt?: string | null }
+  options?: {
+    expectedAnswerResetAt?: string | null;
+    serverAnswerResetAt?: string | null;
+    expectedResetCount?: number;
+    serverResetCount?: number;
+    itemAcks?: ItemAckEntry[];
+  }
 ): Promise<Record<string, LocalAnswerRecord>> {
   return enqueueOp(attemptId, async () => {
     // Reject late ACKs from before a supervisor reset so reset-invalidated answers never confirm
@@ -800,6 +867,18 @@ export async function acknowledgeBatchSaved(
     ) {
       return Object.fromEntries((await readAttemptAnswersRaw(attemptId)).map((r) => [r.idSoal, r]));
     }
+    if (
+      options &&
+      options.expectedResetCount !== undefined &&
+      options.serverResetCount !== undefined &&
+      options.expectedResetCount !== options.serverResetCount
+    ) {
+      return Object.fromEntries((await readAttemptAnswersRaw(attemptId)).map((r) => [r.idSoal, r]));
+    }
+
+    const ackBySoal = options?.itemAcks
+      ? new Map(options.itemAcks.map((ack) => [ack.id_soal, ack]))
+      : null;
 
     const existingList = await readAttemptAnswersRaw(attemptId);
     const bySoal = new Map(existingList.map((r) => [r.idSoal, r]));
@@ -815,8 +894,27 @@ export async function acknowledgeBatchSaved(
       ) {
         continue;
       }
-      const nextConfirmed = Math.max(rec.serverConfirmedRevision, item.sentRevision);
-      // Only confirm as SERVER_CONFIRMED if no newer local revision was edited while in-flight
+      if (
+        options?.expectedResetCount !== undefined &&
+        rec.resetCount !== undefined &&
+        rec.resetCount !== options.expectedResetCount
+      ) {
+        continue;
+      }
+
+      let ackedRev = item.sentRevision;
+      if (ackBySoal) {
+        const ack = ackBySoal.get(item.idSoal);
+        if (!ack) continue;
+        if (ack.status === 'STALE') {
+          ackedRev = Math.max(0, Number(ack.server_revision ?? 0));
+        } else {
+          ackedRev = Math.min(item.sentRevision, Math.max(0, Number(ack.server_revision ?? ack.revision)));
+        }
+      }
+
+      const nextConfirmed = Math.max(rec.serverConfirmedRevision, ackedRev);
+      // Only confirm as SERVER_CONFIRMED if no newer local revision (n+1) was edited while in-flight
       const nextSyncState: AnswerSyncState =
         rec.revision <= nextConfirmed ? 'SERVER_CONFIRMED' : 'LOCAL_SAVED';
       const nextRec: LocalAnswerRecord = {
@@ -1139,6 +1237,76 @@ export function subscribeExamTabMessages(
   }
 }
 
+async function readTombstoneRaw(attemptId: string): Promise<TerminalAttemptTombstone | null> {
+  const inMem = memoryTombstones.get(attemptId);
+  if (inMem) return inMem;
+  if (!hasIndexedDbApi() || idbRuntimeFailed) return null;
+  try {
+    const db = await openExamDb();
+    const tx = db.transaction(STORE_TOMBSTONES, 'readonly');
+    const found = await idbRequestPromise(
+      tx.objectStore(STORE_TOMBSTONES).get(attemptId) as IDBRequest<TerminalAttemptTombstone | undefined>
+    );
+    await idbTxDone(tx);
+    if (found) {
+      memoryTombstones.set(attemptId, found);
+      return found;
+    }
+    return null;
+  } catch {
+    markStorageDegraded();
+    return null;
+  }
+}
+
+export async function markAttemptTerminalTombstone(
+  attemptId: string,
+  reason: TerminalAttemptTombstone['reason']
+): Promise<void> {
+  return enqueueOp(attemptId, async () => {
+    const rec: TerminalAttemptTombstone = {
+      attemptId,
+      reason,
+      markedAtMs: Date.now(),
+    };
+    memoryTombstones.set(attemptId, rec);
+    if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+    try {
+      const db = await openExamDb();
+      const tx = db.transaction(STORE_TOMBSTONES, 'readwrite');
+      tx.objectStore(STORE_TOMBSTONES).put(rec);
+      await idbTxDone(tx);
+    } catch {
+      markStorageDegraded();
+    }
+  });
+}
+
+export async function clearAttemptTerminalTombstone(attemptId: string): Promise<void> {
+  return enqueueOp(attemptId, async () => {
+    memoryTombstones.delete(attemptId);
+    if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+    try {
+      const db = await openExamDb();
+      const tx = db.transaction(STORE_TOMBSTONES, 'readwrite');
+      tx.objectStore(STORE_TOMBSTONES).delete(attemptId);
+      await idbTxDone(tx);
+    } catch {
+      markStorageDegraded();
+    }
+  });
+}
+
+export async function getAttemptTerminalTombstone(
+  attemptId: string
+): Promise<TerminalAttemptTombstone | null> {
+  return enqueueOp(attemptId, () => readTombstoneRaw(attemptId));
+}
+
+export async function isAttemptTerminalTombstomed(attemptId: string): Promise<boolean> {
+  return (await getAttemptTerminalTombstone(attemptId)) !== null;
+}
+
 export async function saveCachedAttemptQuestions(
   snapshot: CachedAttemptQuestionsSnapshot
 ): Promise<void> {
@@ -1146,6 +1314,7 @@ export async function saveCachedAttemptQuestions(
     const normalized: CachedAttemptQuestionsSnapshot = {
       ...snapshot,
       answerResetAt: snapshot.answerResetAt ?? null,
+      continuityNonce: snapshot.continuityNonce ?? null,
       cachedAtMs: snapshot.cachedAtMs || Date.now(),
     };
     memoryQuestions.set(snapshot.attemptId, normalized);
@@ -1167,11 +1336,18 @@ export async function getCachedAttemptQuestions(args: {
   attemptId: string;
   idSiswa?: string | null;
   userId?: string | null;
+  continuityNonce?: string | null;
   paketId?: string;
   resetCount?: number;
   answerResetAt?: string | null;
 }): Promise<CachedAttemptQuestionsSnapshot | null> {
   return enqueueOp(args.attemptId, async () => {
+    const tombstone = await readTombstoneRaw(args.attemptId);
+    if (tombstone) {
+      memoryQuestions.delete(args.attemptId);
+      return null;
+    }
+
     let snap: CachedAttemptQuestionsSnapshot | undefined = memoryQuestions.get(args.attemptId);
     if (!snap && hasIndexedDbApi() && !idbRuntimeFailed) {
       try {
@@ -1193,9 +1369,11 @@ export async function getCachedAttemptQuestions(args: {
     if (snap.attemptId !== args.attemptId) {
       return null;
     }
+    // Fail-closed F07: if caller specifies student/user/continuity identity, snapshot MUST match it explicitly
     const studentIdentityMismatch = Boolean(
-      (args.idSiswa && snap.idSiswa && snap.idSiswa !== args.idSiswa) ||
-        (args.userId && snap.userId && snap.userId !== args.userId)
+      (args.idSiswa && snap.idSiswa !== args.idSiswa) ||
+        (args.userId && snap.userId !== args.userId) ||
+        (args.continuityNonce && snap.continuityNonce !== args.continuityNonce)
     );
     const paketMismatch = Boolean(args.paketId && snap.paketId !== args.paketId);
     const resetCountMismatch =
@@ -1246,6 +1424,172 @@ export async function clearAllCachedQuestionSnapshots(): Promise<void> {
     const db = await openExamDb();
     const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
     tx.objectStore(STORE_QUESTIONS).clear();
+    await idbTxDone(tx);
+  } catch {
+    markStorageDegraded();
+  }
+}
+
+export async function saveIncidentJournalEntry(entry: StoredIncidentJournalEntry): Promise<void> {
+  return enqueueOp(entry.attemptId, async () => {
+    memoryIncidents.set(entry.incidentId, entry);
+    if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+    try {
+      const db = await openExamDb();
+      const tx = db.transaction(STORE_INCIDENTS, 'readwrite');
+      tx.objectStore(STORE_INCIDENTS).put(entry);
+      await idbTxDone(tx);
+    } catch {
+      markStorageDegraded();
+    }
+  });
+}
+
+export async function getAttemptIncidentJournal(
+  attemptId: string
+): Promise<StoredIncidentJournalEntry[]> {
+  return enqueueOp(attemptId, async () => {
+    if (!hasIndexedDbApi() || idbRuntimeFailed) {
+      return Array.from(memoryIncidents.values()).filter((e) => e.attemptId === attemptId);
+    }
+    try {
+      const db = await openExamDb();
+      const tx = db.transaction(STORE_INCIDENTS, 'readonly');
+      const idx = tx.objectStore(STORE_INCIDENTS).index('by_attempt');
+      const rows = await idbRequestPromise(idx.getAll(attemptId) as IDBRequest<StoredIncidentJournalEntry[]>);
+      await idbTxDone(tx);
+      return rows ?? [];
+    } catch {
+      markStorageDegraded();
+      return Array.from(memoryIncidents.values()).filter((e) => e.attemptId === attemptId);
+    }
+  });
+}
+
+export async function deleteIncidentJournalEntry(attemptId: string, incidentId: string): Promise<void> {
+  return enqueueOp(attemptId, async () => {
+    memoryIncidents.delete(incidentId);
+    if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+    try {
+      const db = await openExamDb();
+      const tx = db.transaction(STORE_INCIDENTS, 'readwrite');
+      tx.objectStore(STORE_INCIDENTS).delete(incidentId);
+      await idbTxDone(tx);
+    } catch {
+      markStorageDegraded();
+    }
+  });
+}
+
+async function clearAttemptIncidentJournalRaw(attemptId: string): Promise<void> {
+  for (const [id, rec] of memoryIncidents.entries()) {
+    if (rec.attemptId === attemptId) memoryIncidents.delete(id);
+  }
+  if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+  try {
+    const db = await openExamDb();
+    const tx = db.transaction(STORE_INCIDENTS, 'readwrite');
+    const store = tx.objectStore(STORE_INCIDENTS);
+    const keys = await idbRequestPromise(store.index('by_attempt').getAllKeys(attemptId));
+    for (const k of keys) store.delete(k);
+    await idbTxDone(tx);
+  } catch {
+    markStorageDegraded();
+  }
+}
+
+export async function purgeAttemptLocalArtifacts(
+  attemptId: string,
+  options?: {
+    preserveUnreconciled?: boolean;
+    recordTombstoneReason?: TerminalAttemptTombstone['reason'];
+  }
+): Promise<void> {
+  return enqueueOp(attemptId, async () => {
+    if (options?.recordTombstoneReason) {
+      const rec: TerminalAttemptTombstone = {
+        attemptId,
+        reason: options.recordTombstoneReason,
+        markedAtMs: Date.now(),
+      };
+      memoryTombstones.set(attemptId, rec);
+      if (hasIndexedDbApi() && !idbRuntimeFailed) {
+        try {
+          const db = await openExamDb();
+          const tx = db.transaction(STORE_TOMBSTONES, 'readwrite');
+          tx.objectStore(STORE_TOMBSTONES).put(rec);
+          await idbTxDone(tx);
+        } catch {
+          markStorageDegraded();
+        }
+      }
+    }
+
+    memoryQuestions.delete(attemptId);
+    const preserve = Boolean(options?.preserveUnreconciled);
+    const existingAnswers = await readAttemptAnswersRaw(attemptId);
+    const hasDirtyAnswers = existingAnswers.some((r) => r.revision > r.serverConfirmedRevision);
+
+    if (!preserve || !hasDirtyAnswers) {
+      await clearAttemptAnswersRaw(attemptId);
+      memoryMeta.delete(attemptId);
+    }
+    await clearAttemptIncidentJournalRaw(attemptId);
+
+    if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+    try {
+      const db = await openExamDb();
+      const storesToOpen = preserve && hasDirtyAnswers ? [STORE_QUESTIONS] : [STORE_QUESTIONS, STORE_META];
+      const tx = db.transaction(storesToOpen, 'readwrite');
+      tx.objectStore(STORE_QUESTIONS).delete(attemptId);
+      if (!preserve || !hasDirtyAnswers) {
+        tx.objectStore(STORE_META).delete(attemptId);
+      }
+      await idbTxDone(tx);
+    } catch {
+      markStorageDegraded();
+    }
+  });
+}
+
+export async function getBrowserProfileValue<T>(key: string): Promise<T | null> {
+  if (!hasIndexedDbApi() || idbRuntimeFailed) {
+    return (memoryBrowserProfile.get(key) as T | undefined) ?? null;
+  }
+  try {
+    const db = await openExamDb();
+    const tx = db.transaction(STORE_BROWSER_PROFILE, 'readonly');
+    const found = await idbRequestPromise(
+      tx.objectStore(STORE_BROWSER_PROFILE).get(key) as IDBRequest<T | undefined>
+    );
+    await idbTxDone(tx);
+    return found ?? ((memoryBrowserProfile.get(key) as T | undefined) ?? null);
+  } catch {
+    markStorageDegraded();
+    return (memoryBrowserProfile.get(key) as T | undefined) ?? null;
+  }
+}
+
+export async function putBrowserProfileValue<T extends { key: string }>(value: T): Promise<void> {
+  memoryBrowserProfile.set(value.key, value);
+  if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+  try {
+    const db = await openExamDb();
+    const tx = db.transaction(STORE_BROWSER_PROFILE, 'readwrite');
+    tx.objectStore(STORE_BROWSER_PROFILE).put(value);
+    await idbTxDone(tx);
+  } catch {
+    markStorageDegraded();
+  }
+}
+
+export async function deleteBrowserProfileValue(key: string): Promise<void> {
+  memoryBrowserProfile.delete(key);
+  if (!hasIndexedDbApi() || idbRuntimeFailed) return;
+  try {
+    const db = await openExamDb();
+    const tx = db.transaction(STORE_BROWSER_PROFILE, 'readwrite');
+    tx.objectStore(STORE_BROWSER_PROFILE).delete(key);
     await idbTxDone(tx);
   } catch {
     markStorageDegraded();

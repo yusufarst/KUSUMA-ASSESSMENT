@@ -7,6 +7,7 @@ import {
   Search,
 } from 'lucide-react';
 import { AdminFeedbackBanner, AdminPaginationBar, LiveRefreshButton } from '@/components/admin/AdminSharedHelpers';
+import { AdminPostExamReviewPanel } from '@/components/admin/AdminPostExamReviewPanel';
 import { useSessionFilterState } from '@/hooks/useSessionFilterState';
 import { GuidedEmptyState } from '@/components/patterns/GuidedEmptyState';
 import { ResponsiveDataTable } from '@/components/patterns/ResponsiveDataTable';
@@ -794,6 +795,17 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
           </div>
         )}
       </Card>
+
+      {section !== 'exports' && (
+        <AdminPostExamReviewPanel
+          accessToken={accessToken}
+          packages={packages}
+          selectedPaketId={paketFilter}
+          selectedSesiId={sesiFilter}
+          selectedRuangId={ruangFilter}
+          selectedPeriodId={currentPeriodId}
+        />
+      )}
 
       {section !== 'exports' && (
         /* Violations Audit Subtable */

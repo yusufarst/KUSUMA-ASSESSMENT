@@ -162,6 +162,7 @@ export const ExamMediaImage: React.FC<ExamMediaImageProps> = ({
     }
   };
 
+  const isProtectedMedia = Boolean(scope?.attemptId && scope.attemptId !== 'preview');
   const aspectRatioStyle: React.CSSProperties | undefined =
     descriptor.width && descriptor.height && descriptor.width > 0 && descriptor.height > 0
       ? { aspectRatio: `${descriptor.width} / ${descriptor.height}` }
@@ -208,6 +209,9 @@ export const ExamMediaImage: React.FC<ExamMediaImageProps> = ({
             height={descriptor.height || undefined}
             loading={priority === 'HIGH' ? 'eager' : 'lazy'}
             decoding="async"
+            draggable={isProtectedMedia ? false : undefined}
+            onDragStart={isProtectedMedia ? (e) => e.preventDefault() : undefined}
+            onContextMenu={isProtectedMedia ? (e) => e.preventDefault() : undefined}
             onError={() => {
               setSrcUrl(null);
               setErrorMsg('Berkas gambar gagal didekode. Tekan Muat ulang gambar.');
@@ -279,6 +283,9 @@ export const ExamMediaImage: React.FC<ExamMediaImageProps> = ({
                 <img
                   src={zoomSrcUrl || srcUrl || ''}
                   alt={descriptor.alt || 'Ilustrasi soal diperbesar'}
+                  draggable={isProtectedMedia ? false : undefined}
+                  onDragStart={isProtectedMedia ? (e) => e.preventDefault() : undefined}
+                  onContextMenu={isProtectedMedia ? (e) => e.preventDefault() : undefined}
                   className="max-h-[76vh] max-w-full rounded object-contain"
                 />
               </div>

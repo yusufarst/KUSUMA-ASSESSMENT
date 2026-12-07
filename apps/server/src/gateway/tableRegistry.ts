@@ -849,17 +849,20 @@ export const REST_TABLE_REGISTRY: Readonly<Record<string, TableContractSpec>> = 
       updated_at: 'timestamptz',
       archived_at: 'timestamptz',
       archived_previous_status: 'text',
+      option_shuffle_mode: 'text',
+      stimulus_group_id: 'text',
+      stimulus_order: 'int',
     },
     // kunci_jawaban & pembahasan MUST NEVER appear in any REST SELECT or RETURNING list across ALL roles!
     readColumnsByRole: {
-      ADMIN: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at', 'archived_at', 'archived_previous_status'],
-      GURU: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at'],
+      ADMIN: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at', 'archived_at', 'archived_previous_status', 'option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'],
+      GURU: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at', 'option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'],
       PENGAWAS: [],
       SISWA: [],
     },
     writeColumnsByRole: {
-      ADMIN: ['package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'kunci_jawaban', 'pembahasan', 'media_keys', 'poin', 'status'],
-      GURU: ['package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'kunci_jawaban', 'pembahasan', 'media_keys', 'poin', 'status'],
+      ADMIN: ['package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'kunci_jawaban', 'pembahasan', 'media_keys', 'poin', 'status', 'option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'],
+      GURU: ['package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'kunci_jawaban', 'pembahasan', 'media_keys', 'poin', 'status', 'option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'],
     },
     allowedMethodsByRole: {
       ADMIN: ['GET', 'POST', 'PATCH', 'DELETE'],
@@ -867,7 +870,7 @@ export const REST_TABLE_REGISTRY: Readonly<Record<string, TableContractSpec>> = 
       PENGAWAS: [],
       SISWA: [],
     },
-    filterableColumns: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'status', 'archived_at'],
+    filterableColumns: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'status', 'archived_at', 'option_shuffle_mode', 'stimulus_group_id'],
     sortableColumns: ['urutan', 'id_soal', 'paket_id', 'created_at', 'id'],
     defaultOrderBy: ['urutan.asc', 'id_soal.asc', 'id.asc'],
     upsertConflictColumns: ['paket_id', 'id_soal'],

@@ -176,7 +176,7 @@ try {
   await closeDb(superClient);
 
   const bootstrap = await connectDb(dbName, 'postgres', pgPassword);
-  assert.equal(APPROVED_MIGRATION_MANIFEST.length, 44);
+  assert.equal(APPROVED_MIGRATION_MANIFEST.length, 48);
   const loadedMigrations = APPROVED_MIGRATION_MANIFEST.map((entry, idx) => {
     assert.equal(entry.seqNo, idx + 1);
     const abs = resolveSafe(entry.relativePath);
@@ -222,7 +222,7 @@ try {
     requireComplete: true,
     manifest: APPROVED_MIGRATION_MANIFEST,
   });
-  assert.equal(ledgerCheck.appliedCount, 44);
+  assert.equal(ledgerCheck.appliedCount, 48);
 
   const serverConfig = validateEnv({
     NODE_ENV: 'test',
@@ -624,9 +624,12 @@ try {
             { id_soal: Q1, answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' },
           ],
           p_heartbeat: true,
+          p_expected_reset_count: 0,
+          p_continuity_nonce: nonce1,
         },
       });
       assert.equal(saveAns.statusCode, 200);
+      assert.equal(saveAns.json().saved, true);
 
       const submitExam = await app.inject({
         method: 'POST',
@@ -638,9 +641,12 @@ try {
             { id_soal: Q1, answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 2, source: 'FINAL_SUBMIT' },
           ],
           p_status: 'SELESAI',
+          p_expected_reset_count: 0,
+          p_continuity_nonce: nonce1,
         },
       });
       assert.equal(submitExam.statusCode, 200);
+      assert.equal(submitExam.json().submitted, true);
       results.push({ id: 'S05', suite: 'sl4-gateway-and-exam-postgres-integration', status: 'PASS' });
 
       // S06: sl5-media-realtime-lcr-postgres-integration equivalent
@@ -716,6 +722,8 @@ try {
           p_attempt_id: attemptId,
           p_answers: [{ id_soal: Q1, answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 9, source: 'CLIENT_AUTOSAVE' }],
           p_heartbeat: false,
+          p_expected_reset_count: 0,
+          p_continuity_nonce: nonce1,
         },
       });
       assert.equal(postSubmitSave.statusCode, 200);
@@ -1193,7 +1201,7 @@ try {
       revision,
       postgresVersion: pgVersionOut,
       node: process.version,
-      ledgerSteps: 44,
+      ledgerSteps: 48,
       scenariosPassed: results.filter((r) => r.status === 'PASS').length,
       totalScenarios: 14,
       results,

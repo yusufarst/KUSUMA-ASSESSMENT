@@ -34,7 +34,12 @@ import {
   saveContinuityNonce,
 } from '@/lib/examStorage';
 import { requestExamFullscreen } from '@/lib/fullscreen';
-import { InsforgeApiError } from '@/lib/insforge';
+import {
+  CLIENT_BUILD_VERSION,
+  InsforgeApiError,
+  compareClientBuildVersions,
+  probeInsforgePublicConfig,
+} from '@/lib/insforge';
 import { computeRemainingSeconds } from '@/lib/serverClock';
 import type { LiveOfficialAssignment } from '@/types/domain';
 
@@ -86,6 +91,7 @@ export const PreExamReadinessPage: React.FC = () => {
   const [resumeNonceReady, setResumeNonceReady] = useState<string | null>(null);
   const [redeemingCode, setRedeemingCode] = useState(false);
   const [redeemError, setRedeemError] = useState<{ title: string; recovery: string } | null>(null);
+  const [outdatedMinBuild, setOutdatedMinBuild] = useState<string | null>(null);
   const pwaInstall = usePwaInstall();
   const initialResolveKeyRef = useRef<string>('');
   const countdownVerifyInFlightRef = useRef<boolean>(false);
@@ -144,6 +150,23 @@ export const PreExamReadinessPage: React.FC = () => {
   useEffect(() => {
     document.title = `${t.student.prepTitle} | ${t.appName}`;
   }, [t.appName, t.student.prepTitle]);
+
+  useEffect(() => {
+    let active = true;
+    void probeInsforgePublicConfig()
+      .then((cfg) => {
+        if (!active || !cfg.reachable || !cfg.minClientBuild) return;
+        if (compareClientBuildVersions(CLIENT_BUILD_VERSION, cfg.minClientBuild) < 0) {
+          setOutdatedMinBuild(cfg.minClientBuild);
+        } else {
+          setOutdatedMinBuild(null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const applyResolvedToken = useCallback(
     (resolved: ResolvedStudentSessionToken, cleanToken: string) => {
@@ -690,6 +713,18 @@ export const PreExamReadinessPage: React.FC = () => {
         )}
 
         {/* SL6 F03: advisory device readiness, shown before and after the exam token is resolved */}
+        {outdatedMinBuild && (
+          <Alert variant="warning" title="Versi Aplikasi Perlu Diperbarui">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span>
+                Versi peramban ({CLIENT_BUILD_VERSION}) lebih lama daripada syarat minimal server ({outdatedMinBuild}). Muat ulang halaman sebelum memulai ujian.
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={() => window.location.reload()}>
+                Muat Ulang Halaman
+              </Button>
+            </div>
+          </Alert>
+        )}
         <DeviceReadinessPanel />
 
         {!loadingAssignments && !selectedAssignment && (

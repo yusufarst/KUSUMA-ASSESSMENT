@@ -108,6 +108,11 @@ export interface LiveExamQuestion {
   hasDiagramMedia?: boolean;
   mediaStorageStatus?: 'STORAGE_DISABLED_503' | 'INLINE_SVG_PREVIEW';
   diagramCaption?: string;
+  option_order?: string[] | null;
+  option_shuffle_applied?: boolean;
+  option_shuffle_mode?: 'AUTO' | 'SHUFFLE' | 'FIXED';
+  stimulus_group_id?: string | null;
+  stimulus_order?: number;
   isSyntheticFixture?: boolean;
 }
 
@@ -190,10 +195,12 @@ export interface LiveExamSubmissionResult {
   duplicate?: boolean;
   attempt_id: string;
   id_hasil?: string;
+  receipt_verification_code?: string | null;
   status: string;
-  jumlah_benar: number;
-  jumlah_salah: number;
-  tidak_dijawab: number;
+  answered_count?: number | null;
+  jumlah_benar: number | null;
+  jumlah_salah: number | null;
+  tidak_dijawab: number | null;
   show_score: boolean;
   nilai: number | null;
   waktu_mulai?: string;

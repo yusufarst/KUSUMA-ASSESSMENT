@@ -81,7 +81,10 @@ const SENSITIVE_AUDIT_KEYS = new Set([
   'token_code',
   'secret',
   'qr_payload',
+  'p_qr_payload',
   'active_qr_hash',
+  'new_token',
+  'p_new_token',
 ]);
 
 function stripSensitiveKeysDeep(value: unknown, depth = 0): unknown {
@@ -266,6 +269,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       reqParam('p_paket_id', 'text'),
       reqParam('p_session_token', 'text'),
       optParam('p_continuity_nonce', 'text', null),
+      optParam('p_identity_confirmed', 'boolean', false),
     ],
     paramsSchema: z
       .object({
@@ -273,6 +277,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_paket_id: nonEmptyText(128),
         p_session_token: nonEmptyText(64),
         p_continuity_nonce: optNullableText(128),
+        p_identity_confirmed: optNullableBool(),
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_START_OFFICIAL_EXAM'),
@@ -359,15 +364,55 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       reqParam('p_attempt_id', 'uuid'),
       reqParam('p_answers', 'jsonb'),
       optParam('p_heartbeat', 'boolean', true),
+      optParam('p_expected_reset_count', 'int', null),
+      optParam('p_expected_answer_reset_at', 'timestamptz', null),
+      optParam('p_continuity_nonce', 'text', null),
+      optParam('p_operation_id', 'uuid', null),
+      optParam('p_writer_lease_epoch', 'bigint', null),
     ],
     paramsSchema: z
       .object({
         p_attempt_id: UUID_STRING,
         p_answers: answerArraySchema,
         p_heartbeat: optNullableBool(),
+        p_expected_reset_count: optNullableInt(0, 1_000_000),
+        p_expected_answer_reset_at: optNullableText(64),
+        p_continuity_nonce: optNullableText(128),
+        p_operation_id: UUID_STRING.nullable().optional(),
+        p_writer_lease_epoch: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_SAVE_ANSWER_BATCH'),
+  },
+
+  rpc_claim_exam_writer_lease: {
+    rpcName: 'rpc_claim_exam_writer_lease',
+    allowedRoles: SISWA_ONLY,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 6_000,
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      reqParam('p_tab_id', 'text'),
+      reqParam('p_continuity_nonce', 'text'),
+      reqParam('p_expected_reset_count', 'int'),
+      optParam('p_expected_answer_reset_at', 'timestamptz', null),
+      optParam('p_force_takeover', 'boolean', false),
+      optParam('p_device_id', 'text', null),
+    ],
+    paramsSchema: z
+      .object({
+        p_attempt_id: UUID_STRING,
+        p_tab_id: nonEmptyText(128),
+        p_continuity_nonce: nonEmptyText(128),
+        p_expected_reset_count: z.number().int().min(0).max(1_000_000),
+        p_expected_answer_reset_at: optNullableText(64),
+        p_force_takeover: optNullableBool(),
+        p_device_id: optNullableText(128),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_CLAIM_EXAM_WRITER_LEASE'),
   },
 
   rpc_report_violation_pending: {
@@ -381,12 +426,22 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       reqParam('p_attempt_id', 'uuid'),
       reqParam('p_reason', 'text'),
       optParam('p_grace_seconds', 'int', 25),
+      optParam('p_event_uuid', 'uuid', null),
+      optParam('p_expected_reset_count', 'int', null),
+      optParam('p_expected_answer_reset_at', 'timestamptz', null),
+      optParam('p_continuity_nonce', 'text', null),
+      optParam('p_writer_lease_epoch', 'bigint', null),
     ],
     paramsSchema: z
       .object({
         p_attempt_id: UUID_STRING,
         p_reason: nonEmptyText(512),
         p_grace_seconds: optNullableInt(5, 60),
+        p_event_uuid: UUID_STRING.nullable().optional(),
+        p_expected_reset_count: optNullableInt(0, 1_000_000),
+        p_expected_answer_reset_at: optNullableText(64),
+        p_continuity_nonce: optNullableText(128),
+        p_writer_lease_epoch: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_REPORT_VIOLATION_PENDING'),
@@ -399,10 +454,22 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
     isMutation: true,
     returnMode: 'jsonb',
     statementTimeoutMs: 8_000,
-    paramsOrder: [reqParam('p_attempt_id', 'uuid')],
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      optParam('p_incident_id', 'uuid', null),
+      optParam('p_expected_reset_count', 'int', null),
+      optParam('p_expected_answer_reset_at', 'timestamptz', null),
+      optParam('p_continuity_nonce', 'text', null),
+      optParam('p_writer_lease_epoch', 'bigint', null),
+    ],
     paramsSchema: z
       .object({
         p_attempt_id: UUID_STRING,
+        p_incident_id: UUID_STRING.nullable().optional(),
+        p_expected_reset_count: optNullableInt(0, 1_000_000),
+        p_expected_answer_reset_at: optNullableText(64),
+        p_continuity_nonce: optNullableText(128),
+        p_writer_lease_epoch: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_RELEASE_VIOLATION_GRACE'),
@@ -419,12 +486,22 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       reqParam('p_attempt_id', 'uuid'),
       optParam('p_reason', 'text', null),
       optParam('p_final_answers', 'jsonb', []),
+      optParam('p_incident_id', 'uuid', null),
+      optParam('p_expected_reset_count', 'int', null),
+      optParam('p_expected_answer_reset_at', 'timestamptz', null),
+      optParam('p_continuity_nonce', 'text', null),
+      optParam('p_writer_lease_epoch', 'bigint', null),
     ],
     paramsSchema: z
       .object({
         p_attempt_id: UUID_STRING,
         p_reason: optNullableText(512),
         p_final_answers: answerArraySchema.nullable().optional(),
+        p_incident_id: UUID_STRING.nullable().optional(),
+        p_expected_reset_count: optNullableInt(0, 1_000_000),
+        p_expected_answer_reset_at: optNullableText(64),
+        p_continuity_nonce: optNullableText(128),
+        p_writer_lease_epoch: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -469,12 +546,22 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       reqParam('p_attempt_id', 'uuid'),
       optParam('p_final_answers', 'jsonb', []),
       optParam('p_status', 'text', 'SELESAI'),
+      optParam('p_expected_reset_count', 'int', null),
+      optParam('p_expected_answer_reset_at', 'timestamptz', null),
+      optParam('p_continuity_nonce', 'text', null),
+      optParam('p_operation_id', 'uuid', null),
+      optParam('p_writer_lease_epoch', 'bigint', null),
     ],
     paramsSchema: z
       .object({
         p_attempt_id: UUID_STRING,
         p_final_answers: answerArraySchema.nullable().optional(),
         p_status: optNullableText(32),
+        p_expected_reset_count: optNullableInt(0, 1_000_000),
+        p_expected_answer_reset_at: optNullableText(64),
+        p_continuity_nonce: optNullableText(128),
+        p_operation_id: UUID_STRING.nullable().optional(),
+        p_writer_lease_epoch: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -567,6 +654,8 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       reqParam('p_attempt_id', 'uuid'),
       reqParam('p_purpose', 'text'),
       optParam('p_ttl_minutes', 'int', 10),
+      optParam('p_reason_code', 'text', null),
+      optParam('p_reason_note', 'text', null),
     ],
     paramsSchema: z
       .object({
@@ -579,6 +668,8 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
             message: 'Tujuan token harus VIOLATION atau REENTRY.',
           }),
         p_ttl_minutes: optNullableInt(1, 120),
+        p_reason_code: optNullableText(64),
+        p_reason_note: optNullableText(512),
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -1029,6 +1120,11 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       optParam('p_signals', 'jsonb', {}),
       optParam('p_grace_seconds', 'int', 25),
       optParam('p_final_answers', 'jsonb', []),
+      optParam('p_expected_reset_count', 'int', null),
+      optParam('p_expected_answer_reset_at', 'timestamptz', null),
+      optParam('p_continuity_nonce', 'text', null),
+      optParam('p_operation_id', 'uuid', null),
+      optParam('p_writer_lease_epoch', 'bigint', null),
     ],
     paramsSchema: z
       .object({
@@ -1041,6 +1137,11 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_signals: z.record(z.string().max(64), z.unknown()).nullable().optional(),
         p_grace_seconds: optNullableInt(5, 60),
         p_final_answers: answerArraySchema.nullable().optional(),
+        p_expected_reset_count: optNullableInt(0, 1_000_000),
+        p_expected_answer_reset_at: optNullableText(64),
+        p_continuity_nonce: optNullableText(128),
+        p_operation_id: UUID_STRING.nullable().optional(),
+        p_writer_lease_epoch: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -1066,6 +1167,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       optParam('p_expected_answer_reset_at', 'timestamptz', null),
       optParam('p_expected_reset_count', 'int', null),
       optParam('p_recovery_grant_id', 'uuid', null),
+      optParam('p_operation_id', 'uuid', null),
     ],
     paramsSchema: z
       .object({
@@ -1075,6 +1177,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_expected_answer_reset_at: optNullableText(64),
         p_expected_reset_count: optNullableInt(0, 1_000_000),
         p_recovery_grant_id: UUID_STRING.nullable().optional(),
+        p_operation_id: UUID_STRING.nullable().optional(),
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -1112,7 +1215,13 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
     isMutation: true,
     returnMode: 'jsonb',
     statementTimeoutMs: 8_000,
-    paramsOrder: [reqParam('p_attempt_id', 'uuid'), reqParam('p_purpose', 'text'), optParam('p_ttl_seconds', 'int', 90)],
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      reqParam('p_purpose', 'text'),
+      optParam('p_ttl_seconds', 'int', 90),
+      optParam('p_reason_code', 'text', null),
+      optParam('p_reason_note', 'text', null),
+    ],
     paramsSchema: z
       .object({
         p_attempt_id: UUID_STRING,
@@ -1122,6 +1231,8 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
           .transform((v) => v.toUpperCase())
           .refine((v) => v === 'VIOLATION' || v === 'REENTRY', { message: 'Tujuan harus VIOLATION atau REENTRY.' }),
         p_ttl_seconds: optNullableInt(30, 300),
+        p_reason_code: optNullableText(64),
+        p_reason_note: optNullableText(512),
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -1604,7 +1715,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       .strict(),
     resolveAcxPolicy: staticAcx({
       actionName: 'ADMIN_ASSIGN_PHYSICAL_PROCTOR',
-      requiresConfirmationForStaff: false,
+      requiresConfirmationForStaff: true,
       requiresReauth: false,
       blockedDuringActiveExam: false,
     }),
@@ -1821,7 +1932,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       .strict(),
     resolveAcxPolicy: staticAcx({
       actionName: 'UPSERT_ROOM_ATTENDANCE',
-      requiresConfirmationForStaff: false,
+      requiresConfirmationForStaff: true,
       requiresReauth: false,
       blockedDuringActiveExam: false,
     }),
@@ -1899,7 +2010,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       .strict(),
     resolveAcxPolicy: staticAcx({
       actionName: 'UPSERT_ROOM_INCIDENT',
-      requiresConfirmationForStaff: false,
+      requiresConfirmationForStaff: true,
       requiresReauth: false,
       blockedDuringActiveExam: false,
     }),
@@ -1975,6 +2086,581 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_LIST_AUDIT_LOGS'),
+  },
+
+  // --------------------------------------------------------------------------
+  // SL10 RC8 Wave 3 (Migration 0026 — WP-05, WP-06, WP-08)
+  // --------------------------------------------------------------------------
+  rpc_append_room_minutes_addendum: {
+    rpcName: 'rpc_append_room_minutes_addendum',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_sesi_id', 'text'),
+      reqParam('p_ruang_id', 'text'),
+      reqParam('p_addendum_note', 'text'),
+    ],
+    paramsSchema: z
+      .object({
+        p_sesi_id: nonEmptyText(128),
+        p_ruang_id: nonEmptyText(128),
+        p_addendum_note: z.string().trim().min(3).max(2000),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'APPEND_ROOM_MINUTES_ADDENDUM',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => `${String(p.p_sesi_id ?? '')}:${String(p.p_ruang_id ?? '')}`,
+  },
+
+  rpc_send_directed_warning: {
+    rpcName: 'rpc_send_directed_warning',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_sesi_id', 'text'),
+      reqParam('p_ruang_id', 'text'),
+      reqParam('p_message_text', 'text'),
+      optParam('p_severity', 'text', 'PERINGATAN'),
+      optParam('p_target_attempt_id', 'uuid', null),
+    ],
+    paramsSchema: z
+      .object({
+        p_sesi_id: nonEmptyText(128),
+        p_ruang_id: nonEmptyText(128),
+        p_message_text: nonEmptyText(500),
+        p_severity: z
+          .preprocess(
+            (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+            z.enum(['INFO', 'PERINGATAN', 'TEGAS'])
+          )
+          .nullable()
+          .optional(),
+        p_target_attempt_id: UUID_STRING.nullable().optional(),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'SEND_DIRECTED_WARNING',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) =>
+      p.p_target_attempt_id ? String(p.p_target_attempt_id) : `${String(p.p_sesi_id ?? '')}:${String(p.p_ruang_id ?? '')}`,
+  },
+
+  rpc_student_request_help: {
+    rpcName: 'rpc_student_request_help',
+    allowedRoles: SISWA_ONLY,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      optParam('p_category', 'text', 'TEKNIS'),
+      optParam('p_message_text', 'text', ''),
+    ],
+    paramsSchema: z
+      .object({
+        p_attempt_id: UUID_STRING,
+        p_category: z
+          .preprocess(
+            (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+            z.enum(['TEKNIS', 'KONEKSI', 'SOAL_TAMPILAN', 'AKSESIBILITAS', 'LAINNYA'])
+          )
+          .nullable()
+          .optional(),
+        p_message_text: optNullableText(500),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_STUDENT_REQUEST_HELP'),
+    extractTargetId: (p) => String(p.p_attempt_id ?? ''),
+  },
+
+  rpc_staff_acknowledge_help_request: {
+    rpcName: 'rpc_staff_acknowledge_help_request',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_help_id', 'uuid'),
+      optParam('p_status', 'text', 'ACKNOWLEDGED'),
+      optParam('p_resolution_note', 'text', ''),
+    ],
+    paramsSchema: z
+      .object({
+        p_help_id: UUID_STRING,
+        p_status: z
+          .preprocess(
+            (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+            z.enum(['ACKNOWLEDGED', 'RESOLVED'])
+          )
+          .nullable()
+          .optional(),
+        p_resolution_note: optNullableText(500),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'STAFF_ACKNOWLEDGE_HELP_REQUEST',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => String(p.p_help_id ?? ''),
+  },
+
+  rpc_staff_set_inspection_hold: {
+    rpcName: 'rpc_staff_set_inspection_hold',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      reqParam('p_hold_active', 'boolean'),
+      optParam('p_reason', 'text', ''),
+    ],
+    paramsSchema: z
+      .object({
+        p_attempt_id: UUID_STRING,
+        p_hold_active: z.boolean(),
+        p_reason: optNullableText(500),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'STAFF_SET_INSPECTION_HOLD',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => String(p.p_attempt_id ?? ''),
+  },
+
+  rpc_staff_record_flag_review: {
+    rpcName: 'rpc_staff_record_flag_review',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 10_000,
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      reqParam('p_decision_type', 'text'),
+      reqParam('p_reason_code', 'text'),
+      reqParam('p_reason_note', 'text'),
+      optParam('p_violation_log_id', 'uuid', null),
+      optParam('p_incident_id', 'uuid', null),
+      optParam('p_expires_at', 'timestamptz', null),
+    ],
+    paramsSchema: z
+      .object({
+        p_attempt_id: UUID_STRING,
+        p_decision_type: z.preprocess(
+          (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+          z.enum([
+            'INSPECTION_NOTE',
+            'ESCALATED_TO_ADMIN',
+            'FLAG_CONFIRMED',
+            'FLAG_REVERSED_FALSE_POSITIVE',
+            'EMERGENCY_EXCEPTION',
+            'ACADEMIC_REVIEW_CLEARED',
+            'ACADEMIC_REVIEW_RETAINED',
+          ])
+        ),
+        p_reason_code: z.string().trim().min(2).max(64),
+        p_reason_note: z.string().trim().min(3).max(1000),
+        p_violation_log_id: UUID_STRING.nullable().optional(),
+        p_incident_id: UUID_STRING.nullable().optional(),
+        p_expires_at: z.string().datetime({ offset: true }).nullable().optional(),
+      })
+      .strict(),
+    resolveAcxPolicy: (p) => {
+      const dec = String(p.p_decision_type ?? '').trim().toUpperCase();
+      return {
+        actionName: 'STAFF_RECORD_FLAG_REVIEW',
+        requiresConfirmationForStaff: true,
+        requiresReauth: dec === 'FLAG_REVERSED_FALSE_POSITIVE' || dec === 'EMERGENCY_EXCEPTION',
+        blockedDuringActiveExam: false,
+      };
+    },
+    extractTargetId: (p) => String(p.p_attempt_id ?? ''),
+  },
+
+  rpc_staff_manage_accommodation: {
+    rpcName: 'rpc_staff_manage_accommodation',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_id_siswa', 'text'),
+      optParam('p_attempt_id', 'uuid', null),
+      optParam('p_extra_grace_seconds', 'int', 0),
+      optParam('p_fullscreen_exempt', 'boolean', false),
+      optParam('p_reason', 'text', ''),
+      optParam('p_active', 'boolean', true),
+      optParam('p_expires_at', 'timestamptz', null),
+    ],
+    paramsSchema: z
+      .object({
+        p_id_siswa: nonEmptyText(128),
+        p_attempt_id: UUID_STRING.nullable().optional(),
+        p_extra_grace_seconds: optNullableInt(0, 95),
+        p_fullscreen_exempt: optNullableBool(),
+        p_reason: optNullableText(500),
+        p_active: optNullableBool(),
+        p_expires_at: z.string().datetime({ offset: true }).nullable().optional(),
+      })
+      .strict(),
+    resolveAcxPolicy: (p) => ({
+      actionName: 'STAFF_MANAGE_ACCOMMODATION',
+      requiresConfirmationForStaff: true,
+      requiresReauth: Boolean(p.p_fullscreen_exempt),
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => String(p.p_attempt_id ?? p.p_id_siswa ?? ''),
+  },
+
+  rpc_staff_verify_submission_receipt: {
+    rpcName: 'rpc_staff_verify_submission_receipt',
+    allowedRoles: STAFF_ROLES,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [reqParam('p_verification_code', 'text')],
+    paramsSchema: z
+      .object({
+        p_verification_code: nonEmptyText(64),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('STAFF_VERIFY_SUBMISSION_RECEIPT'),
+  },
+
+  rpc_admin_create_audit_checkpoint: {
+    rpcName: 'rpc_admin_create_audit_checkpoint',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 15_000,
+    paramsOrder: [
+      reqParam('p_stream_name', 'text'),
+      optParam('p_window_from', 'timestamptz', null),
+      optParam('p_window_to', 'timestamptz', null),
+    ],
+    paramsSchema: z
+      .object({
+        p_stream_name: z.preprocess(
+          (v) => (typeof v === 'string' ? v.trim().toLowerCase() : v),
+          z.enum(['activity', 'violation', 'session', 'operational'])
+        ),
+        p_window_from: z.string().datetime({ offset: true }).nullable().optional(),
+        p_window_to: z.string().datetime({ offset: true }).nullable().optional(),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'ADMIN_CREATE_AUDIT_CHECKPOINT',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => String(p.p_stream_name ?? ''),
+  },
+
+  rpc_admin_verify_audit_checkpoints: {
+    rpcName: 'rpc_admin_verify_audit_checkpoints',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 12_000,
+    paramsOrder: [reqParam('p_stream_name', 'text')],
+    paramsSchema: z
+      .object({
+        p_stream_name: z.preprocess(
+          (v) => (typeof v === 'string' ? v.trim().toLowerCase() : v),
+          z.enum(['activity', 'violation', 'session', 'operational'])
+        ),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('ADMIN_VERIFY_AUDIT_CHECKPOINTS'),
+  },
+
+  rpc_staff_issue_attendance_qr: {
+    rpcName: 'rpc_staff_issue_attendance_qr',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_sesi_id', 'text'),
+      reqParam('p_peserta_id', 'text'),
+      optParam('p_ttl_minutes', 'int', 120),
+    ],
+    paramsSchema: z
+      .object({
+        p_sesi_id: nonEmptyText(128),
+        p_peserta_id: nonEmptyText(128),
+        p_ttl_minutes: optNullableInt(10, 720),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'STAFF_ISSUE_ATTENDANCE_QR',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => `${String(p.p_sesi_id ?? '')}:${String(p.p_peserta_id ?? '')}`,
+    sanitizeForAudit: (_p, rawResult) => {
+      const obj = rawResult && typeof rawResult === 'object' ? (rawResult as Record<string, unknown>) : {};
+      return {
+        sesi_id: obj.sesi_id ?? null,
+        peserta_id: obj.peserta_id ?? null,
+        expires_at: obj.expires_at ?? null,
+      };
+    },
+  },
+
+  rpc_staff_verify_attendance_qr: {
+    rpcName: 'rpc_staff_verify_attendance_qr',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_sesi_id', 'text'),
+      reqParam('p_ruang_id', 'text'),
+      reqParam('p_qr_payload', 'text'),
+    ],
+    paramsSchema: z
+      .object({
+        p_sesi_id: nonEmptyText(128),
+        p_ruang_id: nonEmptyText(128),
+        p_qr_payload: nonEmptyText(1024),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'STAFF_VERIFY_ATTENDANCE_QR',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => `${String(p.p_sesi_id ?? '')}:${String(p.p_ruang_id ?? '')}`,
+    sanitizeForAudit: (_p, rawResult) => {
+      const obj = rawResult && typeof rawResult === 'object' ? (rawResult as Record<string, unknown>) : {};
+      return {
+        verified: obj.verified ?? obj.ok ?? null,
+        sesi_id: obj.sesi_id ?? null,
+        ruang_id: obj.ruang_id ?? null,
+        peserta_id: obj.peserta_id ?? null,
+      };
+    },
+  },
+
+  rpc_admin_rotate_session_token_v2: {
+    rpcName: 'rpc_admin_rotate_session_token_v2',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 10_000,
+    paramsOrder: [
+      reqParam('p_sesi_id', 'text'),
+      reqParam('p_new_token', 'text'),
+      optParam('p_ttl_seconds', 'int', null),
+      optParam('p_overlap_seconds', 'int', 120),
+      optParam('p_expected_updated_at', 'timestamptz', null),
+    ],
+    paramsSchema: z
+      .object({
+        p_sesi_id: nonEmptyText(128),
+        p_new_token: z
+          .string()
+          .trim()
+          .transform((v) => v.toUpperCase())
+          .refine((v) => /^[A-Z0-9_-]{4,32}$/.test(v), {
+            message: 'Kode Masuk Ujian harus 4-32 karakter (A-Z, 0-9, -, _).',
+          }),
+        p_ttl_seconds: optNullableInt(60, 86_400),
+        p_overlap_seconds: optNullableInt(0, 1_800),
+        p_expected_updated_at: z.string().datetime({ offset: true }).nullable().optional(),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'ADMIN_ROTATE_SESSION_TOKEN_V2',
+      requiresConfirmationForStaff: true,
+      requiresReauth: true,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => String(p.p_sesi_id ?? ''),
+    sanitizeForAudit: (p, rawResult) => {
+      const obj = rawResult && typeof rawResult === 'object' ? (rawResult as Record<string, unknown>) : {};
+      return {
+        ok: obj.ok ?? null,
+        sesi_id: obj.sesi_id ?? p.p_sesi_id ?? null,
+        token_ttl_seconds: obj.token_ttl_seconds ?? null,
+        previous_token_valid_until: obj.previous_token_valid_until ?? null,
+      };
+    },
+  },
+
+  rpc_staff_list_attempt_timeline: {
+    rpcName: 'rpc_staff_list_attempt_timeline',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 10_000,
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      optParam('p_cursor_at', 'timestamptz', null),
+      optParam('p_cursor_id', 'uuid', null),
+      optParam('p_limit', 'int', 50),
+    ],
+    paramsSchema: z
+      .object({
+        p_attempt_id: UUID_STRING,
+        p_cursor_at: z.string().datetime({ offset: true }).nullable().optional(),
+        p_cursor_id: UUID_STRING.nullable().optional(),
+        p_limit: optNullableInt(1, 200),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('STAFF_LIST_ATTEMPT_TIMELINE'),
+  },
+
+  rpc_get_room_bap_draft: {
+    rpcName: 'rpc_get_room_bap_draft',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 10_000,
+    paramsOrder: [reqParam('p_sesi_id', 'text'), reqParam('p_ruang_id', 'text')],
+    paramsSchema: z
+      .object({
+        p_sesi_id: nonEmptyText(128),
+        p_ruang_id: nonEmptyText(128),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('GET_ROOM_BAP_DRAFT'),
+  },
+
+  rpc_admin_get_flagged_escalations: {
+    rpcName: 'rpc_admin_get_flagged_escalations',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 10_000,
+    paramsOrder: [optParam('p_sesi_id', 'text', null), optParam('p_limit', 'int', 50)],
+    paramsSchema: z
+      .object({
+        p_sesi_id: optNullableText(128),
+        p_limit: optNullableInt(1, 200),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('ADMIN_GET_FLAGGED_ESCALATIONS'),
+  },
+
+  // --------------------------------------------------------------------------
+  // SL10 RC8 Wave 4 (Migration 0027 — WP-07: Question/Option/Stimulus Ordering)
+  // --------------------------------------------------------------------------
+  rpc_staff_set_question_presentation: {
+    rpcName: 'rpc_staff_set_question_presentation',
+    allowedRoles: ADMIN_GURU,
+    allowMustChangePassword: false,
+    isMutation: true,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      reqParam('p_question_id', 'uuid'),
+      optParam('p_option_shuffle_mode', 'text', 'AUTO'),
+      optParam('p_stimulus_group_id', 'text', null),
+      optParam('p_stimulus_order', 'int', 0),
+    ],
+    paramsSchema: z
+      .object({
+        p_question_id: UUID_STRING,
+        p_option_shuffle_mode: z
+          .preprocess(
+            (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+            z.enum(['AUTO', 'SHUFFLE', 'FIXED'])
+          )
+          .nullable()
+          .optional(),
+        p_stimulus_group_id: optNullableText(64),
+        p_stimulus_order: optNullableInt(0, 10_000),
+      })
+      .strict(),
+    resolveAcxPolicy: staticAcx({
+      actionName: 'STAFF_SET_QUESTION_PRESENTATION',
+      requiresConfirmationForStaff: true,
+      requiresReauth: false,
+      blockedDuringActiveExam: false,
+    }),
+    extractTargetId: (p) => String(p.p_question_id ?? ''),
+  },
+
+  // --------------------------------------------------------------------------
+  // SL10 RC8 Wave 5 (Migration 0028 — WP-09: Post-Exam Review Analytics & Forensics)
+  // --------------------------------------------------------------------------
+  rpc_staff_get_post_exam_review_analytics: {
+    rpcName: 'rpc_staff_get_post_exam_review_analytics',
+    allowedRoles: STAFF_ROLES,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 12_000,
+    paramsOrder: [
+      reqParam('p_paket_id', 'text'),
+      optParam('p_sesi_id', 'text', null),
+      optParam('p_ruang_id', 'text', null),
+      optParam('p_period_id', 'text', null),
+      optParam('p_limit', 'int', 200),
+    ],
+    paramsSchema: z
+      .object({
+        p_paket_id: nonEmptyText(128),
+        p_sesi_id: optNullableText(128),
+        p_ruang_id: optNullableText(128),
+        p_period_id: optNullableText(128),
+        p_limit: optNullableInt(1, 300),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('STAFF_GET_POST_EXAM_REVIEW_ANALYTICS'),
+  },
+
+  rpc_staff_get_attempt_forensic_report: {
+    rpcName: 'rpc_staff_get_attempt_forensic_report',
+    allowedRoles: STAFF_ROLES,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 10_000,
+    paramsOrder: [reqParam('p_attempt_id', 'uuid')],
+    paramsSchema: z
+      .object({
+        p_attempt_id: UUID_STRING,
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('STAFF_GET_ATTEMPT_FORENSIC_REPORT'),
   },
 });
 
@@ -2233,6 +2919,46 @@ export const DENIED_RPCS: Readonly<Record<string, DeniedRpcEntry>> = Object.free
     rpcName: 'rpc_recover_media_maintenance_fence',
     category: 'SL5_MEDIA_ONLY',
     reason: 'Pemulihan penanda media wajib lewat `/api/media/reconcile/recover` (ACX + reauth + idempotensi + rekonsiliasi jurnal).',
+  },
+  _sl10_validate_unlock_reason: {
+    rpcName: '_sl10_validate_unlock_reason',
+    category: 'INTERNAL_ONLY',
+    reason: 'Helper internal validasi alasan pembukaan kunci ujian SL10, bukan RPC klien.',
+  },
+  _sl10_record_qbank_access_audit: {
+    rpcName: '_sl10_record_qbank_access_audit',
+    category: 'INTERNAL_ONLY',
+    reason: 'Helper audit internal akses & ekspor bank soal SL10, bukan RPC klien.',
+  },
+  _sl10_question_order_key: {
+    rpcName: '_sl10_question_order_key',
+    category: 'INTERNAL_ONLY',
+    reason: 'Helper deterministik urutan soal & kelompok stimulus SL10, bukan RPC klien.',
+  },
+  _sl10_is_position_dependent_option: {
+    rpcName: '_sl10_is_position_dependent_option',
+    category: 'INTERNAL_ONLY',
+    reason: 'Predikat internal deteksi opsi bergantung posisi, bukan RPC klien.',
+  },
+  _sl10_compute_option_order: {
+    rpcName: '_sl10_compute_option_order',
+    category: 'INTERNAL_ONLY',
+    reason: 'Helper internal permutasi opsi deterministik SL10, bukan RPC klien.',
+  },
+  _sl10_resolve_effective_option_order: {
+    rpcName: '_sl10_resolve_effective_option_order',
+    category: 'INTERNAL_ONLY',
+    reason: 'Helper internal rekonsiliasi urutan opsi tersimpan SL10, bukan RPC klien.',
+  },
+  _sl10_pin_attempt_presentation_row: {
+    rpcName: '_sl10_pin_attempt_presentation_row',
+    category: 'INTERNAL_ONLY',
+    reason: 'Fungsi trigger internal penyematan presentasi attempt SL10, bukan RPC klien.',
+  },
+  _sl10_track_answer_transition: {
+    rpcName: '_sl10_track_answer_transition',
+    category: 'INTERNAL_ONLY',
+    reason: 'Fungsi trigger internal penghitung transisi jawaban sah SL10, bukan RPC klien.',
   },
 });
 

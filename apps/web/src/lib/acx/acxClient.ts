@@ -230,6 +230,21 @@ const TARGET_LABELS: Readonly<Record<string, string>> = Object.freeze({
   rpc_admin_link_provisioned_account: 'Tautkan akun pengguna',
   rpc_admin_record_credential_reset: 'Catat reset kredensial',
   rpc_record_exam_integrity_event: 'Catat kejadian integritas ujian',
+  rpc_admin_assign_physical_room_proctor: 'Tugaskan pengawas ruang fisik',
+  rpc_upsert_room_attendance: 'Catat kehadiran peserta ruang',
+  rpc_upsert_room_minutes: 'Simpan atau finalisasi berita acara ruang',
+  rpc_upsert_room_incident: 'Catat insiden pelaksanaan ruang',
+  rpc_append_room_minutes_addendum: 'Tambahkan adendum berita acara ruang',
+  rpc_send_directed_warning: 'Kirim peringatan tertib ke peserta/ruang',
+  rpc_staff_acknowledge_help_request: 'Tanggapi permintaan bantuan peserta',
+  rpc_staff_set_inspection_hold: 'Tahan sementara pemeriksaan peserta',
+  rpc_staff_record_flag_review: 'Catat tinjauan pelanggaran atau eskalasi',
+  rpc_staff_manage_accommodation: 'Atur akomodasi aksesibilitas peserta',
+  rpc_admin_create_audit_checkpoint: 'Buat checkpoint integritas log audit',
+  rpc_staff_issue_attendance_qr: 'Terbitkan QR kehadiran peserta',
+  rpc_staff_verify_attendance_qr: 'Verifikasi QR kehadiran peserta',
+  rpc_admin_rotate_session_token_v2: 'Rotasi Kode Masuk Ujian terjadwal',
+  rpc_staff_set_question_presentation: 'Atur pengacakan opsi & kelompok stimulus soal',
 });
 
 function describeTarget(d: AcxRequestDescriptor): string {

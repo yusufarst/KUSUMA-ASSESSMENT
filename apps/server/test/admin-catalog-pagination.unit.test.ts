@@ -384,6 +384,9 @@ function makeCatalogPool(opts: { denyTeacherQuestionRpc?: boolean } = {}): {
               }
             }
             if (sql.includes('total_in_package')) {
+              const limit = sql.includes('LIMIT $') ? Number(values[values.length - 2] ?? 25) : 25;
+              const offset = sql.includes('LIMIT $') ? Number(values[values.length - 1] ?? 0) : 0;
+              const sliced = filteredQ.slice(offset, offset + limit);
               return {
                 command: 'SELECT',
                 rowCount: 1,
@@ -396,6 +399,7 @@ function makeCatalogPool(opts: { denyTeacherQuestionRpc?: boolean } = {}): {
                     inactive_question_count: questions.filter((q) => q.status !== 'AKTIF').length,
                     max_urutan: questions.length,
                     filtered_total: filteredQ.length,
+                    ...(sql.includes('rows_json') ? { rows_json: sliced } : {}),
                   } as unknown as R,
                 ],
               };

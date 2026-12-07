@@ -104,7 +104,7 @@ export function registerRealtimeRoutes(app: FastifyInstance, deps: RealtimeRoute
         if (rawCursor !== 'HEAD' && !CURSOR_REGEX.test(rawCursor)) {
           throw new GatewayError('INPUT_INVALID', 400, 'Kursor realtime tidak valid.');
         }
-        hub.assertCapacity(claimOnly.claims.sid);
+        hub.assertCapacity(claimOnly.claims.sid, claimOnly.claims.app_role);
         // FD-PERF-01: Single verified TX runs SAS validation + channel authorization + initial catch-up probe.
         let verifiedSession: VerifiedAuthSession | null = null;
         initial = await fetcher({
@@ -152,7 +152,7 @@ export function registerRealtimeRoutes(app: FastifyInstance, deps: RealtimeRoute
         if (rawCursor !== 'HEAD' && !CURSOR_REGEX.test(rawCursor)) {
           throw new GatewayError('INPUT_INVALID', 400, 'Kursor realtime tidak valid.');
         }
-        hub.assertCapacity(authCtx.session.sessionId);
+        hub.assertCapacity(authCtx.session.sessionId, authCtx.session.role);
         // Authorization probe BEFORE the stream opens, so denials are real HTTP statuses (403/401), not stream events.
         initial = await fetcher({ authCtx, channel, cursor: rawCursor, limit: 100 });
         cursor = rawCursor === 'HEAD' || initial.cursorReset ? initial.nextCursor : rawCursor;

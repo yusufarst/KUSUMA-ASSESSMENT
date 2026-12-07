@@ -127,10 +127,33 @@ export function mapPgErrorToGatewayReply(
 
   const pgCode = getPgStringField(err, 'code');
   const pgMsg = getPgStringField(err, 'message');
+  const prefixMatch = pgMsg.trim().match(/^([A-Z][A-Z0-9_]{2,60})\s*:/);
+  const pgPrefixCode = prefixMatch ? prefixMatch[1] : undefined;
+
+  if (pgPrefixCode === 'MINUTES_FINALIZED_LOCKED') {
+    return reply.code(409).send({
+      error: 'MINUTES_FINALIZED_LOCKED',
+      code: pgCode || '42501',
+      message: sanitizeSafePgMessage(
+        pgMsg,
+        'Berita acara ruang sudah difinalisasi dan terkunci. Tambahkan catatan adendum bila diperlukan.'
+      ),
+      requestId,
+    });
+  }
 
   if (pgCode === '42501') {
+    const mapped42501Error =
+      pgPrefixCode === 'ATTENDANCE_REQUIRED_FOR_ADMISSION' ||
+      pgPrefixCode === 'SESSION_TOKEN_EXPIRED' ||
+      pgPrefixCode === 'APPEND_ONLY_EVIDENCE_PROTECTED' ||
+      pgPrefixCode === 'PRACTICE_REVIEW_OFFICIAL_FORBIDDEN' ||
+      pgPrefixCode === 'PRACTICE_REVIEW_DISABLED' ||
+      pgPrefixCode === 'OFFICIAL_EXAM_REUSE_BLOCKED'
+        ? pgPrefixCode
+        : 'FORBIDDEN';
     return reply.code(403).send({
-      error: 'FORBIDDEN',
+      error: mapped42501Error,
       code: '42501',
       message: sanitizeSafePgMessage(
         pgMsg,
@@ -186,8 +209,12 @@ export function mapPgErrorToGatewayReply(
   }
 
   if (pgCode === '22023' || pgCode === '22P02' || pgCode === '22001' || pgCode === '22007') {
+    const mapped22023Error =
+      pgPrefixCode === 'UNLOCK_REASON_REQUIRED'
+        ? pgPrefixCode
+        : 'INPUT_INVALID';
     return reply.code(400).send({
-      error: 'INPUT_INVALID',
+      error: mapped22023Error,
       code: pgCode,
       message: sanitizeSafePgMessage(pgMsg, 'Format parameter masukan tidak valid.'),
       requestId,
@@ -221,6 +248,13 @@ const EXAM_ENGINE_FORBIDDEN_CODES = new Set([
   'CROSS_ATTEMPT_GRANT_FORBIDDEN',
   'GENERIC_TRANSFER_FORBIDDEN',
   'TRANSFER_TARGET_MISMATCH',
+  'NETWORK_NOT_ALLOWED',
+  'ATTENDANCE_REQUIRED_FOR_ADMISSION',
+  'SESSION_TOKEN_EXPIRED',
+  'APPEND_ONLY_EVIDENCE_PROTECTED',
+  'PRACTICE_REVIEW_OFFICIAL_FORBIDDEN',
+  'PRACTICE_REVIEW_DISABLED',
+  'OFFICIAL_EXAM_REUSE_BLOCKED',
 ]);
 
 const EXAM_ENGINE_NOT_FOUND_CODES = new Set([
@@ -230,11 +264,16 @@ const EXAM_ENGINE_NOT_FOUND_CODES = new Set([
 const EXAM_ENGINE_BAD_REQUEST_CODES = new Set([
   'INVALID_CONTINUITY_NONCE',
   'INPUT_INVALID',
+  'INVALID_QUESTION_IN_BATCH',
+  'REVISION_LEAP_REJECTED',
+  'UNLOCK_REASON_REQUIRED',
 ]);
 
 export function resolveExamRejectionHttpStatus(errorCode: string): number {
   const norm = errorCode.trim().toUpperCase();
-  if (norm === 'TOKEN_ATTEMPTS_EXHAUSTED') return 429;
+  if (norm === 'TOKEN_ATTEMPTS_EXHAUSTED' || norm === 'HELP_REQUEST_COOLDOWN' || norm === 'EXPORT_QUOTA_EXCEEDED') return 429;
+  if (norm === 'CLIENT_BUILD_OUTDATED') return 426;
+  if (norm === 'MINUTES_FINALIZED_LOCKED' || norm === 'INSPECTION_HOLD_ACTIVE') return 409;
   if (norm === 'TOKEN_INVALID' || norm === 'TOKEN_EXPIRED' || norm === 'NO_ACTIVE_TOKEN') return 403;
   if (EXAM_ENGINE_FORBIDDEN_CODES.has(norm)) return 403;
   if (EXAM_ENGINE_NOT_FOUND_CODES.has(norm)) return 404;

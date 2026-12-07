@@ -105,15 +105,26 @@ export class EntryTokenRateLimiter {
     nowMs: number
   ): void {
     if (buckets.size < maxSize) return;
+    let inspected = 0;
+    let oldestKey: string | undefined;
+    const unlockedFallback: string[] = [];
     for (const [k, b] of buckets.entries()) {
+      if (oldestKey === undefined) oldestKey = k;
+      inspected += 1;
       if (b.lockedUntilMs <= nowMs && nowMs - b.windowStartedAtMs > windowMs) {
         buckets.delete(k);
+        if (buckets.size < maxSize) return;
+      } else if (b.lockedUntilMs <= nowMs) {
+        unlockedFallback.push(k);
       }
-      if (buckets.size < maxSize) return;
+      if (inspected >= 16) break;
     }
-    for (const k of buckets.keys()) {
+    for (const k of unlockedFallback) {
       buckets.delete(k);
       if (buckets.size < maxSize) return;
+    }
+    if (buckets.size >= maxSize && oldestKey !== undefined) {
+      buckets.delete(oldestKey);
     }
   }
 

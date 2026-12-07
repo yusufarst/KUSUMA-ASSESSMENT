@@ -75,7 +75,7 @@ function sendAuthError(reply: FastifyReply, err: unknown, requestId: string): Fa
 }
 
 function parseLoginPayload(request: FastifyRequest, body: Record<string, unknown>, config: ServerConfig) {
-  const clientIp = extractTrustedClientIp(request, config.server.trustProxyHops);
+  const clientIp = extractTrustedClientIp(request, config.server.trustProxyHops, config.server.trustedProxyCidrs);
   const userAgent = typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined;
   return {
     identifier: String(body.identifier ?? ''),
@@ -122,7 +122,7 @@ function parseRefreshPayload(request: FastifyRequest, body: Record<string, unkno
     refreshToken: token,
     ...(devId ? { deviceId: devId } : {}),
     ...(reqId ? { refreshRequestId: reqId } : {}),
-    clientIp: extractTrustedClientIp(request, config.server.trustProxyHops),
+    clientIp: extractTrustedClientIp(request, config.server.trustProxyHops, config.server.trustedProxyCidrs),
   };
 }
 
@@ -500,12 +500,54 @@ export function registerAuthRoutes(app: FastifyInstance, options: RegisterAuthRo
   app.post('/api/auth/student/verify-entry-code', { preHandler: [requireStudent] }, async (request, reply) => {
     try {
       const body = asObjectBody(request.body);
-      const trustedIp = extractTrustedClientIp(request, config.server.trustProxyHops);
+      const trustedIp = extractTrustedClientIp(request, config.server.trustProxyHops, config.server.trustedProxyCidrs);
       const out = await authService.verifyStudentEntryCode(
         request.auth!,
         body.session_token ?? body.p_session_token,
         trustedIp
       );
+      return reply.code(200).send(out);
+    } catch (err) {
+      return sendAuthError(reply, err, request.id);
+    }
+  });
+
+  app.post('/api/auth/device-binding/register', { preHandler: [requireAuthActive] }, async (request, reply) => {
+    try {
+      const body = asObjectBody(request.body);
+      const out = await authService.registerDeviceBindingKey(request.auth!, {
+        deviceId: String(body.device_id ?? request.headers['x-device-id'] ?? ''),
+        publicKeySpkiB64: String(body.public_key_spki_b64 ?? ''),
+      });
+      return reply.code(200).send(out);
+    } catch (err) {
+      return sendAuthError(reply, err, request.id);
+    }
+  });
+
+  app.post('/api/auth/device-binding/challenge', { preHandler: [requireAuthActive] }, async (request, reply) => {
+    try {
+      const body = asObjectBody(request.body);
+      const out = await authService.issueDeviceBindingChallenge(request.auth!, {
+        deviceId: String(body.device_id ?? request.headers['x-device-id'] ?? ''),
+        ...(typeof body.purpose === 'string' ? { purpose: body.purpose } : {}),
+      });
+      return reply.code(200).send(out);
+    } catch (err) {
+      return sendAuthError(reply, err, request.id);
+    }
+  });
+
+  app.post('/api/auth/device-binding/verify', { preHandler: [requireAuthActive] }, async (request, reply) => {
+    try {
+      const body = asObjectBody(request.body);
+      const out = await authService.verifyDeviceBindingAssertion(request.auth!, {
+        challengeId: String(body.challenge_id ?? ''),
+        deviceId: String(body.device_id ?? request.headers['x-device-id'] ?? ''),
+        keyFingerprint: String(body.key_fingerprint ?? ''),
+        signatureB64: String(body.signature_b64 ?? ''),
+        ...(typeof body.context_digest === 'string' ? { clientContextDigest: body.context_digest } : {}),
+      });
       return reply.code(200).send(out);
     } catch (err) {
       return sendAuthError(reply, err, request.id);

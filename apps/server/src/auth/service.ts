@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { ServerConfig } from '../config/env.js';
 import { sharedEntryTokenRateLimiter } from '../security/entryTokenRateLimit.js';
 import {
@@ -568,6 +569,14 @@ export function createAuthService(deps: AuthServiceDeps) {
         multiSessionRoles: ['ADMIN', 'GURU', 'PENGAWAS'],
         authMode: 'STANDALONE_SL3',
         clientCategories: [...CLIENT_TYPES],
+        minClientBuild: config.server.minClientBuild ?? null,
+        serverBuildVersion: config.server.clientBuildVersion ?? null,
+        capabilities: {
+          deviceKeyBinding: true,
+          authoritativeResetEpoch: true,
+          itemLevelAnswerAck: true,
+          singleWriterLease: true,
+        },
       };
     },
 
@@ -2157,6 +2166,176 @@ export function createAuthService(deps: AuthServiceDeps) {
         }
         throw err;
       }
+    },
+
+    async registerDeviceBindingKey(
+      authCtx: AuthenticatedContext,
+      input: { deviceId: string; publicKeySpkiB64: string }
+    ): Promise<Record<string, unknown>> {
+      const deviceId = typeof input.deviceId === 'string' ? input.deviceId.trim().slice(0, 128) : '';
+      const spkiB64 = typeof input.publicKeySpkiB64 === 'string' ? input.publicKeySpkiB64.trim() : '';
+      if (!deviceId || !spkiB64 || spkiB64.length > 1024) {
+        throw new AuthServiceError('INPUT_INVALID', 400, 'Parameter pengikatan kunci perangkat tidak valid.');
+      }
+
+      let spkiDer: Buffer;
+      try {
+        spkiDer = Buffer.from(spkiB64, 'base64');
+        crypto.createPublicKey({ key: spkiDer, format: 'der', type: 'spki' });
+      } catch {
+        throw new AuthServiceError('INVALID_PUBLIC_KEY', 400, 'Format kunci publik WebCrypto SPKI tidak valid.');
+      }
+
+      const keyFingerprint = crypto.createHash('sha256').update(spkiDer).digest('hex');
+      const res = await withInternalAuthRpc<Record<string, unknown>>(
+        pool,
+        'auth.rpc_internal_device_binding',
+        `SELECT auth.rpc_internal_device_binding('REGISTER_KEY', $1::jsonb) AS result;`,
+        [
+          JSON.stringify({
+            user_id: authCtx.session.userId,
+            session_id: authCtx.session.sessionId,
+            device_id: deviceId,
+            public_key_spki_b64: spkiB64,
+            key_fingerprint: keyFingerprint,
+          }),
+        ]
+      );
+      if (!res?.ok) {
+        throw new AuthServiceError(String(res?.code ?? 'DEVICE_BINDING_FAILED'), 400, 'Registrasi kunci perangkat gagal.');
+      }
+      return {
+        registered: true,
+        keyId: res.key_id ?? null,
+        keyFingerprint,
+        deviceId,
+        algorithm: 'ECDSA_P256_SHA256',
+      };
+    },
+
+    async issueDeviceBindingChallenge(
+      authCtx: AuthenticatedContext,
+      input: { deviceId: string; purpose?: string }
+    ): Promise<Record<string, unknown>> {
+      const deviceId = typeof input.deviceId === 'string' ? input.deviceId.trim().slice(0, 128) : '';
+      const purpose = typeof input.purpose === 'string' && input.purpose.trim() ? input.purpose.trim().slice(0, 64) : 'DEVICE_POP';
+      if (!deviceId) {
+        throw new AuthServiceError('INPUT_INVALID', 400, 'device_id wajib diisi.');
+      }
+      const challengeB64 = crypto.randomBytes(32).toString('base64url');
+      const res = await withInternalAuthRpc<Record<string, unknown>>(
+        pool,
+        'auth.rpc_internal_device_binding',
+        `SELECT auth.rpc_internal_device_binding('ISSUE_CHALLENGE', $1::jsonb) AS result;`,
+        [
+          JSON.stringify({
+            user_id: authCtx.session.userId,
+            session_id: authCtx.session.sessionId,
+            device_id: deviceId,
+            purpose,
+            challenge_b64: challengeB64,
+          }),
+        ]
+      );
+      if (!res?.ok) {
+        throw new AuthServiceError(String(res?.code ?? 'CHALLENGE_ISSUE_FAILED'), 400, 'Gagal menerbitkan tantangan WebCrypto.');
+      }
+      return {
+        challengeId: res.challenge_id,
+        challengeB64: res.challenge_b64,
+        expiresAt: res.expires_at,
+        deviceId,
+        purpose,
+      };
+    },
+
+    async verifyDeviceBindingAssertion(
+      authCtx: AuthenticatedContext,
+      input: {
+        challengeId: string;
+        deviceId: string;
+        keyFingerprint: string;
+        signatureB64: string;
+        clientContextDigest?: string;
+      }
+    ): Promise<Record<string, unknown>> {
+      const challengeId = typeof input.challengeId === 'string' ? input.challengeId.trim() : '';
+      const deviceId = typeof input.deviceId === 'string' ? input.deviceId.trim().slice(0, 128) : '';
+      const keyFingerprint = typeof input.keyFingerprint === 'string' ? input.keyFingerprint.trim().toLowerCase() : '';
+      const signatureB64 = typeof input.signatureB64 === 'string' ? input.signatureB64.trim() : '';
+      if (!challengeId || !deviceId || !/^[0-9a-f]{64}$/.test(keyFingerprint) || !signatureB64) {
+        throw new AuthServiceError('INPUT_INVALID', 400, 'Data bukti tanda tangan perangkat tidak lengkap.');
+      }
+
+      const res = await withInternalAuthRpc<{
+        ok?: boolean;
+        code?: string;
+        challenge_b64?: string;
+        purpose?: string;
+        public_key_spki_b64?: string;
+        key_fingerprint?: string;
+      }>(
+        pool,
+        'auth.rpc_internal_device_binding',
+        `SELECT auth.rpc_internal_device_binding('CONSUME_CHALLENGE', $1::jsonb) AS result;`,
+        [
+          JSON.stringify({
+            user_id: authCtx.session.userId,
+            session_id: authCtx.session.sessionId,
+            challenge_id: challengeId,
+            device_id: deviceId,
+            key_fingerprint: keyFingerprint,
+          }),
+        ]
+      );
+      if (!res?.ok || !res.challenge_b64 || !res.public_key_spki_b64) {
+        throw new AuthServiceError(
+          String(res?.code ?? 'CHALLENGE_INVALID'),
+          403,
+          'Tantangan bukti perangkat tidak berlaku atau sudah terpakai.'
+        );
+      }
+
+      const publicKey = crypto.createPublicKey({
+        key: Buffer.from(res.public_key_spki_b64, 'base64'),
+        format: 'der',
+        type: 'spki',
+      });
+      const signedPayload = input.clientContextDigest
+        ? `${res.challenge_b64}:${res.purpose ?? 'DEVICE_POP'}:${deviceId}:${input.clientContextDigest}`
+        : `${res.challenge_b64}:${res.purpose ?? 'DEVICE_POP'}:${deviceId}`;
+      const sigBuf = Buffer.from(signatureB64, 'base64url');
+      // Support both DER and WebCrypto IEEE P1363 (64-byte r||s) ECDSA P-256 signatures; treat malformed sigs as invalid (403)
+      let verified = false;
+      try {
+        verified = crypto.verify(
+          'sha256',
+          Buffer.from(signedPayload, 'utf8'),
+          { key: publicKey, dsaEncoding: 'ieee-p1363' },
+          sigBuf
+        );
+      } catch {
+        verified = false;
+      }
+      if (!verified) {
+        try {
+          verified = crypto.verify('sha256', Buffer.from(signedPayload, 'utf8'), publicKey, sigBuf);
+        } catch {
+          verified = false;
+        }
+      }
+
+      if (!verified) {
+        throw new AuthServiceError('DEVICE_POP_SIGNATURE_INVALID', 403, 'Tanda tangan bukti kepemilikan perangkat tidak valid.');
+      }
+
+      return {
+        verified: true,
+        deviceId,
+        keyFingerprint: res.key_fingerprint ?? keyFingerprint,
+        assurance: 'WEBCRYPTO_POP_ORIGIN_KEY',
+        hardwareAttestationClaimed: false,
+      };
     },
   };
 }

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
+import { extractTrustedClientIp as extractTrustedClientIpSemantic } from './trustedIp.js';
 
 export interface BoundedRateLimitBucket {
   failures: number[];
@@ -26,18 +27,29 @@ export function createBoundedRateLimiter(options?: {
 
   const pruneIfNeeded = (nowMs: number): void => {
     if (store.size < maxEntries) return;
-    // Pass 1: Remove expired/stale buckets
+    // Bounded O(1)-amortized incremental sweep: evict expired unlocked first, then unlocked LRU,
+    // then oldest key only when 100% of sampled capacity is actively locked (guarantees hard memory cap).
+    let inspected = 0;
+    let oldestKey: string | undefined;
+    const unlockedFallback: string[] = [];
     for (const [k, b] of store.entries()) {
+      if (oldestKey === undefined) oldestKey = k;
+      inspected += 1;
       const latest = b.failures[b.failures.length - 1] ?? b.lastTouchedMs;
       if (b.lockedUntilMs <= nowMs && nowMs - latest > 300_000) {
         store.delete(k);
+        if (store.size < maxEntries) return;
+      } else if (b.lockedUntilMs <= nowMs) {
+        unlockedFallback.push(k);
       }
-      if (store.size < maxEntries) return;
+      if (inspected >= 16) break;
     }
-    // Pass 2: Hard LRU cap eviction so memory never grows unbounded
-    for (const k of store.keys()) {
+    for (const k of unlockedFallback) {
       store.delete(k);
       if (store.size < maxEntries) return;
+    }
+    if (store.size >= maxEntries && oldestKey !== undefined) {
+      store.delete(oldestKey);
     }
   };
 
@@ -105,38 +117,15 @@ export function createBoundedRateLimiter(options?: {
   };
 }
 
-const VALID_IP_REGEX = /^[0-9a-fA-F.:]+$/;
-
 /**
- * Extracts client IP safely:
- * - When `trustProxyHops <= 0` (direct Fastify loopback or untrusted proxy), NEVER reads spoofable headers.
- * - When `trustProxyHops > 0` (behind trusted Nginx loopback proxy), extracts the hop N positions from the right.
+ * Extracts and canonicalizes client IP semantically via `trustedIp.ts` (F23).
  */
-export function extractTrustedClientIp(request: Pick<FastifyRequest, 'ip' | 'headers'>, trustProxyHops: number): string {
-  const socketIp = typeof request.ip === 'string' && VALID_IP_REGEX.test(request.ip.trim()) ? request.ip.trim() : '127.0.0.1';
-  if (trustProxyHops <= 0) {
-    return socketIp;
-  }
-
-  const rawXff = request.headers['x-forwarded-for'];
-  const xffStr = Array.isArray(rawXff) ? rawXff.join(',') : typeof rawXff === 'string' ? rawXff : '';
-  if (xffStr) {
-    const hops = xffStr
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0 && s.length <= 64 && VALID_IP_REGEX.test(s));
-    if (hops.length > 0) {
-      const idx = Math.max(0, hops.length - trustProxyHops);
-      return hops[idx]!;
-    }
-  }
-
-  const realIp = typeof request.headers['x-real-ip'] === 'string' ? request.headers['x-real-ip'].trim() : '';
-  if (realIp && realIp.length <= 64 && VALID_IP_REGEX.test(realIp)) {
-    return realIp;
-  }
-
-  return socketIp;
+export function extractTrustedClientIp(
+  request: Pick<FastifyRequest, 'ip' | 'headers'> & { raw?: { socket?: { remoteAddress?: string | undefined } } },
+  trustProxyHops: number,
+  trustedProxyCidrs?: readonly string[]
+): string {
+  return extractTrustedClientIpSemantic(request, trustProxyHops, trustedProxyCidrs);
 }
 
 export function buildLoginRateLimitKeys(args: {
@@ -150,9 +139,10 @@ export function buildLoginRateLimitKeys(args: {
   ipKey: string;
 } {
   const devHash = crypto.createHash('sha256').update(args.deviceId || 'default-device', 'utf8').digest('hex').slice(0, 16);
+  const normIp = (args.clientIp || 'UNKNOWN').trim().toLowerCase();
   return {
     identKey: `ident:${args.roleHint || 'ANY'}:${args.normalizedIdentifier}`,
     deviceKey: `dev:${devHash}`,
-    ipKey: `ip:${args.clientIp || 'unknown'}`,
+    ipKey: `ip:${normIp}`,
   };
 }

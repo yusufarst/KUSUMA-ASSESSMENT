@@ -1,5 +1,5 @@
 import { compareSessionsChronologically } from '@/lib/canonicalSort';
-import type { RpcAnswerBatchItem } from '@/lib/examStorage';
+import type { ItemAckEntry, RpcAnswerBatchItem } from '@/lib/examStorage';
 import { callInsforgeRpc, queryInsforgeRecords } from '@/lib/insforge';
 import { fetchCurrentExamPeriod, filterRowsByCurrentPeriod } from '@/lib/periodScope';
 import { updateServerClockAnchor } from '@/lib/serverClock';
@@ -452,6 +452,7 @@ export async function startOfficialExamRpc(
     paketId: string;
     sessionToken: string;
     continuityNonce?: string | null;
+    identityConfirmed?: boolean;
   }
 ): Promise<StartOfficialExamRpcResponse> {
   return callInsforgeRpc<StartOfficialExamRpcResponse>('rpc_start_official_exam', accessToken, {
@@ -459,6 +460,7 @@ export async function startOfficialExamRpc(
     p_paket_id: args.paketId,
     p_session_token: args.sessionToken,
     p_continuity_nonce: args.continuityNonce ?? null,
+    ...(args.identityConfirmed !== undefined ? { p_identity_confirmed: Boolean(args.identityConfirmed) } : {}),
   });
 }
 
@@ -510,6 +512,7 @@ export interface AttemptQuestionsRpcResponse {
   deadline_at: string | null;
   answer_reset_at: string | null;
   reset_count: number;
+  presentation_version?: number;
   server_now: string;
   questions: LiveExamQuestion[];
   saved_answers: Array<{
@@ -550,9 +553,14 @@ export async function getAttemptQuestionsRpc(
 export interface SaveAnswerBatchRpcResponse {
   saved: boolean;
   reason?: string;
+  error_code?: string;
+  replayed_op?: boolean;
   status?: string;
   upserted_count?: number;
   highest_revision?: number;
+  reset_count?: number;
+  writer_lease_epoch?: number;
+  item_acks?: ItemAckEntry[];
   answer_reset_at?: string | null;
   deadline_at?: string | null;
   pending_grace_until?: string | null;
@@ -568,6 +576,11 @@ export async function saveAnswerBatchRpc(
     answers: RpcAnswerBatchItem[];
     heartbeat?: boolean;
     keepalive?: boolean;
+    expectedResetCount?: number;
+    expectedAnswerResetAt?: string | null;
+    continuityNonce?: string | null;
+    operationId?: string | null;
+    writerLeaseEpoch?: number;
   }
 ): Promise<SaveAnswerBatchRpcResponse> {
   return callInsforgeRpc<SaveAnswerBatchRpcResponse>(
@@ -577,9 +590,95 @@ export async function saveAnswerBatchRpc(
       p_attempt_id: args.attemptId,
       p_answers: args.answers,
       p_heartbeat: args.heartbeat ?? true,
+      ...(args.expectedResetCount !== undefined ? { p_expected_reset_count: args.expectedResetCount } : {}),
+      ...(args.expectedAnswerResetAt !== undefined ? { p_expected_answer_reset_at: args.expectedAnswerResetAt } : {}),
+      ...(args.continuityNonce ? { p_continuity_nonce: args.continuityNonce } : {}),
+      ...(args.operationId ? { p_operation_id: args.operationId } : {}),
+      ...(args.writerLeaseEpoch !== undefined && args.writerLeaseEpoch > 0 ? { p_writer_lease_epoch: args.writerLeaseEpoch } : {}),
     },
     args.keepalive ? { keepalive: true } : undefined
   );
+}
+
+export interface ClaimExamWriterLeaseRpcResponse {
+  acquired: boolean;
+  attempt_id: string;
+  writer_lease_epoch: number;
+  tab_id: string;
+  lease_expires_at?: string | null;
+  error_code?: string;
+  server_now: string;
+}
+
+export async function claimExamWriterLeaseRpc(
+  accessToken: string,
+  args: {
+    attemptId: string;
+    tabId: string;
+    continuityNonce: string;
+    expectedResetCount: number;
+    expectedAnswerResetAt?: string | null;
+    forceTakeover?: boolean;
+    deviceId?: string | null;
+  }
+): Promise<ClaimExamWriterLeaseRpcResponse> {
+  return callInsforgeRpc<ClaimExamWriterLeaseRpcResponse>('rpc_claim_exam_writer_lease', accessToken, {
+    p_attempt_id: args.attemptId,
+    p_tab_id: args.tabId,
+    p_continuity_nonce: args.continuityNonce,
+    p_expected_reset_count: args.expectedResetCount,
+    p_expected_answer_reset_at: args.expectedAnswerResetAt ?? null,
+    p_force_takeover: Boolean(args.forceTakeover),
+    ...(args.deviceId ? { p_device_id: args.deviceId } : {}),
+  });
+}
+
+export interface RecordExamIntegrityEventRpcResponse {
+  recorded: boolean;
+  error_code?: string;
+  action?: string;
+  violation_count?: number;
+  is_blocked?: boolean;
+  is_stopped?: boolean;
+  pending_grace_until?: string | null;
+  server_now: string;
+}
+
+export async function recordExamIntegrityEventRpc(
+  accessToken: string,
+  args: {
+    attemptId: string;
+    eventUuid: string;
+    eventCategory: string;
+    signalCode: string;
+    clientType?: string;
+    deviceId?: string | null;
+    signals?: Record<string, unknown>;
+    graceSeconds?: number;
+    finalAnswers?: RpcAnswerBatchItem[];
+    expectedResetCount?: number;
+    expectedAnswerResetAt?: string | null;
+    continuityNonce?: string | null;
+    operationId?: string | null;
+    writerLeaseEpoch?: number;
+  }
+): Promise<RecordExamIntegrityEventRpcResponse> {
+  return callInsforgeRpc<RecordExamIntegrityEventRpcResponse>('rpc_record_exam_integrity_event', accessToken, {
+    p_attempt_id: args.attemptId,
+    p_event_uuid: args.eventUuid,
+    p_event_category: args.eventCategory,
+    p_signal_code: args.signalCode,
+    ...(args.clientType ? { p_client_type: args.clientType } : {}),
+    ...(args.deviceId ? { p_device_id: args.deviceId } : {}),
+    ...(args.signals ? { p_signals: args.signals } : {}),
+    ...(args.graceSeconds !== undefined ? { p_grace_seconds: args.graceSeconds } : {}),
+    ...(args.finalAnswers ? { p_final_answers: args.finalAnswers } : {}),
+    ...(args.expectedResetCount !== undefined ? { p_expected_reset_count: args.expectedResetCount } : {}),
+    ...(args.expectedAnswerResetAt !== undefined ? { p_expected_answer_reset_at: args.expectedAnswerResetAt } : {}),
+    ...(args.continuityNonce ? { p_continuity_nonce: args.continuityNonce } : {}),
+    ...(args.operationId ? { p_operation_id: args.operationId } : {}),
+    ...(args.writerLeaseEpoch !== undefined && args.writerLeaseEpoch > 0 ? { p_writer_lease_epoch: args.writerLeaseEpoch } : {}),
+  });
 }
 
 export interface AttemptStateRpcResponse {
@@ -597,6 +696,9 @@ export interface AttemptStateRpcResponse {
   submitted_at: string | null;
   reset_count: number;
   answer_reset_at: string | null;
+  continuity_nonce?: string | null;
+  active_writer_lease_epoch?: number;
+  participant_watermark_code?: string | null;
   server_now: string;
   violation_state: {
     violation_count: number;
@@ -607,6 +709,9 @@ export interface AttemptStateRpcResponse {
     token_expires_at: string | null;
     pending_grace_until: string | null;
     pending_reason: string | null;
+    active_incident_id?: string | null;
+    active_incident_expires_at?: string | null;
+    active_incident_release_margin_until?: string | null;
     is_blocked: boolean;
     is_stopped: boolean;
     last_heartbeat_at: string | null;
@@ -636,18 +741,34 @@ export interface ReportViolationPendingRpcResponse {
   is_blocked?: boolean;
   pending_reason?: string | null;
   pending_grace_until?: string | null;
+  incident_id?: string | null;
+  release_margin_until?: string | null;
   violation_count?: number;
   server_now: string;
 }
 
 export async function reportViolationPendingRpc(
   accessToken: string,
-  args: { attemptId: string; reason: string; graceSeconds?: number }
+  args: {
+    attemptId: string;
+    reason: string;
+    graceSeconds?: number;
+    incidentId?: string | null;
+    expectedResetCount?: number;
+    expectedAnswerResetAt?: string | null;
+    continuityNonce?: string | null;
+    writerLeaseEpoch?: number;
+  }
 ): Promise<ReportViolationPendingRpcResponse> {
   return callInsforgeRpc<ReportViolationPendingRpcResponse>('rpc_report_violation_pending', accessToken, {
     p_attempt_id: args.attemptId,
     p_reason: args.reason,
     p_grace_seconds: args.graceSeconds ?? 25,
+    ...(args.incidentId ? { p_event_uuid: args.incidentId } : {}),
+    ...(args.expectedResetCount !== undefined ? { p_expected_reset_count: args.expectedResetCount } : {}),
+    ...(args.expectedAnswerResetAt !== undefined ? { p_expected_answer_reset_at: args.expectedAnswerResetAt } : {}),
+    ...(args.continuityNonce ? { p_continuity_nonce: args.continuityNonce } : {}),
+    ...(args.writerLeaseEpoch !== undefined && args.writerLeaseEpoch > 0 ? { p_writer_lease_epoch: args.writerLeaseEpoch } : {}),
   });
 }
 
@@ -663,10 +784,22 @@ export interface ReleaseViolationGraceRpcResponse {
 
 export async function releaseViolationGraceRpc(
   accessToken: string,
-  attemptId: string
+  attemptId: string,
+  options?: {
+    incidentId?: string | null;
+    expectedResetCount?: number;
+    expectedAnswerResetAt?: string | null;
+    continuityNonce?: string | null;
+    writerLeaseEpoch?: number;
+  }
 ): Promise<ReleaseViolationGraceRpcResponse> {
   return callInsforgeRpc<ReleaseViolationGraceRpcResponse>('rpc_release_violation_grace', accessToken, {
     p_attempt_id: attemptId,
+    ...(options?.incidentId ? { p_incident_id: options.incidentId } : {}),
+    ...(options?.expectedResetCount !== undefined ? { p_expected_reset_count: options.expectedResetCount } : {}),
+    ...(options?.expectedAnswerResetAt !== undefined ? { p_expected_answer_reset_at: options.expectedAnswerResetAt } : {}),
+    ...(options?.continuityNonce ? { p_continuity_nonce: options.continuityNonce } : {}),
+    ...(options?.writerLeaseEpoch !== undefined && options.writerLeaseEpoch > 0 ? { p_writer_lease_epoch: options.writerLeaseEpoch } : {}),
   });
 }
 
@@ -696,12 +829,22 @@ export async function finalizeViolationGraceRpc(
     attemptId: string;
     reason?: string;
     finalAnswers: RpcAnswerBatchItem[];
+    incidentId?: string | null;
+    expectedResetCount?: number;
+    expectedAnswerResetAt?: string | null;
+    continuityNonce?: string | null;
+    writerLeaseEpoch?: number;
   }
 ): Promise<FinalizeViolationGraceRpcResponse> {
   return callInsforgeRpc<FinalizeViolationGraceRpcResponse>('rpc_finalize_violation_grace', accessToken, {
     p_attempt_id: args.attemptId,
     p_reason: args.reason ?? null,
     p_final_answers: args.finalAnswers,
+    ...(args.incidentId ? { p_incident_id: args.incidentId } : {}),
+    ...(args.expectedResetCount !== undefined ? { p_expected_reset_count: args.expectedResetCount } : {}),
+    ...(args.expectedAnswerResetAt !== undefined ? { p_expected_answer_reset_at: args.expectedAnswerResetAt } : {}),
+    ...(args.continuityNonce ? { p_continuity_nonce: args.continuityNonce } : {}),
+    ...(args.writerLeaseEpoch !== undefined && args.writerLeaseEpoch > 0 ? { p_writer_lease_epoch: args.writerLeaseEpoch } : {}),
   });
 }
 
@@ -732,8 +875,12 @@ export async function redeemProctorTokenRpc(
 }
 
 export function requireSubmissionReceipt(result: LiveExamSubmissionResult | null, attemptId: string): LiveExamSubmissionResult {
-  if (!result || result.attempt_id !== attemptId || result.submitted !== true ||
-      (result.status !== 'SELESAI' && result.status !== 'DIBERHENTIKAN')) {
+  const isConfirmed =
+    Boolean(result) &&
+    result!.attempt_id === attemptId &&
+    (result!.status === 'SELESAI' || result!.status === 'DIBERHENTIKAN') &&
+    (result!.submitted === true || Boolean((result as { duplicate?: boolean }).duplicate));
+  if (!isConfirmed || !result) {
     throw new Error('Pengumpulan belum dikonfirmasi. Periksa koneksi lalu coba kembali.');
   }
   return result;
@@ -745,12 +892,22 @@ export async function submitExamAttemptRpc(
     attemptId: string;
     finalAnswers: RpcAnswerBatchItem[];
     status?: 'SELESAI' | 'DIBERHENTIKAN';
+    expectedResetCount?: number;
+    expectedAnswerResetAt?: string | null;
+    continuityNonce?: string | null;
+    operationId?: string | null;
+    writerLeaseEpoch?: number;
   }
 ): Promise<LiveExamSubmissionResult> {
   const receipt = await callInsforgeRpc<LiveExamSubmissionResult>('rpc_submit_exam_attempt', accessToken, {
     p_attempt_id: args.attemptId,
     p_final_answers: args.finalAnswers,
     p_status: args.status ?? 'SELESAI',
+    ...(args.expectedResetCount !== undefined ? { p_expected_reset_count: args.expectedResetCount } : {}),
+    ...(args.expectedAnswerResetAt !== undefined ? { p_expected_answer_reset_at: args.expectedAnswerResetAt } : {}),
+    ...(args.continuityNonce ? { p_continuity_nonce: args.continuityNonce } : {}),
+    ...(args.operationId ? { p_operation_id: args.operationId } : {}),
+    ...(args.writerLeaseEpoch !== undefined && args.writerLeaseEpoch > 0 ? { p_writer_lease_epoch: args.writerLeaseEpoch } : {}),
   });
   return requireSubmissionReceipt(receipt, args.attemptId);
 }

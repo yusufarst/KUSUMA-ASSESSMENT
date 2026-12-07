@@ -4,6 +4,7 @@ import type { AuthService, AuthenticatedContext } from '../auth/service.js';
 import { AuthServiceError, type ApprovedAppRole, type AuthDbPool } from '../auth/types.js';
 import type { ServerConfig } from '../config/env.js';
 import { extractTrustedClientIp } from '../auth/rateLimiter.js';
+import { assertNoInvasiveSurveillancePayload } from '../exam/routes.js';
 import { sharedEntryTokenRateLimiter } from '../security/entryTokenRateLimit.js';
 import {
   assertOfficialEnvironmentRequest,
@@ -222,7 +223,11 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
 
       const rawBody = request.body === undefined || request.body === null ? {} : request.body;
       entryTokenRateUserId = claimOnly?.claims.sub;
-      const trustedClientIp = extractTrustedClientIp(request, config.server?.trustProxyHops ?? 0);
+      const trustedClientIp = extractTrustedClientIp(
+        request,
+        config.server?.trustProxyHops ?? 0,
+        config.server?.trustedProxyCidrs
+      );
       entryTokenRateScope = {
         ipAddress: trustedClientIp,
         ...(claimOnly?.claims.sid ? { sessionScope: claimOnly.claims.sid } : {}),
@@ -239,6 +244,18 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
             `Terlalu banyak percobaan token sesi ujian. Tunggu ${rateStatus.retryAfterSeconds} detik sebelum mencoba kembali.`
           );
         }
+      }
+      if (claimOnly && !spec) {
+        const deniedEntry = Object.prototype.hasOwnProperty.call(DENIED_RPCS, rawFnName)
+          ? DENIED_RPCS[rawFnName]
+          : undefined;
+        throw new GatewayError(
+          'FORBIDDEN_RPC',
+          403,
+          deniedEntry
+            ? `RPC "${rawFnName}" ditolak pada gateway (${deniedEntry.category}): ${deniedEntry.reason}`
+            : `RPC "${rawFnName}" tidak terdaftar pada daftar izin eksplisit SL4 (fail-closed).`
+        );
       }
       let parsedFast: ReturnType<NonNullable<typeof spec>['paramsSchema']['safeParse']> | undefined;
       if (spec && isPlainObject(rawBody)) {
@@ -259,6 +276,9 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
       let payload: unknown;
 
       if (canUseSingleTxRpc && claimOnly && spec && parsedFast?.success) {
+        if (spec.rpcName === 'rpc_record_exam_integrity_event') {
+          assertNoInvasiveSurveillancePayload(parsedFast.data.p_signals ?? {});
+        }
         const sql = buildRpcSql(spec);
         const values = buildRpcParamValues(spec, parsedFast.data);
         const claimCtx = spec.isMutation
@@ -270,9 +290,18 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
           claimCtx,
           async (tx) => {
             const res = await tx.query<Record<string, unknown>>(sql, values);
-            return spec.returnMode === 'rows'
-              ? res.rows
-              : (res.rows[0]?.result ?? null);
+            const out =
+              spec.returnMode === 'rows'
+                ? res.rows
+                : (res.rows[0]?.result ?? null);
+            if (
+              spec.rpcName === 'rpc_record_exam_integrity_event' ||
+              spec.rpcName === 'rpc_reconcile_supervised_answers' ||
+              spec.rpcName === 'rpc_authorize_exam_recovery_grant'
+            ) {
+              throwIfExamPayloadRejected(out, 'Permintaan integritas/rekonsiliasi ujian ditolak oleh server.');
+            }
+            return out;
           },
           {
             requiredRoles: spec.allowedRoles,
@@ -294,6 +323,22 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
               ? `RPC "${rawFnName}" ditolak pada gateway (${deniedEntry.category}): ${deniedEntry.reason}`
               : `RPC "${rawFnName}" tidak terdaftar pada daftar izin eksplisit SL4 (fail-closed).`
           );
+        }
+
+        if (isEntryTokenRpc) {
+          entryTokenRateUserId = authCtx.session.userId;
+          entryTokenRateScope = {
+            ipAddress: trustedClientIp,
+            sessionScope: authCtx.session.sessionId,
+          };
+          const fallbackRateStatus = sharedEntryTokenRateLimiter.check(entryTokenRateUserId, entryTokenRateScope);
+          if (!fallbackRateStatus.allowed) {
+            throw new GatewayError(
+              'ENTRY_TOKEN_RATE_LIMITED',
+              429,
+              `Terlalu banyak percobaan token sesi ujian. Tunggu ${fallbackRateStatus.retryAfterSeconds} detik sebelum mencoba kembali.`
+            );
+          }
         }
 
         if (authCtx.session.mustChangePassword && !spec.allowMustChangePassword) {
@@ -338,6 +383,9 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
         }
 
         const parsedParams = parsed.data;
+        if (spec.rpcName === 'rpc_record_exam_integrity_event') {
+          assertNoInvasiveSurveillancePayload(parsedParams.p_signals ?? {});
+        }
         const acxPolicy = spec.resolveAcxPolicy(parsedParams);
         const isStaff = STAFF_ROLE_SET.has(authCtx.session.role);
         const sql = buildRpcSql(spec);
@@ -407,9 +455,18 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
             claimCtx,
             async (tx) => {
               const res = await tx.query<Record<string, unknown>>(sql, values);
-              return spec.returnMode === 'rows'
-                ? res.rows
-                : (res.rows[0]?.result ?? null);
+              const out =
+                spec.returnMode === 'rows'
+                  ? res.rows
+                  : (res.rows[0]?.result ?? null);
+              if (
+                spec.rpcName === 'rpc_record_exam_integrity_event' ||
+                spec.rpcName === 'rpc_reconcile_supervised_answers' ||
+                spec.rpcName === 'rpc_authorize_exam_recovery_grant'
+              ) {
+                throwIfExamPayloadRejected(out, 'Permintaan integritas/rekonsiliasi ujian ditolak oleh server.');
+              }
+              return out;
             },
             {
               requiredRoles: spec.allowedRoles,

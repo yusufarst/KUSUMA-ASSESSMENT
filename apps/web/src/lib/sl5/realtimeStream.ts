@@ -1,4 +1,4 @@
-import { INSFORGE_PUBLIC_CONFIG, fetchWithSingleFlightAuthRetry } from '@/lib/insforge';
+import { CLIENT_BUILD_VERSION, INSFORGE_PUBLIC_CONFIG, fetchWithSingleFlightAuthRetry } from '@/lib/insforge';
 
 /**
  * SL6 — fetch-based SSE client for `GET /api/realtime/stream` (apps/server/src/realtime/routes.ts).
@@ -51,6 +51,14 @@ export function computeStreamBackoffMs(failures: number, random: () => number = 
   const nominal = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, Math.min(10, failures - 1)));
   const r = Math.min(1, Math.max(0, random()));
   return Math.round(nominal * (0.8 + r * 0.4));
+}
+
+export function parseRetryAfterMs(headerVal: string | null | undefined): number | null {
+  const clean = String(headerVal ?? '').trim();
+  if (!clean || !/^\d+(?:\.\d+)?$/.test(clean)) return null;
+  const seconds = Number(clean);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return Math.min(60_000, Math.max(1_000, Math.round(seconds * 1000)));
 }
 
 /** Incremental SSE frame parser (exported for tests). Feed decoded text; returns completed frames. */
@@ -159,6 +167,7 @@ export function openRealtimeStream(opts: RealtimeStreamOptions): RealtimeStreamH
       }
       let opened = false;
       let openedAt = 0;
+      let retryAfterMs: number | null = null;
       try {
         const url = `${INSFORGE_PUBLIC_CONFIG.baseUrl}/api/realtime/stream?channel=${encodeURIComponent(opts.channel)}`;
         const { res } = await fetchWithSingleFlightAuthRetry(
@@ -170,16 +179,26 @@ export function openRealtimeStream(opts: RealtimeStreamOptions): RealtimeStreamH
                 Accept: 'text/event-stream',
                 Authorization: `Bearer ${bearer}`,
                 'Cache-Control': 'no-store',
+                'X-Client-Build': CLIENT_BUILD_VERSION,
                 ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}),
               },
               signal: controller.signal,
             }),
           { transientRetries: 1 }
         );
+        if (res.status === 426) {
+          opts.onEvent({ event: 'client_build_outdated', id: null, data: null });
+          setStatus('UNAVAILABLE');
+          return;
+        }
         if (res.status === 404 || res.status === 405 || res.status === 403) {
           // Legacy backend without realtime, or a channel this account may not read: do not retry.
           setStatus('UNAVAILABLE');
           return;
+        }
+        if (res.status === 429 || res.status === 503) {
+          retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after') ?? null);
+          throw new Error(`HTTP ${res.status}`);
         }
         if (res.status !== 200 || !res.body) throw new Error(`HTTP ${res.status}`);
         opened = true;
@@ -204,7 +223,8 @@ export function openRealtimeStream(opts: RealtimeStreamOptions): RealtimeStreamH
       // A stream that lived long enough counts as healthy; one that ends within seconds keeps backing off (no reconnect storms).
       failures = opened && Date.now() - openedAt >= HEALTHY_STREAM_MIN_MS ? 1 : failures + 1;
       setStatus('RECONNECTING');
-      await waitFor(computeStreamBackoffMs(failures, random));
+      const delayMs = Math.max(computeStreamBackoffMs(failures, random), retryAfterMs ?? 0);
+      await waitFor(delayMs);
     }
   };
 

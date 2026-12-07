@@ -99,6 +99,11 @@ const integrityEventSchema = z
     signals: z.record(z.string().max(64), z.unknown()).optional(),
     grace_seconds: z.number().int().min(5).max(60).optional(),
     final_answers: canonicalAnswerArraySchema.optional(),
+    expected_reset_count: z.number().int().min(0).max(1_000_000).nullable().optional(),
+    expected_answer_reset_at: z.string().max(64).nullable().optional(),
+    continuity_nonce: z.string().max(128).nullable().optional(),
+    operation_id: z.string().trim().uuid().nullable().optional(),
+    writer_lease_epoch: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
   })
   .strict();
 
@@ -110,6 +115,7 @@ const reconcileAnswersSchema = z
     expected_answer_reset_at: z.string().max(64).nullable().optional(),
     expected_reset_count: z.number().int().min(0).max(1_000_000).nullable().optional(),
     recovery_grant_id: z.string().trim().uuid().nullable().optional(),
+    operation_id: z.string().trim().uuid().nullable().optional(),
   })
   .strict();
 
@@ -137,7 +143,17 @@ export function registerExamRoutes(app: FastifyInstance, deps: ExamRoutesDeps): 
   // 1. Server-authoritative Exam Integrity & Device Integrity (`AC` + `DI`) Event Endpoint
   app.post('/api/exam/integrity/events', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
+      // Authenticate caller BEFORE parsing/validating body so unauthenticated calls return 401
       const claimOnly = authenticateOfficialGatewayClaimsOnly(request, authService, config, { lockForMutation: true });
+      let verifiedAuthCtx: Awaited<ReturnType<typeof authenticateGatewayCaller>> | null = null;
+      if (!claimOnly) {
+        verifiedAuthCtx = await authenticateGatewayCaller(request, authService, config, {
+          allowMustChangePassword: false,
+        });
+        assertOfficialEnvironmentRequest(request, verifiedAuthCtx);
+        assertAllowedExamRole(verifiedAuthCtx.session.role, ['SISWA', 'PENGAWAS', 'ADMIN'], '/api/exam/integrity/events');
+      }
+
       const parsed = integrityEventSchema.safeParse(request.body ?? {});
       if (!parsed.success) {
         throw new GatewayError('INPUT_INVALID', 400, 'Payload event integritas ujian tidak valid.', {
@@ -149,7 +165,7 @@ export function registerExamRoutes(app: FastifyInstance, deps: ExamRoutesDeps): 
       const signals = d.signals ?? {};
       assertNoInvasiveSurveillancePayload(signals);
 
-      const rpcSql = `SELECT public.rpc_record_exam_integrity_event($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::jsonb, $8::int, $9::jsonb) AS result;`;
+      const rpcSql = `SELECT public.rpc_record_exam_integrity_event($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::jsonb, $8::int, $9::jsonb, $10::int, $11::timestamptz, $12::text, $13::uuid, $14::bigint) AS result;`;
       const rpcValues = [
         d.attempt_id,
         d.event_uuid,
@@ -160,30 +176,41 @@ export function registerExamRoutes(app: FastifyInstance, deps: ExamRoutesDeps): 
         JSON.stringify(signals),
         d.grace_seconds ?? 25,
         JSON.stringify(d.final_answers ?? []),
+        d.expected_reset_count ?? null,
+        d.expected_answer_reset_at ?? null,
+        d.continuity_nonce ?? null,
+        d.operation_id ?? null,
+        d.writer_lease_epoch ?? null,
       ];
 
       let result: Record<string, unknown>;
       if (claimOnly && claimOnly.claims.app_role === 'SISWA') {
-        // FD-PERF-01: Single-TX verified execution for student integrity events.
+        // FD-PERF-01: Single-TX verified execution for student integrity events; rollback atomically if rejected (F10).
         result = await withVerifiedSessionDbContext<Record<string, unknown>>(
           pool,
           { ...claimOnly.claimContext, lockForMutation: true },
           async (tx) => {
             const r = await tx.query<{ result: Record<string, unknown> }>(rpcSql, rpcValues);
-            return r.rows[0]?.result ?? {};
+            const out = r.rows[0]?.result ?? {};
+            throwIfExamPayloadRejected(out, 'Kejadian integritas ujian ditolak oleh validasi mesin ujian.');
+            return out;
           },
           {
             requiredRoles: ['SISWA'],
             statementTimeoutMs: 10_000,
           }
         );
-        throwIfExamPayloadRejected(result, 'Kejadian integritas ujian ditolak oleh validasi mesin ujian.');
       } else {
-        const authCtx = await authenticateGatewayCaller(request, authService, config, {
-          allowMustChangePassword: false,
-        });
-        assertOfficialEnvironmentRequest(request, authCtx);
-        assertAllowedExamRole(authCtx.session.role, ['SISWA', 'PENGAWAS', 'ADMIN'], '/api/exam/integrity/events');
+        const authCtx =
+          verifiedAuthCtx ??
+          (await (async () => {
+            const ctx = await authenticateGatewayCaller(request, authService, config, {
+              allowMustChangePassword: false,
+            });
+            assertOfficialEnvironmentRequest(request, ctx);
+            assertAllowedExamRole(ctx.session.role, ['SISWA', 'PENGAWAS', 'ADMIN'], '/api/exam/integrity/events');
+            return ctx;
+          })());
 
         const isStaff = ['ADMIN', 'PENGAWAS', 'GURU'].includes(authCtx.session.role);
         if (isStaff) {
@@ -237,14 +264,15 @@ export function registerExamRoutes(app: FastifyInstance, deps: ExamRoutesDeps): 
             { ...authCtx.claimContext, lockForMutation: true },
             async (tx) => {
               const r = await tx.query<{ result: Record<string, unknown> }>(rpcSql, rpcValues);
-              return r.rows[0]?.result ?? {};
+              const out = r.rows[0]?.result ?? {};
+              throwIfExamPayloadRejected(out, 'Kejadian integritas ujian ditolak oleh validasi mesin ujian.');
+              return out;
             },
             {
               requiredRoles: ['SISWA', 'PENGAWAS', 'ADMIN'],
               statementTimeoutMs: 10_000,
             }
           );
-          throwIfExamPayloadRejected(result, 'Kejadian integritas ujian ditolak oleh validasi mesin ujian.');
         }
       }
 
@@ -283,7 +311,7 @@ export function registerExamRoutes(app: FastifyInstance, deps: ExamRoutesDeps): 
         claimContext!,
         async (tx) => {
           const r = await tx.query<{ result: Record<string, unknown> }>(
-            `SELECT public.rpc_reconcile_supervised_answers($1::uuid, $2::jsonb, $3::text, $4::timestamptz, $5::int, $6::uuid) AS result;`,
+            `SELECT public.rpc_reconcile_supervised_answers($1::uuid, $2::jsonb, $3::text, $4::timestamptz, $5::int, $6::uuid, $7::uuid) AS result;`,
             [
               d.attempt_id,
               JSON.stringify(d.answers),
@@ -291,17 +319,18 @@ export function registerExamRoutes(app: FastifyInstance, deps: ExamRoutesDeps): 
               d.expected_answer_reset_at ?? null,
               d.expected_reset_count ?? null,
               d.recovery_grant_id ?? null,
+              d.operation_id ?? null,
             ]
           );
-          return r.rows[0]?.result ?? {};
+          const out = r.rows[0]?.result ?? {};
+          throwIfExamPayloadRejected(out, 'Rekonsiliasi jawaban ditolak oleh pagar integritas ujian.');
+          return out;
         },
         {
           requiredRoles: ['SISWA'],
           statementTimeoutMs: 10_000,
         }
       );
-
-      throwIfExamPayloadRejected(result, 'Rekonsiliasi jawaban ditolak oleh pagar integritas ujian.');
 
       return reply.code(200).send(result);
     } catch (err) {

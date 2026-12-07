@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { confirmedStaffHandler, runWithStaffConfirmation } from '@/lib/acx/acxClient';
 import { UnlockAuthorizationCard } from '@/components/unlock/UnlockAuthorizationCard';
 import { DeviceRecoveryDialog } from '@/components/recovery/DeviceRecoveryDialog';
+import { AttemptGovernanceDialog } from '@/components/proctor/AttemptGovernanceDialog';
 import { SeatingLayoutGrid, type SeatCell } from '@/components/proctor/SeatingLayoutGrid';
 import { cancelExamUnlockRpc, issueExamUnlockRpc, type ExamUnlockIssueResponse } from '@/lib/sl6/unlockApi';
+import { UNLOCK_REASON_OPTIONS, isValidUnlockReason } from '@/lib/sl10GovernanceApi';
 import {
   Activity,
   BarChart3,
@@ -325,6 +327,14 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     issuedClientMs: number;
   } | null>(null);
   const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockReasonCode, setUnlockReasonCode] = useState<string>('PROCTOR_INSPECTION_CLEARED');
+  const [unlockReasonNote, setUnlockReasonNote] = useState('');
+  const [governanceTarget, setGovernanceTarget] = useState<{
+    attemptId: string;
+    idSiswa: string;
+    studentName: string;
+    ruangId: string;
+  } | null>(null);
   const [recoveryTarget, setRecoveryTarget] = useState<{ attemptId: string; nama: string } | null>(null);
   const [resetTarget, setResetTarget] = useState<UnifiedParticipantRow | null>(null);
   const [stopTarget, setStopTarget] = useState<UnifiedParticipantRow | null>(null);
@@ -879,6 +889,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     return [...matched].sort(
       (a, b) =>
         formatStatusLabel(a.status).priority - formatStatusLabel(b.status).priority ||
+        (b.violation_count ?? 0) - (a.violation_count ?? 0) ||
         compareStudentsCanonically(a, b)
     );
   }, [
@@ -950,9 +961,21 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
 
   const handleIssueToken = async (p: UnifiedParticipantRow, kind: 'REENTRY' | 'VIOLATION') => {
     if (!session.accessToken || !p.attempt_id) return;
+    if (!isValidUnlockReason(unlockReasonCode, unlockReasonNote)) {
+      setActionError({
+        title: 'Alasan buka kunci belum lengkap.',
+        recovery: 'Pilih alasan terstruktur (dan isi keterangan min. 5 karakter untuk Alasan Terverifikasi Lainnya).',
+      });
+      return;
+    }
     await runLiveAttemptAction(p.attempt_id, async () => {
       // One single-use authorization: 6-digit code + QR (server step 31); 90 s keeps a photographed QR short-lived.
-      const res = await issueExamUnlockRpc(session.accessToken!, { attemptId: p.attempt_id!, purpose: kind });
+      const res = await issueExamUnlockRpc(session.accessToken!, {
+        attemptId: p.attempt_id!,
+        purpose: kind,
+        reasonCode: unlockReasonCode,
+        reasonNote: unlockReasonNote,
+      });
       setIssuedModal({
         participantName: p.nama,
         attemptId: p.attempt_id!,
@@ -969,6 +992,13 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   const handleReissueUnlock = async () => {
     const cur = issuedModal;
     if (!cur || !session.accessToken) return;
+    if (!isValidUnlockReason(unlockReasonCode, unlockReasonNote)) {
+      setActionError({
+        title: 'Alasan buka kunci belum lengkap.',
+        recovery: 'Pilih alasan terstruktur (dan isi keterangan min. 5 karakter untuk Alasan Terverifikasi Lainnya).',
+      });
+      return;
+    }
     setUnlockBusy(true);
     try {
       await runWithStaffConfirmation(
@@ -979,7 +1009,12 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
           consequences: ['Kode dan QR sebelumnya langsung tidak berlaku.'],
         },
         async () => {
-          const res = await issueExamUnlockRpc(session.accessToken!, { attemptId: cur.attemptId, purpose: cur.kind });
+          const res = await issueExamUnlockRpc(session.accessToken!, {
+            attemptId: cur.attemptId,
+            purpose: cur.kind,
+            reasonCode: unlockReasonCode,
+            reasonNote: unlockReasonNote,
+          });
           setIssuedModal({ ...cur, issued: res, issuedClientMs: Date.now() });
           announcePolite(`Kode dan QR baru diterbitkan untuk ${cur.participantName}.`);
         }
@@ -1707,6 +1742,42 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                 )}
               </div>
 
+              {isLive && (
+                <div className="flex flex-wrap items-end gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
+                  <div className="min-w-[230px] flex-1 space-y-1">
+                    <Label htmlFor={`${searchInputId}-unlock-reason`} className="text-[11px]">
+                      Alasan Terstruktur Buka Kunci / Masuk Lagi
+                    </Label>
+                    <Select
+                      id={`${searchInputId}-unlock-reason`}
+                      aria-label="Alasan pembukaan kunci"
+                      value={unlockReasonCode}
+                      onChange={(e) => setUnlockReasonCode(e.target.value)}
+                    >
+                      {UNLOCK_REASON_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  {unlockReasonCode === 'OTHER_VERIFIED' && (
+                    <div className="min-w-[220px] flex-1 space-y-1">
+                      <Label htmlFor={`${searchInputId}-unlock-note`} className="text-[11px]">
+                        Keterangan Khusus (Min. 5 Karakter)
+                      </Label>
+                      <Input
+                        id={`${searchInputId}-unlock-note`}
+                        value={unlockReasonNote}
+                        onChange={(e) => setUnlockReasonNote(e.target.value)}
+                        placeholder="Jelaskan alasan terverifikasi..."
+                        maxLength={500}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {isLive && currentRoomParticipants.length > 0 ? (
                 <div className="flex justify-end gap-1 border-b border-[var(--border-subtle)] px-3 py-2" role="group" aria-label="Tampilan peserta">
                   <Button size="xs" variant={roomView === 'LIST' ? 'secondary' : 'ghost'} aria-pressed={roomView === 'LIST'} onClick={() => setRoomView('LIST')}>
@@ -1881,6 +1952,23 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                               ) : (
                                 <Badge variant="danger">Kuota Blokir Habis (3/3)</Badge>
                               ))}
+
+                            {isLive && p.attempt_id ? (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() =>
+                                  setGovernanceTarget({
+                                    attemptId: p.attempt_id!,
+                                    idSiswa: p.id_siswa,
+                                    studentName: p.nama,
+                                    ruangId: p.ruang_id,
+                                  })
+                                }
+                              >
+                                <span>Tinjau</span>
+                              </Button>
+                            ) : null}
 
                             {isLive && p.is_completed_selesai ? (
                               <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
@@ -2162,6 +2250,24 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
         riskTone="destructive"
         onConfirm={() => handleConfirmStop()}
       />
+
+      {session?.accessToken && (
+        <AttemptGovernanceDialog
+          open={Boolean(governanceTarget)}
+          onOpenChange={(open) => !open && setGovernanceTarget(null)}
+          accessToken={session.accessToken}
+          attemptId={governanceTarget?.attemptId ?? null}
+          idSiswa={governanceTarget?.idSiswa ?? ''}
+          studentName={governanceTarget?.studentName ?? ''}
+          sesiId={selectedSesiId}
+          ruangId={governanceTarget?.ruangId || selectedLiveRoom}
+          onActionCompleted={() => {
+            if (isLive && selectedSesiId && selectedLiveRoom) {
+              void loadOfficialRoomSnapshot(selectedSesiId, selectedLiveRoom, false);
+            }
+          }}
+        />
+      )}
     </RoleShell>
   );
 };

@@ -29,10 +29,10 @@ export function SeatingLayoutGrid({ seats, onSelect }: { seats: readonly SeatCel
   const [cols, setCols] = useState(6);
   const rows = useMemo(() => Math.ceil(seats.length / cols), [seats.length, cols]);
   return (
-    <div className="space-y-2 p-3" data-testid="seating-layout">
+    <div className="space-y-2.5 p-3" data-testid="seating-layout">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[var(--fg-secondary)]">
-          {seats.length} kursi · nomor mengikuti urutan resmi (kelas, nama, NIS). Atur jumlah kolom sesuai meja di ruang.
+          {seats.length} kursi · denah urutan daftar hadir saja (bukan koordinat kursi fisik terverifikasi; urutan resmi: kelas, nama, NIS).
         </p>
         <label className="flex items-center gap-1.5 text-xs text-[var(--fg-secondary)]">
           Kolom
@@ -44,6 +44,24 @@ export function SeatingLayoutGrid({ seats, onSelect }: { seats: readonly SeatCel
             ))}
           </Select>
         </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--fg-secondary)]" aria-label="Legenda prioritas tinjauan pengawas">
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-sm border border-[var(--status-danger)] bg-[var(--destructive-surface)]" aria-hidden="true" />
+          <span>Perlu bantuan / terblokir</span>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-sm border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)]" aria-hidden="true" />
+          <span>Butuh perhatian / grace</span>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-sm border border-[var(--brand-tint-border)] bg-[var(--brand-tint)]" aria-hidden="true" />
+          <span>Sedang mengerjakan</span>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-sm border border-[var(--status-success-border)] bg-[var(--status-success-bg)]" aria-hidden="true" />
+          <span>Sudah selesai</span>
+        </span>
       </div>
       <p className="text-center text-[10px] font-semibold uppercase tracking-wide text-[var(--fg-muted)]">Depan ruang (meja pengawas)</p>
       <div className="overflow-x-auto pb-1">

@@ -32,6 +32,7 @@ import {
 } from '@/lib/insforge';
 import { normalizeTransferTicket } from '@/lib/sl6/recoveryApi';
 import { resolvePostLoginDestination } from '@/lib/lastNonExamRoute';
+import { attachLoginNonInputProtection } from '@/lib/contentProtection';
 import { cn } from '@/lib/utils';
 import type { UserRole } from '@/types/domain';
 
@@ -77,6 +78,7 @@ export const LoginPage: React.FC = () => {
   const rolePanelId = useId();
   const identifierRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const loginMainRef = useRef<HTMLElement>(null);
   const transferId = useId();
   const submittingRef = useRef(false);
 
@@ -88,6 +90,12 @@ export const LoginPage: React.FC = () => {
   useEffect(() => {
     document.title = `${t.login.title} | ${t.appName}`;
   }, [t.appName, t.login.title]);
+
+  useEffect(() => {
+    const root = loginMainRef.current;
+    if (!root) return;
+    return attachLoginNonInputProtection(root);
+  }, []);
 
   const hasStoredSession = Boolean(session?.mode === 'INSFORGE_LIVE' && session.accessToken);
   useEffect(() => {
@@ -328,7 +336,11 @@ export const LoginPage: React.FC = () => {
           </div>
         </header>
 
-        <main id="main-content" className="mx-auto w-full max-w-[420px] space-y-3.5">
+        <main
+          id="main-content"
+          ref={loginMainRef}
+          className="login-noninput-protected mx-auto w-full max-w-[420px] space-y-3.5"
+        >
           {isLegacyOrigin && (
             <Alert
               variant={pendingOriginState?.hasPendingUnsyncedAnswers ? 'warning' : 'info'}

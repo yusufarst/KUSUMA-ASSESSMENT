@@ -11,6 +11,7 @@ export interface OptionCardProps {
   groupName: string;
   type: 'PG' | 'PGK';
   letter: 'A' | 'B' | 'C' | 'D' | 'E';
+  canonicalOptionId?: string;
   labelText: string;
   checked: boolean;
   onToggle: () => void;
@@ -32,6 +33,7 @@ export const OptionCard: React.FC<OptionCardProps> = ({
   groupName,
   type,
   letter,
+  canonicalOptionId,
   labelText,
   checked,
   onToggle,
@@ -69,6 +71,7 @@ export const OptionCard: React.FC<OptionCardProps> = ({
   return (
     <label
       htmlFor={inputId}
+      data-canonical-option={canonicalOptionId ?? letter}
       className={cn(
         'flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-2 focus-within:outline-[var(--ring-focus)] sm:min-h-[46px] sm:gap-3 sm:rounded-xl sm:px-3.5 sm:py-2.5',
         checked

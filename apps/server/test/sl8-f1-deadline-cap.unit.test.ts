@@ -99,9 +99,21 @@ describe('SL8 F1 — migration step 33 (0013) is a minimal, append-only correcti
 
   it('does not touch any other deadline writer: no later step and no other function assigns deadline_at from the duration', () => {
     const defs = APPROVED_MIGRATION_MANIFEST.filter((m) => /rpc_start_official_exam\(/.test(fs.readFileSync(path.join(repoRoot, m.relativePath), 'utf8')) && /CREATE OR REPLACE FUNCTION public\.rpc_start_official_exam\(/.test(fs.readFileSync(path.join(repoRoot, m.relativePath), 'utf8')));
-    expect(defs.at(-1)?.migrationName).toBe(MIG13);
-    expect(defs.map((d) => d.seqNo).slice(-2)).toEqual([21, 33]);
-    for (const m of APPROVED_MIGRATION_MANIFEST.filter((x) => x.seqNo > 21 && x.seqNo !== 33)) {
+    const defsThroughL44 = defs.filter((d) => d.seqNo <= 44);
+    expect(defsThroughL44.at(-1)?.migrationName).toBe(MIG13);
+    expect(defsThroughL44.map((d) => d.seqNo).slice(-2)).toEqual([21, 33]);
+    expect(defs.filter((d) => d.seqNo > 44).map((d) => d.seqNo)).toEqual([46]);
+    const sql46 = fs.readFileSync(path.join(repoRoot, defs.at(-1)!.relativePath), 'utf8');
+    const fnStart46 = sql46.indexOf('CREATE OR REPLACE FUNCTION public.rpc_start_official_exam(');
+    const fnEnd46 = sql46.indexOf('\nREVOKE ALL ON FUNCTION public.rpc_start_official_exam(', fnStart46);
+    expect(fnStart46).toBeGreaterThanOrEqual(0);
+    expect(fnEnd46).toBeGreaterThan(fnStart46);
+    const fn46 = sql46.slice(fnStart46, fnEnd46);
+    expect(fn46.split(NEW_EXPR).length - 1).toBe(3);
+    expect(fn46.split(NEW_EXPR).join('').includes(OLD_EXPR)).toBe(false);
+    expect(fn46).toMatch(/IF v_now >= v_official_end THEN/);
+    expect(fn46).toMatch(/COALESCE\(deadline_at, LEAST\(/);
+    for (const m of APPROVED_MIGRATION_MANIFEST.filter((x) => x.seqNo > 21 && x.seqNo !== 33 && x.seqNo !== 46)) {
       const text = fs.readFileSync(path.join(repoRoot, m.relativePath), 'utf8');
       expect(/deadline_at\s*(=|:=)\s*[^=]/.test(text) && /durasi_menit/.test(text), `${m.migrationName} must not compute an official deadline`).toBe(false);
     }

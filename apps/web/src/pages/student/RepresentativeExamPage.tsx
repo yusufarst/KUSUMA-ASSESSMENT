@@ -24,6 +24,7 @@ import { OptionCard } from '@/components/exam/OptionCard';
 import { SpecialContentRenderer } from '@/components/exam/SpecialContentRenderer';
 import { StatementMatrix } from '@/components/exam/StatementMatrix';
 import { RevisionNoticeToast } from '@/components/exam/RevisionNoticeToast';
+import { ExamWatermarkOverlay } from '@/components/exam/ExamWatermarkOverlay';
 import { ConsequenceConfirmDialog } from '@/components/patterns/ConsequenceConfirmDialog';
 import { HumanReadableErrorAlert } from '@/components/patterns/HumanReadableErrorAlert';
 import { useLiveAnnouncer } from '@/components/patterns/LiveAnnouncer';
@@ -33,15 +34,18 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { NativeDialog } from '@/components/ui/dialog';
-import { Input, Label } from '@/components/ui/input';
+import { Input, Label, Select } from '@/components/ui/input';
 import { NativeSheet } from '@/components/ui/sheet';
+import { HELP_CATEGORY_OPTIONS, studentRequestHelpRpc, type HelpRequestCategory } from '@/lib/sl10GovernanceApi';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useI18n } from '@/i18n/I18nContext';
 import {
+  claimExamWriterLeaseRpc,
   fetchRealtimeEventsRpc,
   finalizeViolationGraceRpc,
   getAttemptQuestionsRpc,
   getAttemptStateRpc,
+  recordExamIntegrityEventRpc,
   redeemProctorTokenRpc,
   releaseViolationGraceRpc,
   reportViolationPendingRpc,
@@ -56,22 +60,42 @@ import {
   makeAttemptControlChannelName,
   type OutboxTelemetry,
 } from '@/lib/examOutbox';
+import { attachOfficialExamProtection } from '@/lib/contentProtection';
+import {
+  buildDisplayedOptionEntries,
+  resolveCanonicalOptionForDisplayKey,
+  type DisplayedOptionEntry,
+} from '@/lib/questionPresentation';
+import {
+  computeIncidentBackoffMs,
+  ExamIncidentController,
+  observeVisibilityStateEntries,
+  type AttemptGenerationContext,
+} from '@/lib/examIncidentController';
+import { createExamDwellTracker, type ExamDwellTracker } from '@/lib/examDwellTracker';
+import { createExamTabLeaseManager, type ExamTabLeaseManager } from '@/lib/examTabLease';
 import {
   acknowledgeBatchSaved,
   broadcastExamTabMessage,
   buildRpcAnswerPayload,
+  chunkAnswerBatch,
   clearAttemptData,
   createBlankAnswerValue,
+  deleteIncidentJournalEntry,
   formatCanonicalLegacyAnswer,
   getAttemptAnswers,
+  getAttemptIncidentJournal,
   getAttemptMeta,
+  getContinuityNonce,
   getStorageHealthStatus,
   isStudentAnswerFilled,
   markBatchSyncDelayed,
   markBatchSyncing,
+  purgeAttemptLocalArtifacts,
   putLocalAnswerEdit,
   getCachedAttemptQuestions,
   saveCachedAttemptQuestions,
+  saveIncidentJournalEntry,
   reconcileServerAndLocalAnswers,
   saveAttemptMeta,
   saveContinuityNonce,
@@ -137,6 +161,27 @@ function readPersistedExamFontSize(storageKey: string): ExamFontSize {
 function extractStatementTexts(q: RenderableQuestion): string[] {
   return [q.opsi_a, q.opsi_b, q.opsi_c, q.opsi_d, q.opsi_e].filter((s) => s.trim() !== '');
 }
+
+function makeClientOperationUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const hex = () => Math.floor(Math.random() * 16).toString(16);
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) =>
+    c === 'x' ? hex() : ((parseInt(hex(), 16) & 0x3) | 0x8).toString(16)
+  );
+}
+
+const AUTHORITATIVE_CONFLICT_CODES = new Set([
+  'RESET_GENERATION_MISMATCH',
+  'STALE_CONTINUITY_NONCE',
+  'WRITER_LEASE_MISMATCH',
+  'EQUAL_REVISION_CONFLICT',
+  'ATTEMPT_BLOCKED',
+  'ATTEMPT_STOPPED',
+  'ATTEMPT_FINALIZED',
+  'INCIDENT_GENERATION_MISMATCH',
+]);
 
 /** Receipt time in WIB from the server timestamp; '-' when the server did not return one. */
 function formatReceiptTimeWib(iso: string | undefined): string {
@@ -265,6 +310,19 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   const [storageHealth, setStorageHealth] = useState<StorageHealthStatus>(() => getStorageHealthStatus());
   const [siblingTabDetected, setSiblingTabDetected] = useState(false);
   const [siblingTabDismissed, setSiblingTabDismissed] = useState(false);
+  const [watermarkCode, setWatermarkCode] = useState<string | null>(null);
+  const [isConcealed, setIsConcealed] = useState(false);
+  const [isPrintConcealed, setIsPrintConcealed] = useState(false);
+  const [tabLeaseFrozen, setTabLeaseFrozen] = useState(false);
+  const [tabLeaseNotice, setTabLeaseNotice] = useState<string | null>(null);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [helpDialogOpen, setHelpDialogOpen] = useState(false);
+  const [helpCategory, setHelpCategory] = useState<HelpRequestCategory>('TEKNIS');
+  const [helpMessage, setHelpMessage] = useState('');
+  const [helpBusy, setHelpBusy] = useState(false);
+  const [helpFeedback, setHelpFeedback] = useState<string | null>(null);
+  const [directedWarningBanner, setDirectedWarningBanner] = useState<string | null>(null);
+  const [inspectionHoldNotice, setInspectionHoldNotice] = useState<string | null>(null);
   const [outboxTelemetryView, setOutboxTelemetryView] = useState<OutboxTelemetry>({
     lastCursorId: 0,
     lastMeasuredRttMs: null,
@@ -282,6 +340,21 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   const latestAnswersRef = useRef<Record<string, LocalAnswerRecord>>({});
   const answerResetAtRef = useRef<string | null>(null);
   const resetCountRef = useRef<number>(0);
+  const continuityNonceRef = useRef<string | null>(null);
+  const writerLeaseEpochRef = useRef<number>(0);
+  const activeIncidentIdRef = useRef<string | null>(null);
+  const tabLeaseFrozenRef = useRef<boolean>(false);
+  const isConcealedRef = useRef<boolean>(false);
+  const tabLeaseManagerRef = useRef<ExamTabLeaseManager | null>(null);
+  const incidentControllerRef = useRef<ExamIncidentController | null>(null);
+  const dwellTrackerRef = useRef<ExamDwellTracker | null>(null);
+  if (!dwellTrackerRef.current) {
+    dwellTrackerRef.current = createExamDwellTracker();
+  }
+  const lastDwellFlushMsRef = useRef<number>(0);
+  const finalizeRetryCountRef = useRef<number>(0);
+  const nextFinalizeRetryMsRef = useRef<number>(0);
+  const examRootRef = useRef<HTMLDivElement | null>(null);
   const attemptStatusRef = useRef<'NOT_STARTED' | 'IN_PROGRESS' | 'SUBMITTED' | 'STOPPED' | 'TIMED_OUT'>(
     'IN_PROGRESS'
   );
@@ -364,9 +437,39 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     [logout, navigate]
   );
 
+  const buildGenerationContext = useCallback((): AttemptGenerationContext | null => {
+    if (!liveAttemptId) return null;
+    return {
+      attemptId: liveAttemptId,
+      resetCount: resetCountRef.current,
+      answerResetAt: answerResetAtRef.current,
+      continuityNonce: continuityNonceRef.current,
+      writerLeaseEpoch: writerLeaseEpochRef.current,
+    };
+  }, [liveAttemptId]);
+
+  const setConcealedImmediate = useCallback((concealed: boolean) => {
+    isConcealedRef.current = concealed;
+    setIsConcealed(concealed);
+    if (examRootRef.current) {
+      if (concealed) {
+        examRootRef.current.classList.add('exam-concealed-active');
+      } else {
+        examRootRef.current.classList.remove('exam-concealed-active');
+      }
+    }
+  }, []);
+
   const flushDirtyAnswers = useCallback(
     async (options?: { keepalive?: boolean }) => {
-      if (!isLive || !session?.accessToken || !liveAttemptId || liveFinalResultRef.current || liveBlockStateRef.current) {
+      if (
+        !isLive ||
+        !session?.accessToken ||
+        !liveAttemptId ||
+        liveFinalResultRef.current ||
+        liveBlockStateRef.current ||
+        tabLeaseFrozenRef.current
+      ) {
         return;
       }
       if (isFlushingRef.current) {
@@ -380,6 +483,11 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
       const sentMeta = dirtyItems.map((d) => ({ idSoal: d.id_soal, sentRevision: d.revision }));
       const batchResetAt = answerResetAtRef.current;
+      const batchResetCount = resetCountRef.current;
+      const batchNonce = continuityNonceRef.current;
+      const batchLeaseEpoch = writerLeaseEpochRef.current;
+      const chunks = options?.keepalive ? [dirtyItems.slice(0, 40)] : chunkAnswerBatch(dirtyItems, 250);
+
       isFlushingRef.current = true;
       void import('@/lib/examMedia')
         .then((m) => m.setExamMediaBackgroundPaused(true))
@@ -388,62 +496,90 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       setSyncErrorNotice(null);
 
       try {
-        const syncingMap = await markBatchSyncing(liveAttemptId, sentMeta);
-        setLiveAnswersById((prev) => ({ ...prev, ...syncingMap }));
-
-        const res = await saveAnswerBatchRpc(session.accessToken, {
-          attemptId: liveAttemptId,
-          answers: dirtyItems,
-          heartbeat: true,
-          keepalive: options?.keepalive,
-        });
-
-        const serverResetAt = res.answer_reset_at ?? null;
-        if (serverResetAt !== (batchResetAt ?? null)) {
-          await clearAttemptData(liveAttemptId);
-          outboxCursorRef.current = 0;
-          seenOutboxIdsRef.current.clear();
-          void reloadAttemptRef.current?.();
-          return;
+        if (options?.keepalive) {
+          // For pagehide/visibility-hidden keepalive, dispatch fetch synchronously before awaiting IDB
+          void markBatchSyncing(liveAttemptId, sentMeta.slice(0, chunks[0]?.length ?? 0));
+        } else {
+          const syncingMap = await markBatchSyncing(liveAttemptId, sentMeta);
+          setLiveAnswersById((prev) => ({ ...prev, ...syncingMap }));
         }
 
-        if (res.saved) {
-          const savedAtMs = Date.now();
-          lastAutosaveSuccessMsRef.current = savedAtMs;
-          lastAuthoritativeReconcileMsRef.current = savedAtMs;
-          const ackMap = await acknowledgeBatchSaved(liveAttemptId, sentMeta, {
-            expectedAnswerResetAt: batchResetAt,
-            serverAnswerResetAt: serverResetAt,
-          });
-          setLiveAnswersById((prev) => {
-            const next = { ...prev, ...ackMap };
-            latestAnswersRef.current = next;
-            return next;
-          });
-          broadcastExamTabMessage({
-            type: 'ANSWERS_UPDATED',
+        for (const chunk of chunks) {
+          if (tabLeaseFrozenRef.current) break;
+          const chunkMeta = chunk.map((d) => ({ idSoal: d.id_soal, sentRevision: d.revision }));
+          const opId = makeClientOperationUuid();
+          const res = await saveAnswerBatchRpc(session.accessToken, {
             attemptId: liveAttemptId,
-            senderTabId: tabIdRef.current,
-            timestampMs: Date.now(),
-          });
-        } else {
-          const delayed = await markBatchSyncDelayed(
-            liveAttemptId,
-            sentMeta.map((s) => s.idSoal)
-          );
-          setLiveAnswersById((prev) => {
-            const next = { ...prev, ...delayed };
-            latestAnswersRef.current = next;
-            return next;
+            answers: chunk,
+            heartbeat: true,
+            keepalive: options?.keepalive,
+            expectedResetCount: batchResetCount,
+            expectedAnswerResetAt: batchResetAt,
+            continuityNonce: batchNonce,
+            operationId: opId,
+            writerLeaseEpoch: batchLeaseEpoch > 0 ? batchLeaseEpoch : undefined,
           });
 
-          if (res.reason === 'DEADLINE_EXPIRED') {
-            setSyncErrorNotice('Waktu ujian telah berakhir pada server; mengumpulkan jawaban akhir...');
-          } else if (res.reason === 'BLOCKED' || res.reason === 'STOPPED') {
-            setSyncErrorNotice('Sesi dikunci atau dihentikan pengawas. Memeriksa status terbaru...');
+          const serverResetAt = res.answer_reset_at ?? null;
+          const resetCountMismatch =
+            typeof res.reset_count === 'number' && res.reset_count !== batchResetCount;
+          if (serverResetAt !== (batchResetAt ?? null) || resetCountMismatch) {
+            await clearAttemptData(liveAttemptId);
+            outboxCursorRef.current = 0;
+            seenOutboxIdsRef.current.clear();
             void reloadAttemptRef.current?.();
+            return;
+          }
+
+          if (res.saved) {
+            setConflictNotice(null);
+            const savedAtMs = Date.now();
+            lastAutosaveSuccessMsRef.current = savedAtMs;
+            lastAuthoritativeReconcileMsRef.current = savedAtMs;
+            const ackMap = await acknowledgeBatchSaved(liveAttemptId, chunkMeta, {
+              expectedAnswerResetAt: batchResetAt,
+              serverAnswerResetAt: serverResetAt,
+              expectedResetCount: batchResetCount,
+              ...(typeof res.reset_count === 'number' ? { serverResetCount: res.reset_count } : {}),
+              ...(Array.isArray(res.item_acks) ? { itemAcks: res.item_acks } : {}),
+            });
+            setLiveAnswersById((prev) => {
+              const next = { ...prev, ...ackMap };
+              latestAnswersRef.current = next;
+              return next;
+            });
+            broadcastExamTabMessage({
+              type: 'ANSWERS_UPDATED',
+              attemptId: liveAttemptId,
+              senderTabId: tabIdRef.current,
+              timestampMs: Date.now(),
+            });
           } else {
-            setSyncErrorNotice('Jawaban aman di perangkat dan menunggu konfirmasi server.');
+            const delayed = await markBatchSyncDelayed(
+              liveAttemptId,
+              chunkMeta.map((s) => s.idSoal)
+            );
+            setLiveAnswersById((prev) => {
+              const next = { ...prev, ...delayed };
+              latestAnswersRef.current = next;
+              return next;
+            });
+
+            if (res.reason === 'DEADLINE_EXPIRED') {
+              setSyncErrorNotice('Waktu ujian telah berakhir pada server; mengumpulkan jawaban akhir...');
+            } else if (res.reason === 'BLOCKED' || res.reason === 'STOPPED') {
+              setSyncErrorNotice('Sesi dikunci atau dihentikan pengawas. Memeriksa status terbaru...');
+              void reloadAttemptRef.current?.();
+              return;
+            } else if (res.error_code && AUTHORITATIVE_CONFLICT_CODES.has(res.error_code)) {
+              setConflictNotice(
+                'Status sesi ujian diperbarui oleh server atau pengawas. Memuat ulang kondisi terbaru...'
+              );
+              void reloadAttemptRef.current?.();
+              return;
+            } else {
+              setSyncErrorNotice('Jawaban aman di perangkat dan menunggu konfirmasi server.');
+            }
           }
         }
       } catch (err) {
@@ -460,18 +596,24 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           latestAnswersRef.current = next;
           return next;
         });
-        setSyncErrorNotice(
-          err instanceof InsforgeApiError
-            ? err.userMessage
-            : 'Koneksi ke server melambat. Jawaban Anda aman tersimpan di perangkat.'
-        );
+        if (err instanceof InsforgeApiError && AUTHORITATIVE_CONFLICT_CODES.has(err.code)) {
+          setConflictNotice(err.userMessage);
+          setSyncErrorNotice(err.userMessage);
+          void reloadAttemptRef.current?.();
+        } else {
+          setSyncErrorNotice(
+            err instanceof InsforgeApiError
+              ? err.userMessage
+              : 'Koneksi ke server melambat. Jawaban Anda aman tersimpan di perangkat.'
+          );
+        }
       } finally {
         isFlushingRef.current = false;
         void import('@/lib/examMedia')
           .then((m) => m.setExamMediaBackgroundPaused(isSubmittingRef.current))
           .catch(() => undefined);
         setIsSyncing(false);
-        if (flushRequestedAgainRef.current) {
+        if (flushRequestedAgainRef.current && !tabLeaseFrozenRef.current) {
           flushRequestedAgainRef.current = false;
           void flushDirtyAnswers();
         }
@@ -486,20 +628,40 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         return;
       }
       graceFinalizingRef.current = true;
+      const gen = buildGenerationContext();
+      const incidentId = activeIncidentIdRef.current;
       try {
-        const finalPayload = buildRpcAnswerPayload(latestAnswersRef.current, 'VIOLATION_MERGE', false);
+        const finalPayload = buildRpcAnswerPayload(latestAnswersRef.current, 'VIOLATION_MERGE', false).slice(0, 250);
         const res = await finalizeViolationGraceRpc(session.accessToken, {
           attemptId: liveAttemptId,
           reason,
           finalAnswers: finalPayload,
+          incidentId,
+          expectedResetCount: resetCountRef.current,
+          expectedAnswerResetAt: answerResetAtRef.current,
+          continuityNonce: continuityNonceRef.current,
+          writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
         });
 
+        finalizeRetryCountRef.current = 0;
+        nextFinalizeRetryMsRef.current = 0;
         setLiveGraceUntilIso(null);
         if (typeof res.violation_count === 'number') {
           setLiveViolationCount(res.violation_count);
         }
+        if (incidentId) {
+          void deleteIncidentJournalEntry(liveAttemptId, incidentId);
+        }
 
         if (res.action === 'BLOCKED_NEED_TOKEN') {
+          if (gen) {
+            incidentControllerRef.current?.resolveFromServer(gen, {
+              kind: 'BLOCKED',
+              incidentId: incidentId ?? undefined,
+            });
+          }
+          activeIncidentIdRef.current = null;
+          setConcealedImmediate(true);
           const nextBlock: LiveBlockViewState = {
             reason: 'VIOLATION_TOKEN_REQUIRED',
             violationCount: res.violation_count ?? 1,
@@ -512,7 +674,24 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
         if (res.action === 'AUTO_SUBMITTED_STOPPED' && res.result) {
           requireSubmissionReceipt(res.result, liveAttemptId);
+          if (gen) {
+            incidentControllerRef.current?.resolveFromServer(gen, { kind: 'STOPPED' });
+          }
+          activeIncidentIdRef.current = null;
+          await purgeAttemptLocalArtifacts(liveAttemptId, {
+            preserveUnreconciled: false,
+            recordTombstoneReason: 'STOPPED_BY_PROCTOR',
+          });
+          void import('@/lib/examMedia')
+            .then((m) =>
+              m.purgeUnauthorizedMediaCache({
+                activeUserId: session.userId,
+                activeAttemptId: null,
+              })
+            )
+            .catch(() => undefined);
           liveFinalResultRef.current = res.result;
+          attemptStatusRef.current = 'STOPPED';
           setLiveFinalResult(res.result);
           return;
         }
@@ -522,7 +701,24 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             attemptId: liveAttemptId,
             finalAnswers: finalPayload,
             status: 'SELESAI',
+            expectedResetCount: resetCountRef.current,
+            expectedAnswerResetAt: answerResetAtRef.current,
+            continuityNonce: continuityNonceRef.current,
+            operationId: makeClientOperationUuid(),
+            writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
           });
+          await purgeAttemptLocalArtifacts(liveAttemptId, {
+            preserveUnreconciled: false,
+            recordTombstoneReason: submitted.status === 'DIBERHENTIKAN' ? 'STOPPED_BY_PROCTOR' : 'SUBMITTED',
+          });
+          void import('@/lib/examMedia')
+            .then((m) =>
+              m.purgeUnauthorizedMediaCache({
+                activeUserId: session.userId,
+                activeAttemptId: null,
+              })
+            )
+            .catch(() => undefined);
           liveFinalResultRef.current = submitted;
           setLiveFinalResult(submitted);
         }
@@ -531,16 +727,25 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           handleAuthExpiration(err.userMessage);
           return;
         }
+        finalizeRetryCountRef.current += 1;
+        nextFinalizeRetryMsRef.current =
+          Date.now() + computeIncidentBackoffMs(finalizeRetryCountRef.current - 1);
+        if (gen) {
+          incidentControllerRef.current?.resolveFromServer(gen, {
+            kind: 'TRANSIENT_FAILURE',
+            incidentId: incidentId ?? undefined,
+          });
+        }
         setSyncErrorNotice(
           err instanceof InsforgeApiError
             ? err.userMessage
-            : 'Gagal menyinkronkan status peringatan ke server.'
+            : 'Gagal menyinkronkan status peringatan ke server; mencoba ulang otomatis.'
         );
       } finally {
         graceFinalizingRef.current = false;
       }
     },
-    [handleAuthExpiration, isLive, liveAttemptId, session?.accessToken]
+    [buildGenerationContext, handleAuthExpiration, isLive, liveAttemptId, session?.accessToken, session?.userId, setConcealedImmediate]
   );
 
   const handleLiveSubmit = useCallback(
@@ -559,13 +764,60 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
       try {
         await updateAttemptPendingSubmit(liveAttemptId, cause);
-        const finalAnswers = buildRpcAnswerPayload(latestAnswersRef.current, 'FINAL_SUBMIT', false);
+        const allAnswers = buildRpcAnswerPayload(latestAnswersRef.current, 'FINAL_SUBMIT', false);
+        const genNonce = continuityNonceRef.current;
+        const genResetCount = resetCountRef.current;
+        const genResetAt = answerResetAtRef.current;
+        const genLeaseEpoch = writerLeaseEpochRef.current;
+
+        // If >250 answered questions exist, pre-flush excess chunks cleanly before final 250-item submit
+        if (allAnswers.length > 250) {
+          const overflowChunks = chunkAnswerBatch(allAnswers.slice(0, allAnswers.length - 250), 250);
+          for (const chunk of overflowChunks) {
+            await saveAnswerBatchRpc(session.accessToken, {
+              attemptId: liveAttemptId,
+              answers: chunk,
+              heartbeat: true,
+              expectedResetCount: genResetCount,
+              expectedAnswerResetAt: genResetAt,
+              continuityNonce: genNonce,
+              operationId: makeClientOperationUuid(),
+              writerLeaseEpoch: genLeaseEpoch > 0 ? genLeaseEpoch : undefined,
+            });
+          }
+        }
+        const finalAnswers = allAnswers.length > 250 ? allAnswers.slice(-250) : allAnswers;
+        if (attemptMode === 'OFFICIAL' && dwellTrackerRef.current?.hasPendingDelta()) {
+          const dwellSummary = dwellTrackerRef.current.buildBoundedSummary();
+          dwellTrackerRef.current.markFlushed();
+          lastDwellFlushMsRef.current = Date.now();
+          void recordExamIntegrityEventRpc(session.accessToken, {
+            attemptId: liveAttemptId,
+            eventUuid: makeClientOperationUuid(),
+            eventCategory: 'NON_CHEATING_SIGNAL',
+            signalCode: 'DWELL_SUMMARY_BATCH',
+            signals: { ...dwellSummary },
+            expectedResetCount: genResetCount,
+            expectedAnswerResetAt: genResetAt,
+            continuityNonce: genNonce,
+            writerLeaseEpoch: genLeaseEpoch > 0 ? genLeaseEpoch : undefined,
+          }).catch(() => undefined);
+        }
         const res = await submitExamAttemptRpc(session.accessToken, {
           attemptId: liveAttemptId,
           finalAnswers,
           status: 'SELESAI',
+          expectedResetCount: genResetCount,
+          expectedAnswerResetAt: genResetAt,
+          continuityNonce: genNonce,
+          operationId: makeClientOperationUuid(),
+          writerLeaseEpoch: genLeaseEpoch > 0 ? genLeaseEpoch : undefined,
         });
         await updateAttemptPendingSubmit(liveAttemptId, null);
+        await purgeAttemptLocalArtifacts(liveAttemptId, {
+          preserveUnreconciled: false,
+          recordTombstoneReason: res.status === 'DIBERHENTIKAN' ? 'STOPPED_BY_PROCTOR' : 'SUBMITTED',
+        });
         void import('@/lib/examMedia')
           .then((m) =>
             m.purgeUnauthorizedMediaCache({
@@ -574,6 +826,10 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             })
           )
           .catch(() => undefined);
+        const gen = buildGenerationContext();
+        if (gen) {
+          incidentControllerRef.current?.resolveFromServer(gen, { kind: 'SUBMITTED' });
+        }
         liveFinalResultRef.current = res;
         attemptStatusRef.current = 'SUBMITTED';
         setLiveFinalResult(res);
@@ -609,7 +865,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           .catch(() => undefined);
       }
     },
-    [handleAuthExpiration, isLive, liveAttemptId, session?.accessToken, session?.userId, setSubmitConfirmOpen]
+    [buildGenerationContext, handleAuthExpiration, isLive, liveAttemptId, session?.accessToken, session?.userId, setSubmitConfirmOpen]
   );
 
   const loadLiveAttempt = useCallback(async () => {
@@ -651,6 +907,37 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
       answerResetAtRef.current = state.answer_reset_at ?? null;
       resetCountRef.current = state.reset_count ?? 0;
+      const storedScopeNonce =
+        state.sesi_id && state.paket_id && session.linkedEntityId
+          ? await getContinuityNonce(session.linkedEntityId, state.sesi_id, state.paket_id).catch(() => null)
+          : null;
+      continuityNonceRef.current =
+        state.continuity_nonce ?? prevMeta?.continuityNonce ?? storedScopeNonce ?? null;
+      if (state.continuity_nonce && state.sesi_id && state.paket_id && session.linkedEntityId) {
+        void saveContinuityNonce(
+          session.linkedEntityId,
+          state.sesi_id,
+          state.paket_id,
+          state.continuity_nonce,
+          liveAttemptId
+        );
+      }
+      writerLeaseEpochRef.current =
+        typeof state.active_writer_lease_epoch === 'number' ? state.active_writer_lease_epoch : 0;
+      setWatermarkCode(state.participant_watermark_code ?? null);
+      if (!incidentControllerRef.current) {
+        incidentControllerRef.current = new ExamIncidentController();
+      }
+      incidentControllerRef.current.arm({
+        attemptId: liveAttemptId,
+        resetCount: resetCountRef.current,
+        answerResetAt: answerResetAtRef.current,
+        continuityNonce: continuityNonceRef.current,
+        writerLeaseEpoch: writerLeaseEpochRef.current,
+      });
+      if (state.violation_state.active_incident_id) {
+        activeIncidentIdRef.current = state.violation_state.active_incident_id;
+      }
       liveContextRef.current = {
         sesiId: state.sesi_id,
         paketId: state.paket_id,
@@ -703,7 +990,24 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           attemptId: liveAttemptId,
           finalAnswers: [],
           status: 'SELESAI',
+          expectedResetCount: resetCountRef.current,
+          expectedAnswerResetAt: answerResetAtRef.current,
+          continuityNonce: continuityNonceRef.current,
+          operationId: makeClientOperationUuid(),
+          writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
         });
+        await purgeAttemptLocalArtifacts(liveAttemptId, {
+          preserveUnreconciled: false,
+          recordTombstoneReason: res.status === 'DIBERHENTIKAN' ? 'STOPPED_BY_PROCTOR' : 'SUBMITTED',
+        });
+        void import('@/lib/examMedia')
+          .then((m) =>
+            m.purgeUnauthorizedMediaCache({
+              activeUserId: session.userId,
+              activeAttemptId: null,
+            })
+          )
+          .catch(() => undefined);
         liveFinalResultRef.current = res;
         setLiveFinalResult(res);
         setLiveLoading(false);
@@ -712,7 +1016,19 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
       // Not started or reset cleanly by Proctor/Admin -> clear stale local draft & guide student to Readiness
       if (state.status === 'NOT_STARTED') {
-        await clearAttemptData(liveAttemptId);
+        await purgeAttemptLocalArtifacts(liveAttemptId, {
+          preserveUnreconciled: false,
+          recordTombstoneReason: (state.reset_count ?? 0) > 0 ? 'RESET' : undefined,
+        });
+        void import('@/lib/examMedia')
+          .then((m) =>
+            m.purgeUnauthorizedMediaCache({
+              activeUserId: session.userId,
+              activeAttemptId: null,
+            })
+          )
+          .catch(() => undefined);
+        activeIncidentIdRef.current = null;
         setPendingUnsyncedDraftsCount(0);
         outboxCursorRef.current = 0;
         seenOutboxIdsRef.current.clear();
@@ -778,6 +1094,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             attemptId: liveAttemptId,
             idSiswa: session.linkedEntityId,
             userId: session.userId,
+            continuityNonce: continuityNonceRef.current,
             paketId: state.paket_id,
             resetCount: state.reset_count ?? 0,
             answerResetAt: state.answer_reset_at ?? null,
@@ -805,6 +1122,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           attemptId: liveAttemptId,
           idSiswa: session.linkedEntityId,
           userId: session.userId,
+          continuityNonce: continuityNonceRef.current,
           paketId: qData.paket_id,
           resetCount: qData.reset_count ?? 0,
           answerResetAt: qData.answer_reset_at ?? null,
@@ -844,7 +1162,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         mapel: selection?.mapel || qData.paket_id,
         namaPaket: selection?.namaPaket || qData.paket_id,
         ruangId: state.ruang_id,
-        continuityNonce: prevMeta?.continuityNonce ?? null,
+        continuityNonce: continuityNonceRef.current,
         answerResetAt: qData.answer_reset_at ?? null,
         resetCount: qData.reset_count ?? 0,
         outboxCursor: outboxCursorRef.current,
@@ -891,7 +1209,34 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         return;
       }
 
-      // Offline reload fallback: hydrate attempt & questions cleanly from IndexedDB if cached locally for the same student
+      // F06: Never revive cached offline questions when server returned an explicit 4xx denial
+      const isExplicitClientDenial =
+        err instanceof InsforgeApiError &&
+        typeof err.status === 'number' &&
+        err.status >= 400 &&
+        err.status < 500;
+
+      if (isExplicitClientDenial) {
+        if (err.status === 403 || err.status === 404 || err.status === 410) {
+          void purgeAttemptLocalArtifacts(liveAttemptId, {
+            preserveUnreconciled: false,
+            recordTombstoneReason: 'FORBIDDEN',
+          });
+          void import('@/lib/examMedia')
+            .then((m) =>
+              m.purgeUnauthorizedMediaCache({
+                activeUserId: session.userId,
+                activeAttemptId: null,
+              })
+            )
+            .catch(() => undefined);
+        }
+        setLiveLoading(false);
+        setLiveLoadError({ title: err.userMessage, recovery: err.recoveryHint });
+        return;
+      }
+
+      // Offline reload fallback (network / 5xx only): hydrate attempt & questions cleanly from IndexedDB
       try {
         const [cachedMeta, cachedSnap] = await Promise.all([
           getAttemptMeta(liveAttemptId),
@@ -909,7 +1254,9 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
               cachedMeta.idSiswa === session.linkedEntityId)
         );
         if (cachedMeta && metaMatchesStudent && cachedSnap && cachedSnap.questions.length > 0) {
+          resetCountRef.current = cachedMeta.resetCount ?? cachedSnap.resetCount ?? 0;
           answerResetAtRef.current = cachedMeta.answerResetAt ?? cachedSnap.answerResetAt ?? null;
+          continuityNonceRef.current = cachedMeta.continuityNonce ?? cachedSnap.continuityNonce ?? null;
           setAttemptMode(cachedMeta.mode);
           setLiveQuestions(cachedSnap.questions);
           const fallbackDeadline = cachedMeta.deadlineAt ?? cachedSnap.deadlineAt;
@@ -926,13 +1273,12 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             attemptId: liveAttemptId,
             questions: statementCounts,
             serverSavedAnswers: [],
-            serverAnswerResetAt: cachedMeta.answerResetAt ?? cachedSnap.answerResetAt ?? null,
-            serverResetCount: cachedMeta.resetCount ?? cachedSnap.resetCount ?? 0,
+            serverAnswerResetAt: answerResetAtRef.current,
+            serverResetCount: resetCountRef.current,
           });
           latestAnswersRef.current = reconciled.recordsBySoal;
-          liveBlockStateRef.current = null;
           setLiveAnswersById(reconciled.recordsBySoal);
-          setLiveBlockState(null);
+          // Do not overwrite an already-active server lock when offline reload fails
           setLiveLoadError(null);
           setSyncErrorNotice(
             'Mode Luring — Soal dan jawaban tersimpan di perangkat dipulihkan. Jawaban akan tersinkron saat internet kembali.'
@@ -1030,49 +1376,78 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
     const handleOnline = () => {
       setIsOnline(true);
+      dwellTrackerRef.current?.markVisibleAndOnline();
+      finalizeRetryCountRef.current = 0;
+      nextFinalizeRetryMsRef.current = 0;
       if (session?.accessToken) {
         void syncServerTimeRpc(session.accessToken).catch(() => undefined);
-        void getAttemptStateRpc(session.accessToken, liveAttemptId)
-          .then(async (state) => {
-            const detectedCleanReset =
-              resetCountRef.current < (state.reset_count ?? 0) ||
-              (Boolean(state.answer_reset_at) && answerResetAtRef.current !== state.answer_reset_at);
-            if (detectedCleanReset) {
-              liveFinalResultRef.current = null;
-              liveBlockStateRef.current = null;
-              outboxCursorRef.current = 0;
-              seenOutboxIdsRef.current.clear();
-              await clearAttemptData(liveAttemptId);
-              await reloadAttemptRef.current?.();
-              return;
+        void (async () => {
+          // F06: reconcile local incident journal & authoritative state BEFORE flushing pending answers
+          const pendingIncidents = await getAttemptIncidentJournal(liveAttemptId).catch(() => []);
+          for (const ep of pendingIncidents) {
+            if (ep.resetCount !== resetCountRef.current) {
+              await deleteIncidentJournalEntry(liveAttemptId, ep.incidentId);
+              continue;
             }
-            if (
-              state.status === 'SUBMITTED' ||
-              state.status === 'STOPPED' ||
-              state.status === 'TIMED_OUT' ||
-              state.violation_state.is_stopped ||
-              state.violation_state.is_blocked
-            ) {
-              await reloadAttemptRef.current?.();
-              return;
+            try {
+              await reportViolationPendingRpc(session.accessToken!, {
+                attemptId: liveAttemptId,
+                reason: ep.primaryReason,
+                graceSeconds: 25,
+                incidentId: ep.incidentId,
+                expectedResetCount: ep.resetCount,
+                expectedAnswerResetAt: ep.answerResetAt,
+                continuityNonce: ep.continuityNonce,
+                writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
+              });
+              await deleteIncidentJournalEntry(liveAttemptId, ep.incidentId);
+            } catch {
+              // State reconcile below will catch terminal/blocked state cleanly
             }
-            await flushDirtyAnswers();
-            if (submitRetryPending && !isSubmittingRef.current && !liveFinalResultRef.current) {
-              await handleLiveSubmit(
-                deadlineAtRef.current && computeRemainingSeconds(deadlineAtRef.current) <= 0 ? 'TIMEOUT' : 'MANUAL'
-              );
-            }
-          })
-          .catch(() => {
-            void flushDirtyAnswers();
-          });
+          }
+          const state = await getAttemptStateRpc(session.accessToken!, liveAttemptId);
+          const detectedCleanReset =
+            resetCountRef.current < (state.reset_count ?? 0) ||
+            (Boolean(state.answer_reset_at) && answerResetAtRef.current !== state.answer_reset_at);
+          if (detectedCleanReset) {
+            liveFinalResultRef.current = null;
+            liveBlockStateRef.current = null;
+            outboxCursorRef.current = 0;
+            seenOutboxIdsRef.current.clear();
+            await clearAttemptData(liveAttemptId);
+            await reloadAttemptRef.current?.();
+            return;
+          }
+          if (
+            state.status === 'SUBMITTED' ||
+            state.status === 'STOPPED' ||
+            state.status === 'TIMED_OUT' ||
+            state.violation_state.is_stopped ||
+            state.violation_state.is_blocked
+          ) {
+            await reloadAttemptRef.current?.();
+            return;
+          }
+          await flushDirtyAnswers();
+          if (submitRetryPending && !isSubmittingRef.current && !liveFinalResultRef.current) {
+            await handleLiveSubmit(
+              deadlineAtRef.current && computeRemainingSeconds(deadlineAtRef.current) <= 0 ? 'TIMEOUT' : 'MANUAL'
+            );
+          }
+        })().catch(() => {
+          void flushDirtyAnswers();
+        });
       }
     };
     const handleOffline = () => {
       setIsOnline(false);
+      dwellTrackerRef.current?.markHiddenOrOffline('OFFLINE');
       setSyncErrorNotice('Jaringan terputus. Jawaban Anda tetap aman tersimpan di perangkat.');
     };
     const handlePageHide = () => {
+      if (attemptMode === 'OFFICIAL' && !liveFinalResultRef.current) {
+        setConcealedImmediate(true);
+      }
       void flushDirtyAnswers({ keepalive: true });
       broadcastExamTabMessage({
         type: 'TAB_CLOSED',
@@ -1130,7 +1505,49 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       window.removeEventListener('pagehide', handlePageHide);
       unsubTabs();
     };
-  }, [flushDirtyAnswers, handleLiveSubmit, isLive, liveAttemptId, session?.accessToken, submitRetryPending]);
+  }, [attemptMode, flushDirtyAnswers, handleLiveSubmit, isLive, liveAttemptId, session?.accessToken, setConcealedImmediate, submitRetryPending]);
+
+  // #005 Single active writing tab lease (freezes duplicate tabs without cheating strikes)
+  useEffect(() => {
+    if (!isLive || !liveAttemptId || liveLoading || liveFinalResult || liveBlockState) {
+      return;
+    }
+    const mgr = createExamTabLeaseManager(liveAttemptId, {
+      onStateChange: (snap) => {
+        const frozen = snap.state === 'FROZEN_DUPLICATE';
+        tabLeaseFrozenRef.current = frozen;
+        setTabLeaseFrozen(frozen);
+        setTabLeaseNotice(snap.noticeMessage);
+        if (frozen) setSiblingTabDetected(true);
+      },
+    });
+    tabLeaseManagerRef.current = mgr;
+    void mgr.acquire().then((snap) => {
+      if (snap.state === 'OWNER' && attemptMode === 'OFFICIAL' && session?.accessToken && continuityNonceRef.current) {
+        void claimExamWriterLeaseRpc(session.accessToken, {
+          attemptId: liveAttemptId,
+          tabId: snap.tabId,
+          continuityNonce: continuityNonceRef.current,
+          expectedResetCount: resetCountRef.current,
+          expectedAnswerResetAt: answerResetAtRef.current,
+          forceTakeover: false,
+        })
+          .then((res) => {
+            if (res?.acquired && typeof res.writer_lease_epoch === 'number') {
+              writerLeaseEpochRef.current = res.writer_lease_epoch;
+            }
+          })
+          .catch(() => undefined);
+      }
+    });
+    return () => {
+      if (tabLeaseManagerRef.current === mgr) tabLeaseManagerRef.current = null;
+      tabLeaseFrozenRef.current = false;
+      setTabLeaseFrozen(false);
+      setTabLeaseNotice(null);
+      void mgr.dispose();
+    };
+  }, [attemptMode, isLive, liveAttemptId, liveBlockState, liveFinalResult, liveLoading, session?.accessToken]);
 
   // Live server-authoritative countdown & auto-timeout enforcement
   useEffect(() => {
@@ -1158,7 +1575,20 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
     let cancelled = false;
     let pollTimeoutId: number | null = null;
+    let tickInFlight = false;
+    let pendingWake = false;
     const channelName = makeAttemptControlChannelName(liveAttemptId);
+
+    const scheduleNextPoll = (delayMs: number) => {
+      if (cancelled) return;
+      if (pollTimeoutId !== null) {
+        window.clearTimeout(pollTimeoutId);
+        pollTimeoutId = null;
+      }
+      pollTimeoutId = window.setTimeout(() => {
+        void runOutboxTick(false);
+      }, delayMs);
+    };
 
     const reconcileAuthoritativeState = async () => {
       if (cancelled || !session?.accessToken) return;
@@ -1260,13 +1690,13 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
     const runOutboxTick = async (forceFallbackReconcile = false) => {
       if (cancelled || !session?.accessToken) return;
+      if (tickInFlight) {
+        if (forceFallbackReconcile) pendingWake = true;
+        return;
+      }
       // Pause background polling cleanly while active autosave flush or final submit holds priority
       if (!forceFallbackReconcile && (isFlushingRef.current || isSubmittingRef.current)) {
-        if (!cancelled) {
-          pollTimeoutId = window.setTimeout(() => {
-            void runOutboxTick(false);
-          }, 1500);
-        }
+        scheduleNextPoll(1500);
         return;
       }
       const nowTickMs = Date.now();
@@ -1279,17 +1709,15 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         recentAutosaveMs < 12_000 &&
         sinceReconcileMs < 20_000
       ) {
-        if (!cancelled) {
-          const nextSkipDelay = computeNextPollDelayMs({
+        scheduleNextPoll(
+          computeNextPollDelayMs({
             consecutiveFailures: 0,
             isHidden: typeof document !== 'undefined' ? document.hidden : false,
-          });
-          pollTimeoutId = window.setTimeout(() => {
-            void runOutboxTick(false);
-          }, nextSkipDelay);
-        }
+          })
+        );
         return;
       }
+      tickInFlight = true;
       try {
         const outboxRes = await fetchRealtimeEventsRpc(session.accessToken, {
           channelName,
@@ -1299,6 +1727,26 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         if (cancelled) return;
         // F30: a new `question_revised` event only hints the notice toast to re-fetch (server stays authoritative).
         signalRevisionNoticeEvents(liveAttemptId, outboxRes.events);
+
+        for (const ev of outboxRes.events ?? []) {
+          const evPayload =
+            ev.payload && typeof ev.payload === 'object' && !Array.isArray(ev.payload)
+              ? (ev.payload as Record<string, unknown>)
+              : null;
+          if (ev.event_name === 'DIRECTED_WARNING' && evPayload && typeof evPayload.message_text === 'string') {
+            setDirectedWarningBanner(evPayload.message_text);
+          } else if (ev.event_name === 'INSPECTION_HOLD' && evPayload) {
+            if (evPayload.hold_active === true) {
+              setInspectionHoldNotice(
+                typeof evPayload.reason === 'string' && evPayload.reason.trim().length > 0
+                  ? `Pengawas sedang melakukan pemeriksaan: ${evPayload.reason}`
+                  : 'Pengawas ruang sedang melakukan pemeriksaan sementara.'
+              );
+            } else if (evPayload.hold_active === false) {
+              setInspectionHoldNotice(null);
+            }
+          }
+        }
 
         consecutivePollFailuresRef.current = 0;
         const evalResult = evaluateOutboxBatch({
@@ -1375,32 +1823,38 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             }
           }
         }
+      } finally {
+        tickInFlight = false;
       }
 
       if (!cancelled) {
-        const delayMs = computeNextPollDelayMs({
-          consecutiveFailures: consecutivePollFailuresRef.current,
-          isHidden: typeof document !== 'undefined' ? document.hidden : false,
-          lastMeasuredRttMs: outboxTelemetryRef.current.lastMeasuredRttMs,
-        });
-        pollTimeoutId = window.setTimeout(() => {
-          void runOutboxTick(false);
-        }, delayMs);
+        if (pendingWake) {
+          pendingWake = false;
+          void runOutboxTick(true);
+          return;
+        }
+        scheduleNextPoll(
+          computeNextPollDelayMs({
+            consecutiveFailures: consecutivePollFailuresRef.current,
+            isHidden: typeof document !== 'undefined' ? document.hidden : false,
+            lastMeasuredRttMs: outboxTelemetryRef.current.lastMeasuredRttMs,
+          })
+        );
       }
     };
 
-    const initialDelayMs = computeNextPollDelayMs({
-      consecutiveFailures: 0,
-      isHidden: typeof document !== 'undefined' ? document.hidden : false,
-    });
-    pollTimeoutId = window.setTimeout(() => {
-      void runOutboxTick(false);
-    }, initialDelayMs);
+    scheduleNextPoll(
+      computeNextPollDelayMs({
+        consecutiveFailures: 0,
+        isHidden: typeof document !== 'undefined' ? document.hidden : false,
+      })
+    );
 
     const onWakeReconcile = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (pollTimeoutId !== null) {
         window.clearTimeout(pollTimeoutId);
+        pollTimeoutId = null;
       }
       void runOutboxTick(true);
     };
@@ -1480,6 +1934,28 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             })
             .catch(() => undefined);
         }
+        if (
+          attemptMode === 'OFFICIAL' &&
+          navigator.onLine !== false &&
+          session.accessToken &&
+          dwellTrackerRef.current?.hasPendingDelta() &&
+          Date.now() - lastDwellFlushMsRef.current >= 90_000
+        ) {
+          const dwellSummary = dwellTrackerRef.current.buildBoundedSummary();
+          dwellTrackerRef.current.markFlushed();
+          lastDwellFlushMsRef.current = Date.now();
+          void recordExamIntegrityEventRpc(session.accessToken, {
+            attemptId: liveAttemptId,
+            eventUuid: makeClientOperationUuid(),
+            eventCategory: 'NON_CHEATING_SIGNAL',
+            signalCode: 'DWELL_SUMMARY_BATCH',
+            signals: { ...dwellSummary },
+            expectedResetCount: resetCountRef.current,
+            expectedAnswerResetAt: answerResetAtRef.current,
+            continuityNonce: continuityNonceRef.current,
+            writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
+          }).catch(() => undefined);
+        }
         scheduleHeartbeat();
       }, jitterMs);
     };
@@ -1521,7 +1997,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     };
   }, []);
 
-  // Exam-only anti-cheat guard: strictly active ONLY during in-progress OFFICIAL exams
+  // Exam-only anti-cheat & scoped content protection guard: active ONLY during in-progress OFFICIAL exams
   useEffect(() => {
     if (
       !isLive ||
@@ -1535,6 +2011,14 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       return;
     }
 
+    if (!incidentControllerRef.current) {
+      incidentControllerRef.current = new ExamIncidentController();
+    }
+    const gen = buildGenerationContext();
+    if (gen) {
+      incidentControllerRef.current.arm(gen);
+    }
+
     const triggerFocusEvent = (reason: string) => {
       if (isAuthRefreshInFlight() && reason !== 'TAB_SWITCH_HIDDEN') {
         const nowSupMs = Date.now();
@@ -1543,7 +2027,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           return;
         }
       }
-      if (liveBlockState || liveFinalResult || isSubmittingRef.current) return;
+      if (liveBlockStateRef.current || liveFinalResultRef.current || isSubmittingRef.current) return;
       if (!isArmedRef.current || liveGraceUntilIso) {
         return;
       }
@@ -1551,32 +2035,89 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       if (violationInFlightRef.current || nowMs - lastViolationTriggerMsRef.current < 1500) {
         return;
       }
+
+      const signalKind =
+        reason === 'TAB_SWITCH_HIDDEN'
+          ? 'VISIBILITY_HIDDEN'
+          : reason === 'FULLSCREEN_EXIT'
+            ? 'FULLSCREEN_EXIT'
+            : 'WINDOW_BLUR';
+      const curGen = buildGenerationContext();
+      const episode = curGen
+        ? incidentControllerRef.current?.recordSuspiciousSignal(signalKind, curGen)
+        : null;
+      const incidentId = episode?.incidentId ?? makeClientOperationUuid();
+      activeIncidentIdRef.current = incidentId;
       lastViolationTriggerMsRef.current = nowMs;
       violationInFlightRef.current = true;
+      setConcealedImmediate(true);
+
+      if (curGen && episode) {
+        incidentControllerRef.current?.markPendingServer(curGen, incidentId);
+      }
 
       void reportViolationPendingRpc(session.accessToken!, {
         attemptId: liveAttemptId,
         reason,
         graceSeconds: 25,
+        incidentId,
+        expectedResetCount: resetCountRef.current,
+        expectedAnswerResetAt: answerResetAtRef.current,
+        continuityNonce: continuityNonceRef.current,
+        writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
       })
         .then((res) => {
+          if (res.incident_id) {
+            activeIncidentIdRef.current = res.incident_id;
+          }
           if (res.pending && res.pending_grace_until) {
             setLiveGraceUntilIso(res.pending_grace_until);
             setLiveGraceLeft(computeGraceRemainingSeconds(res.pending_grace_until));
+            if (curGen) {
+              incidentControllerRef.current?.resolveFromServer(curGen, {
+                kind: 'GRACE_ACTIVE',
+                incidentId: res.incident_id ?? incidentId,
+              });
+            }
           } else if (res.already_blocked) {
-            setLiveBlockState({
+            if (curGen) {
+              incidentControllerRef.current?.resolveFromServer(curGen, {
+                kind: 'BLOCKED',
+                incidentId: res.incident_id ?? incidentId,
+              });
+            }
+            const nextBlock: LiveBlockViewState = {
               reason:
                 res.pending_reason === 'VIOLATION_TOKEN_REQUIRED'
                   ? 'VIOLATION_TOKEN_REQUIRED'
                   : 'REENTRY_REQUIRED',
               violationCount: res.violation_count ?? 1,
               violationTokensUsed: 0,
-            });
+            };
+            liveBlockStateRef.current = nextBlock;
+            setLiveBlockState(nextBlock);
           } else if (res.already_finalized) {
+            if (curGen) {
+              incidentControllerRef.current?.resolveFromServer(curGen, { kind: 'SUBMITTED' });
+            }
             void loadLiveAttempt();
           }
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (episode) {
+            void saveIncidentJournalEntry({ ...episode, updatedAtMs: Date.now() });
+          }
+          if (curGen) {
+            incidentControllerRef.current?.resolveFromServer(curGen, {
+              kind: 'TRANSIENT_FAILURE',
+              incidentId,
+            });
+          }
+          setConcealedImmediate(true);
+          setSyncErrorNotice(
+            'Koneksi terputus saat mencatat perpindahan layar. Status disimpan aman di perangkat dan akan disinkronkan saat internet kembali.'
+          );
+        })
         .finally(() => {
           violationInFlightRef.current = false;
         });
@@ -1584,8 +2125,17 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
     const onVisibilityChange = () => {
       if (document.hidden) {
+        dwellTrackerRef.current?.markHiddenOrOffline('HIDDEN');
+        setConcealedImmediate(true);
         triggerFocusEvent('TAB_SWITCH_HIDDEN');
       } else {
+        dwellTrackerRef.current?.markVisibleAndOnline();
+        if (typeof document !== 'undefined' && 'pictureInPictureElement' in document && document.pictureInPictureElement && typeof document.exitPictureInPicture === 'function') {
+          void document.exitPictureInPicture().catch(() => undefined);
+        }
+        if (!liveGraceUntilIso && !liveBlockStateRef.current) {
+          setConcealedImmediate(false);
+        }
         // Re-sync clock immediately when tab regains visibility (handles device sleep)
         void syncServerTimeRpc(session.accessToken!).catch(() => undefined);
       }
@@ -1603,36 +2153,61 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       setIsStandalone(isStandaloneDisplayMode());
     };
 
-    const preventExamCopyOrContext = (ev: Event) => {
-      ev.preventDefault();
-    };
-
     const onBeforeUnload = (ev: BeforeUnloadEvent) => {
       if (isSubmittingRef.current || liveFinalResultRef.current) return;
       ev.preventDefault();
       ev.returnValue = '';
     };
 
+    const unsubVisEntries = observeVisibilityStateEntries((vis) => {
+      if (vis === 'hidden') {
+        setConcealedImmediate(true);
+      }
+    });
+
+    const detachContentProtection = examRootRef.current
+      ? attachOfficialExamProtection(examRootRef.current, {
+          enabled: true,
+          onPrintStateChange: (printing) => {
+            setIsPrintConcealed(printing);
+            if (printing) setConcealedImmediate(true);
+            else if (!document.hidden && !liveGraceUntilIso && !liveBlockStateRef.current) {
+              setConcealedImmediate(false);
+            }
+          },
+          onDeterrenceSignal: (signal) => {
+            if (!session.accessToken || !liveAttemptId) return;
+            void recordExamIntegrityEventRpc(session.accessToken, {
+              attemptId: liveAttemptId,
+              eventUuid: makeClientOperationUuid(),
+              eventCategory: 'NON_CHEATING_SIGNAL',
+              signalCode: signal,
+              expectedResetCount: resetCountRef.current,
+              expectedAnswerResetAt: answerResetAtRef.current,
+              continuityNonce: continuityNonceRef.current,
+              writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
+            }).catch(() => undefined);
+          },
+        })
+      : () => undefined;
+
     document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
-    document.addEventListener('copy', preventExamCopyOrContext);
-    document.addEventListener('cut', preventExamCopyOrContext);
-    document.addEventListener('contextmenu', preventExamCopyOrContext);
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
+      unsubVisEntries();
+      detachContentProtection();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
-      document.removeEventListener('copy', preventExamCopyOrContext);
-      document.removeEventListener('cut', preventExamCopyOrContext);
-      document.removeEventListener('contextmenu', preventExamCopyOrContext);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, [
     attemptMode,
+    buildGenerationContext,
     isLive,
     liveAttemptId,
     liveBlockState,
@@ -1641,15 +2216,21 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     liveLoading,
     loadLiveAttempt,
     session?.accessToken,
+    setConcealedImmediate,
   ]);
 
-  // Live 25s grace countdown ticker & server finalization on expiry
+  // Live 25s grace countdown ticker & server finalization on expiry (jittered exponential backoff)
   useEffect(() => {
     if (!isLive || !liveGraceUntilIso || liveBlockState || liveFinalResult) return;
     const tick = () => {
       const left = computeGraceRemainingSeconds(liveGraceUntilIso);
       setLiveGraceLeft(left);
-      if (left <= 0 && !graceFinalizingRef.current) {
+      if (
+        left <= 0 &&
+        !graceFinalizingRef.current &&
+        Date.now() >= nextFinalizeRetryMsRef.current &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
         void handleFinalizeGrace('GRACE_25S_EXPIRED');
       }
     };
@@ -1659,6 +2240,14 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   }, [handleFinalizeGrace, isLive, liveBlockState, liveFinalResult, liveGraceUntilIso]);
 
   const activeQuestions: RenderableQuestion[] = liveQuestions;
+  const activeTrackIdSoal =
+    activeQuestions[Math.min(currentIdx, Math.max(0, activeQuestions.length - 1))]?.id_soal ?? '';
+  useEffect(() => {
+    if (!isLive || attemptMode !== 'OFFICIAL' || !activeTrackIdSoal || liveFinalResult || liveBlockState) {
+      return;
+    }
+    dwellTrackerRef.current?.enterQuestion(activeTrackIdSoal);
+  }, [activeTrackIdSoal, attemptMode, isLive, liveBlockState, liveFinalResult]);
   const overallSaveStatus = useMemo(
     () => computeOverallSaveStatus(liveAnswersById, isOnline, isSyncing),
     [isOnline, isSyncing, liveAnswersById]
@@ -1670,10 +2259,10 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   );
 
   const shortcutActionsRef = useRef<{
-    selectPg: (letter: 'A' | 'B' | 'C' | 'D' | 'E') => void;
+    selectPg: (letter: 'A' | 'B' | 'C' | 'D' | 'E', displayLetter?: 'A' | 'B' | 'C' | 'D' | 'E') => void;
     toggleDoubt: () => void;
     activeQ: RenderableQuestion;
-    optionLetters: ReadonlySet<'A' | 'B' | 'C' | 'D' | 'E'>;
+    optionEntries: readonly DisplayedOptionEntry[];
     totalQuestions: number;
   } | null>(null);
   // Cleared every render before conditional early returns; populated only when an active question is mounted.
@@ -1718,12 +2307,11 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         return;
       }
       if (act.activeQ.jenis_soal === 'PG') {
-        const option = (['A', 'B', 'C', 'D', 'E'] as const).find(
-          (letter, index) => letter.toLowerCase() === lower || String(index + 1) === lower
-        );
-        if (option && act.optionLetters.has(option)) {
+        const canonical = resolveCanonicalOptionForDisplayKey(act.optionEntries, e.key);
+        const matched = canonical ? act.optionEntries.find((o) => o.canonicalLetter === canonical) : undefined;
+        if (canonical) {
           e.preventDefault();
-          act.selectPg(option);
+          act.selectPg(canonical, matched?.displayLetter);
         }
       }
     };
@@ -1749,7 +2337,10 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     nextDoubt: boolean,
     announcement: string
   ) => {
-    if (!liveAttemptId) return;
+    if (!liveAttemptId || liveBlockStateRef.current || liveFinalResultRef.current || tabLeaseFrozenRef.current || isConcealedRef.current) {
+      return;
+    }
+    dwellTrackerRef.current?.recordInteraction();
     const savedLocal = await putLocalAnswerEdit({
       attemptId: liveAttemptId,
       idSoal: q.id_soal,
@@ -1780,9 +2371,30 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     if (attemptMode === 'OFFICIAL') {
       void requestExamFullscreen();
     }
+    const gen = buildGenerationContext();
+    const curIncidentId = activeIncidentIdRef.current;
     try {
-      const res = await releaseViolationGraceRpc(session.accessToken, liveAttemptId);
+      const res = await releaseViolationGraceRpc(session.accessToken, liveAttemptId, {
+        incidentId: curIncidentId,
+        expectedResetCount: resetCountRef.current,
+        expectedAnswerResetAt: answerResetAtRef.current,
+        continuityNonce: continuityNonceRef.current,
+        writerLeaseEpoch: writerLeaseEpochRef.current > 0 ? writerLeaseEpochRef.current : undefined,
+      });
       if (res.released) {
+        finalizeRetryCountRef.current = 0;
+        nextFinalizeRetryMsRef.current = 0;
+        if (curIncidentId) {
+          void deleteIncidentJournalEntry(liveAttemptId, curIncidentId);
+        }
+        activeIncidentIdRef.current = null;
+        if (gen) {
+          incidentControllerRef.current?.resolveFromServer(gen, {
+            kind: 'RELEASED',
+            incidentId: curIncidentId ?? undefined,
+          });
+        }
+        setConcealedImmediate(false);
         setLiveGraceUntilIso(null);
         announcePolite('Kembali ke layar ujian tercatat aman.');
       } else if (res.expired) {
@@ -1797,6 +2409,34 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         return;
       }
       setSyncErrorNotice('Gagal mencatat pengembalian layar ujian. Periksa jaringan lalu klik lagi.');
+    }
+  };
+
+  const handleTakeOverTab = async () => {
+    if (!liveAttemptId || !tabLeaseManagerRef.current) return;
+    const snap = await tabLeaseManagerRef.current.requestTakeOver();
+    tabLeaseFrozenRef.current = snap.state === 'FROZEN_DUPLICATE';
+    setTabLeaseFrozen(tabLeaseFrozenRef.current);
+    setTabLeaseNotice(snap.noticeMessage);
+    if (snap.state === 'OWNER' && attemptMode === 'OFFICIAL' && session.accessToken && continuityNonceRef.current) {
+      try {
+        const res = await claimExamWriterLeaseRpc(session.accessToken, {
+          attemptId: liveAttemptId,
+          tabId: snap.tabId,
+          continuityNonce: continuityNonceRef.current,
+          expectedResetCount: resetCountRef.current,
+          expectedAnswerResetAt: answerResetAtRef.current,
+          forceTakeover: true,
+        });
+        if (res?.acquired && typeof res.writer_lease_epoch === 'number') {
+          writerLeaseEpochRef.current = res.writer_lease_epoch;
+        }
+        await loadLiveAttempt();
+      } catch (err) {
+        if (err instanceof InsforgeApiError) {
+          setSyncErrorNotice(err.userMessage);
+        }
+      }
     }
   };
 
@@ -1829,6 +2469,8 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           liveAttemptId
         );
       }
+      continuityNonceRef.current = res.continuity_nonce;
+      setConcealedImmediate(false);
       setUnlockCodeInput('');
       liveBlockStateRef.current = null;
       setLiveBlockState(null);
@@ -1869,6 +2511,8 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           liveAttemptId
         );
       }
+      continuityNonceRef.current = res.continuity_nonce;
+      setConcealedImmediate(false);
       setUnlockCodeInput('');
       liveBlockStateRef.current = null;
       setLiveBlockState(null);
@@ -1961,13 +2605,35 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
               <dl className="mt-2 grid grid-cols-1 gap-1 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-xs sm:grid-cols-2" data-testid="server-receipt">
                 <dt>Peserta</dt><dd className="break-words">{studentIdentity}</dd>
                 <dt>Mata pelajaran</dt><dd>{examTitle}</dd>
-                <dt>Soal terjawab</dt><dd>{Number.isInteger(liveFinalResult.jumlah_benar) && Number.isInteger(liveFinalResult.jumlah_salah) ? liveFinalResult.jumlah_benar + liveFinalResult.jumlah_salah : 'Belum tersedia'}</dd>
+                <dt>Soal terjawab</dt>
+                <dd>
+                  {Number.isInteger(liveFinalResult.answered_count)
+                    ? liveFinalResult.answered_count
+                    : Number.isInteger(liveFinalResult.jumlah_benar) && Number.isInteger(liveFinalResult.jumlah_salah)
+                      ? (liveFinalResult.jumlah_benar ?? 0) + (liveFinalResult.jumlah_salah ?? 0)
+                      : 'Belum tersedia'}
+                </dd>
                 <dt className="text-[var(--fg-secondary)]">Diterima server</dt>
-                <dd className="font-semibold text-[var(--fg-primary)]">{liveFinalResult.submitted || liveFinalResult.duplicate ? 'Ya, tercatat resmi' : 'Menunggu konfirmasi'}</dd>
+                <dd className="font-semibold text-[var(--fg-primary)]">
+                  <span>{liveFinalResult.submitted || liveFinalResult.duplicate ? 'Ya, tercatat resmi' : 'Menunggu konfirmasi'}</span>
+                  {(liveFinalResult.submitted || liveFinalResult.duplicate) && (
+                    <span className="ml-1.5 text-[11px] font-medium text-[var(--status-success)]">
+                      (Pengumpulan dikonfirmasi)
+                    </span>
+                  )}
+                </dd>
                 <dt className="text-[var(--fg-secondary)]">Waktu tercatat (WIB)</dt>
                 <dd className="font-semibold tabular-nums text-[var(--fg-primary)]">{formatReceiptTimeWib(liveFinalResult.waktu_selesai)}</dd>
                 <dt className="text-[var(--fg-secondary)]">Kode percobaan</dt>
                 <dd className="break-all font-mono text-[var(--fg-primary)]">{liveFinalResult.attempt_id}</dd>
+                {liveFinalResult.receipt_verification_code ? (
+                  <>
+                    <dt className="text-[var(--fg-secondary)]">Kode verifikasi bukti</dt>
+                    <dd data-testid="receipt-verification-code" className="font-mono font-semibold text-[var(--fg-primary)]">
+                      {liveFinalResult.receipt_verification_code}
+                    </dd>
+                  </>
+                ) : null}
               </dl>
             </CardHeader>
             <CardContent className="space-y-4 text-sm">
@@ -1983,19 +2649,19 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                     <div>
                       <dt className="text-xs text-[var(--fg-secondary)]">Benar</dt>
                       <dd className="tabular-nums-strict text-xl font-bold text-[var(--status-success)]">
-                        {liveFinalResult.jumlah_benar}
+                        {liveFinalResult.jumlah_benar ?? '-'}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-xs text-[var(--fg-secondary)]">Salah</dt>
                       <dd className="tabular-nums-strict text-xl font-bold text-[var(--status-danger)]">
-                        {liveFinalResult.jumlah_salah}
+                        {liveFinalResult.jumlah_salah ?? '-'}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-xs text-[var(--fg-secondary)]">Kosong</dt>
                       <dd className="tabular-nums-strict text-xl font-bold text-[var(--fg-primary)]">
-                        {liveFinalResult.tidak_dijawab}
+                        {liveFinalResult.tidak_dijawab ?? '-'}
                       </dd>
                     </div>
                   </dl>
@@ -2152,12 +2818,15 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         ? 'border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
         : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--fg-primary)]';
 
-  const selectPg = (letter: 'A' | 'B' | 'C' | 'D' | 'E') => {
+  const selectPg = (
+    canonicalLetter: 'A' | 'B' | 'C' | 'D' | 'E',
+    displayLetter?: 'A' | 'B' | 'C' | 'D' | 'E'
+  ) => {
     void applyAnswerMutation(
       activeQ,
-      { type: 'PG', value: letter },
+      { type: 'PG', value: canonicalLetter },
       activeState.isDoubt,
-      `Soal ${safeIdx + 1} memilih pilihan ${letter}.`
+      `Soal ${safeIdx + 1} memilih pilihan ${displayLetter ?? canonicalLetter}.`
     );
   };
 
@@ -2208,21 +2877,13 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     setNavSheetOpen(false);
   };
 
-  const optionEntries: Array<{ letter: 'A' | 'B' | 'C' | 'D' | 'E'; text: string }> = (
-    [
-      { letter: 'A', text: activeQ.opsi_a },
-      { letter: 'B', text: activeQ.opsi_b },
-      { letter: 'C', text: activeQ.opsi_c },
-      { letter: 'D', text: activeQ.opsi_d },
-      { letter: 'E', text: activeQ.opsi_e },
-    ] as const
-  ).filter((o): o is { letter: 'A' | 'B' | 'C' | 'D' | 'E'; text: string } => o.text.trim() !== '');
+  const optionEntries = buildDisplayedOptionEntries(activeQ);
 
   shortcutActionsRef.current = {
     selectPg,
     toggleDoubt,
     activeQ,
-    optionLetters: new Set(optionEntries.map((o) => o.letter)),
+    optionEntries,
     totalQuestions,
   };
 
@@ -2233,7 +2894,21 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   const activeGraceSecondsLeft = liveGraceLeft;
 
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+    <>
+    <div
+      ref={examRootRef}
+      data-official-exam-protected={attemptMode === 'OFFICIAL' ? 'true' : undefined}
+      className={cn(
+        'flex min-h-[100dvh] flex-col bg-[var(--bg-canvas)] text-[var(--fg-primary)]',
+        attemptMode === 'OFFICIAL' && 'exam-protected-surface',
+        (isConcealed || isPrintConcealed) && 'exam-concealed-active'
+      )}
+    >
+      <ExamWatermarkOverlay
+        enabled={attemptMode === 'OFFICIAL' && !liveFinalResult && !liveBlockState}
+        watermarkCode={watermarkCode}
+        sessionTag={sessionDisplayLabel}
+      />
       <SkipLink href="#exam-question-heading" label={t.skipToMain} />
 
       {/* Single Compact Exam Top Bar */}
@@ -2325,6 +3000,21 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             >
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
+            {isLive && attemptMode === 'OFFICIAL' && liveAttemptId ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setHelpFeedback(null);
+                  setHelpDialogOpen(true);
+                }}
+                aria-label="Minta bantuan pengawas ruang"
+                className="min-h-[38px] px-2 text-xs sm:min-h-[42px] sm:px-2.5"
+              >
+                <span>Bantuan</span>
+              </Button>
+            ) : null}
           </div>
         </div>
       </header>
@@ -2332,6 +3022,21 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       {/* Main distraction-free content canvas */}
       <main className="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-3 px-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] pt-2 sm:px-6 lg:flex-row lg:items-start lg:gap-5 lg:pb-8 lg:pt-5">
         <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
+          {directedWarningBanner && (
+            <Alert variant="warning" title="Peringatan Tertib dari Pengawas Ruang">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span>{directedWarningBanner}</span>
+                <Button type="button" size="xs" variant="outline" onClick={() => setDirectedWarningBanner(null)}>
+                  Saya Mengerti
+                </Button>
+              </div>
+            </Alert>
+          )}
+          {inspectionHoldNotice && (
+            <Alert variant="info" title="Pemeriksaan Pengawas Sedang Berlangsung">
+              {inspectionHoldNotice}
+            </Alert>
+          )}
           <RevisionNoticeToast
             attemptId={liveAttemptId}
             accessToken={session?.accessToken}
@@ -2368,7 +3073,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                   <span>
                     {overallSaveStatus === 'IDLE' && 'Belum ada jawaban'}
                     {overallSaveStatus === 'SERVER_CONFIRMED' && '✓ Jawaban Tersimpan di Server'}
-                    {overallSaveStatus === 'SYNCING' && 'Menyimpan jawaban ke server...'}
+                    {overallSaveStatus === 'SYNCING' && 'Menunggu konfirmasi server...'}
                     {overallSaveStatus === 'LOCAL_SAVED' &&
                       'Tersimpan di perangkat — menyinkronkan ke server...'}
                     {overallSaveStatus === 'SYNC_DELAYED' &&
@@ -2444,7 +3149,25 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                 </p>
               )}
 
-              {siblingTabDetected && !siblingTabDismissed && (
+              {conflictNotice && (
+                <Alert variant="warning" title="Sinkronisasi Pembaruan Sesi">
+                  <p className="text-xs">{conflictNotice}</p>
+                </Alert>
+              )}
+
+              {tabLeaseFrozen && tabLeaseNotice && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs font-medium text-[var(--fg-primary)]"
+                >
+                  <span>{tabLeaseNotice}</span>
+                  <Button type="button" size="sm" variant="primary" onClick={() => void handleTakeOverTab()}>
+                    Ambil Alih Tab Ini
+                  </Button>
+                </div>
+              )}
+
+              {siblingTabDetected && !siblingTabDismissed && !tabLeaseFrozen && (
                 <div
                   role="status"
                   className="flex items-center justify-between gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs font-medium text-[var(--fg-primary)]"
@@ -2468,6 +3191,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           {/* Unified Question Surface Card */}
           <article
             aria-labelledby="exam-question-heading"
+            data-exam-question-body="true"
             className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 shadow-xs sm:space-y-3.5 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] pb-2">
@@ -2486,6 +3210,9 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                 <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
                   {QUESTION_TYPE_LABELS[activeQ.jenis_soal]} • {activeQ.poin} poin
                 </span>
+                {'stimulus_group_id' in activeQ && activeQ.stimulus_group_id ? (
+                  <Badge variant="neutral">Kelompok Stimulus</Badge>
+                ) : null}
                 {activeState.isDoubt && (
                   <Badge variant="warning" dot>
                     <Flag className="h-3 w-3" aria-hidden="true" />
@@ -2512,14 +3239,15 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
               <div role="radiogroup" aria-label={`Pilihan jawaban soal ${safeIdx + 1}`} className="space-y-1.5 sm:space-y-2">
                 {optionEntries.map((opt) => (
                   <OptionCard
-                    key={opt.letter}
-                    inputId={`${activeQ.id_soal}-opt-${opt.letter}`}
+                    key={opt.canonicalLetter}
+                    inputId={`${activeQ.id_soal}-opt-${opt.canonicalLetter}`}
                     groupName={`question-${activeQ.id_soal}`}
                     type="PG"
-                    letter={opt.letter}
+                    letter={opt.displayLetter}
+                    canonicalOptionId={opt.canonicalLetter}
                     labelText={opt.text}
-                    checked={activeState.answer.type === 'PG' && activeState.answer.value === opt.letter}
-                    onToggle={() => selectPg(opt.letter)}
+                    checked={activeState.answer.type === 'PG' && activeState.answer.value === opt.canonicalLetter}
+                    onToggle={() => selectPg(opt.canonicalLetter, opt.displayLetter)}
                     fontSize={fontSize}
                     script={script}
                     lang={activeQ.lang ?? 'id'}
@@ -2538,16 +3266,17 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
               <div role="group" aria-label={`Pilihan ganda kompleks soal ${safeIdx + 1}`} className="space-y-1.5 sm:space-y-2">
                 {optionEntries.map((opt) => (
                   <OptionCard
-                    key={opt.letter}
-                    inputId={`${activeQ.id_soal}-opt-${opt.letter}`}
+                    key={opt.canonicalLetter}
+                    inputId={`${activeQ.id_soal}-opt-${opt.canonicalLetter}`}
                     groupName={`question-${activeQ.id_soal}`}
                     type="PGK"
-                    letter={opt.letter}
+                    letter={opt.displayLetter}
+                    canonicalOptionId={opt.canonicalLetter}
                     labelText={opt.text}
                     checked={
-                      activeState.answer.type === 'PGK' && activeState.answer.values.includes(opt.letter)
+                      activeState.answer.type === 'PGK' && activeState.answer.values.includes(opt.canonicalLetter)
                     }
-                    onToggle={() => togglePgk(opt.letter)}
+                    onToggle={() => togglePgk(opt.canonicalLetter)}
                     fontSize={fontSize}
                     script={script}
                     lang={activeQ.lang ?? 'id'}
@@ -3039,7 +3768,89 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           </div>
         </div>
       </NativeDialog>
+
+      <NativeDialog
+        open={helpDialogOpen}
+        onOpenChange={setHelpDialogOpen}
+        title="Minta Bantuan Pengawas Ruang"
+        description="Gunakan fitur ini untuk memanggil pengawas secara senyap jika mengalami kendala teknis atau soal."
+        closedBy="any"
+      >
+        <div className="space-y-3 text-xs">
+          <div className="space-y-1">
+            <Label htmlFor="student-help-category">Kategori Kendala</Label>
+            <Select
+              id="student-help-category"
+              value={helpCategory}
+              onChange={(e) => setHelpCategory(e.target.value as HelpRequestCategory)}
+            >
+              {HELP_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="student-help-msg">Keterangan Singkat (Opsional)</Label>
+            <Input
+              id="student-help-msg"
+              value={helpMessage}
+              onChange={(e) => setHelpMessage(e.target.value)}
+              placeholder="Contoh: Gambar soal nomor 5 tidak tampil..."
+              maxLength={500}
+            />
+          </div>
+          {helpFeedback && (
+            <Alert variant="info">{helpFeedback}</Alert>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setHelpDialogOpen(false)}>
+              Tutup
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={helpBusy || !session?.accessToken || !liveAttemptId}
+              onClick={async () => {
+                if (!session?.accessToken || !liveAttemptId) return;
+                setHelpBusy(true);
+                setHelpFeedback(null);
+                try {
+                  const res = await studentRequestHelpRpc(session.accessToken, {
+                    attemptId: liveAttemptId,
+                    category: helpCategory,
+                    messageText: helpMessage,
+                  });
+                  if (res.coalesced) {
+                    setHelpFeedback(
+                      `Permintaan sebelumnya masih aktif. Mohon tunggu ${res.cooldown_seconds ?? 60} detik sebelum mengirim ulang.`
+                    );
+                  } else {
+                    setHelpMessage('');
+                    setHelpFeedback('Panggilan bantuan telah dikirim ke layar Pengawas Ruang.');
+                  }
+                } catch (err) {
+                  setHelpFeedback(
+                    err instanceof Error ? err.message : 'Gagal mengirim permintaan bantuan. Silakan lapor langsung ke pengawas.'
+                  );
+                } finally {
+                  setHelpBusy(false);
+                }
+              }}
+            >
+              {helpBusy ? 'Mengirim...' : 'Kirim Permintaan'}
+            </Button>
+          </div>
+        </div>
+      </NativeDialog>
     </div>
+    {attemptMode === 'OFFICIAL' && (
+      <div className="hidden exam-official-print-block-notice">
+        Pencetakan halaman ujian resmi tidak diizinkan oleh kebijakan asesmen sekolah.
+      </div>
+    )}
+    </>
   );
 };
 

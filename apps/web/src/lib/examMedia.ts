@@ -1124,6 +1124,7 @@ const memoryObjectUrlCache = new Map<string, string>();
 const inFlightDownloads = new Map<string, Promise<Blob>>();
 let backgroundPrefetchPaused = false;
 let activeDownloads = 0;
+let mediaPurgeEpoch = 0;
 let mediaCacheHits = 0;
 let mediaCacheMisses = 0;
 let mediaNetworkFetches = 0;
@@ -1199,10 +1200,18 @@ async function readAllCacheRecords(): Promise<CachedMediaRecord[]> {
   });
 }
 
-async function writeCacheRecord(rec: CachedMediaRecord): Promise<void> {
+async function writeCacheRecord(
+  rec: CachedMediaRecord,
+  expectedPurgeEpoch = mediaPurgeEpoch
+): Promise<void> {
+  if (expectedPurgeEpoch !== mediaPurgeEpoch) return;
   memoryFallbackCache.set(rec.cacheId, rec);
   const db = await openMediaCacheDb();
   if (!db) return;
+  if (expectedPurgeEpoch !== mediaPurgeEpoch) {
+    db.close();
+    return;
+  }
   await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(MEDIA_CACHE_STORE, 'readwrite');
@@ -1331,11 +1340,12 @@ export async function readCachedMediaBlob(
   }
 
   const prevAccessedAt = record.lastAccessedAt || 0;
+  const readEpoch = mediaPurgeEpoch;
   record.lastAccessedAt = now;
   // Promote in L1 memory immediately and persist L2 IDB timestamp only on L2 hit or >=60s interval.
   memoryFallbackCache.set(cacheId, record);
   if (!fromMemory || now - prevAccessedAt >= 60_000) {
-    void writeCacheRecord(record);
+    void writeCacheRecord(record, readEpoch);
   }
   const copy = new Uint8Array(record.bytes.byteLength);
   copy.set(record.bytes);
@@ -1346,24 +1356,30 @@ export async function storeCachedMediaBlob(
   scope: MediaScopeContext,
   objectKey: string,
   blob: Blob,
-  ttlMs = 12 * 60 * 60 * 1000
+  ttlMs = 12 * 60 * 60 * 1000,
+  expectedPurgeEpoch = mediaPurgeEpoch
 ): Promise<void> {
   if (!scope.userId) return;
   const bytes = await blobToUint8Array(blob);
+  if (expectedPurgeEpoch !== mediaPurgeEpoch) return;
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_EXAM_MEDIA_BYTES) return;
   await enforceCacheLimits(bytes.byteLength);
+  if (expectedPurgeEpoch !== mediaPurgeEpoch) return;
   const now = Date.now();
-  await writeCacheRecord({
-    cacheId: makeScopedCacheId(scope.userId, scope.attemptId, objectKey),
-    userId: scope.userId,
-    attemptId: scope.attemptId || 'preview',
-    objectKey,
-    mimeType: blob.type || 'image/png',
-    bytes,
-    sizeBytes: bytes.byteLength,
-    lastAccessedAt: now,
-    expiresAt: now + ttlMs,
-  });
+  await writeCacheRecord(
+    {
+      cacheId: makeScopedCacheId(scope.userId, scope.attemptId, objectKey),
+      userId: scope.userId,
+      attemptId: scope.attemptId || 'preview',
+      objectKey,
+      mimeType: blob.type || 'image/png',
+      bytes,
+      sizeBytes: bytes.byteLength,
+      lastAccessedAt: now,
+      expiresAt: now + ttlMs,
+    },
+    expectedPurgeEpoch
+  );
 }
 
 export async function getExamMediaCacheStats(): Promise<{
@@ -1388,35 +1404,61 @@ export async function getExamMediaCacheStats(): Promise<{
 /**
  * Purges cached media blobs that do not match the current active user or allowed attempts.
  * Called on login, account switch, attempt completion, or logout.
+ * When activeAttemptId is null, evicts all non-preview blobs even for activeUserId (F07),
+ * and also purges L1 memoryFallbackCache, memoryObjectUrlCache, and in-flight downloads.
  */
 export async function purgeUnauthorizedMediaCache(options?: {
   activeUserId?: string | null;
   activeAttemptId?: string | null;
 }): Promise<number> {
-  const all = await readAllCacheRecords();
+  mediaPurgeEpoch += 1;
+  const allIdb = await readAllCacheRecords();
   const activeUserId = options?.activeUserId || null;
   const activeAttemptId = options?.activeAttemptId || null;
-  const toDelete: string[] = [];
+  const toDeleteSet = new Set<string>();
 
-  for (const rec of all) {
-    if (!activeUserId) {
-      toDelete.push(rec.cacheId);
-      continue;
+  const shouldDelete = (userId: string, attemptId: string): boolean => {
+    if (!activeUserId) return true;
+    if (userId !== activeUserId) return true;
+    if (attemptId === 'preview') return false;
+    if (!activeAttemptId) return true;
+    return attemptId !== activeAttemptId;
+  };
+
+  for (const rec of allIdb) {
+    if (shouldDelete(rec.userId, rec.attemptId)) {
+      toDeleteSet.add(rec.cacheId);
     }
-    if (rec.userId !== activeUserId) {
-      toDelete.push(rec.cacheId);
-      continue;
+  }
+  for (const rec of memoryFallbackCache.values()) {
+    if (shouldDelete(rec.userId, rec.attemptId)) {
+      toDeleteSet.add(rec.cacheId);
     }
-    if (activeAttemptId && rec.attemptId !== activeAttemptId && rec.attemptId !== 'preview') {
-      toDelete.push(rec.cacheId);
+  }
+  for (const cacheId of Array.from(memoryObjectUrlCache.keys())) {
+    const parts = cacheId.split('::');
+    const uid = parts[0] || '';
+    const attId = parts[1] || '';
+    if (shouldDelete(uid, attId)) {
+      toDeleteSet.add(cacheId);
+    }
+  }
+  for (const inflightKey of Array.from(inFlightDownloads.keys())) {
+    const parts = inflightKey.split('::');
+    const uid = parts[0] || '';
+    const attId = parts[1] || '';
+    if (shouldDelete(uid, attId)) {
+      inFlightDownloads.delete(inflightKey);
     }
   }
 
+  const toDelete = Array.from(toDeleteSet);
   await deleteCacheRecordsById(toDelete);
   return toDelete.length;
 }
 
 export async function clearAllMediaCache(): Promise<void> {
+  mediaPurgeEpoch += 1;
   const all = await readAllCacheRecords();
   await deleteCacheRecordsById(all.map((r) => r.cacheId));
   memoryFallbackCache.clear();
@@ -1439,6 +1481,7 @@ export async function clearAllMediaCache(): Promise<void> {
  * image cache frees browser quota without touching unsynced exam answers.
  */
 export async function evictExamMediaCacheForQuota(): Promise<number> {
+  mediaPurgeEpoch += 1;
   const all = await readAllCacheRecords();
   const ids = all.map((r) => r.cacheId);
   await deleteCacheRecordsById(ids);
@@ -1516,6 +1559,7 @@ export async function fetchAuthorizedExamMediaBlob(params: {
   mediaCacheMisses += 1;
 
   const downloadPromise = enqueueBoundedDownload(priority, inflightKey, async () => {
+    const startEpoch = mediaPurgeEpoch;
     const endpoint = `${INSFORGE_PUBLIC_CONFIG.baseUrl}/functions/exam-media-guard?key=${encodeURIComponent(key)}`;
     let lastError: Error | null = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1569,7 +1613,7 @@ export async function fetchAuthorizedExamMediaBlob(params: {
         if (!blob || blob.size === 0) {
           throw new ExamMediaError('Respons gambar kosong.', 'INVALID_IMAGE', 502);
         }
-        await storeCachedMediaBlob(params.scope, key, blob);
+        await storeCachedMediaBlob(params.scope, key, blob, undefined, startEpoch);
         return blob;
       } catch (err) {
         if (

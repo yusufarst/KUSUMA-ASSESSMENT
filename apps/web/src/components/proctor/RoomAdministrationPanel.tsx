@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ClipboardList, FileText, Plus, Printer, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, FileText, Plus, Printer, QrCode, Search, Trash2 } from 'lucide-react';
 import { confirmedStaffHandler, scopedFormHandler } from '@/lib/acx/acxClient';
+import {
+  appendRoomMinutesAddendumRpc,
+  getRoomBapDraftRpc,
+  staffVerifyAttendanceQrRpc,
+  staffVerifySubmissionReceiptRpc,
+  type RoomBapDraftResponse,
+  type SubmissionReceiptVerificationResponse,
+} from '@/lib/sl10GovernanceApi';
 import { AdminFeedbackBanner, LiveRefreshButton } from '@/components/admin/AdminSharedHelpers';
 import { GuidedEmptyState } from '@/components/patterns/GuidedEmptyState';
 import { ResponsiveDataTable } from '@/components/patterns/ResponsiveDataTable';
@@ -77,6 +85,13 @@ export const RoomAdministrationPanel: React.FC<RoomAdministrationPanelProps> = (
   const [incDescription, setIncDescription] = useState('');
   const [incResolution, setIncResolution] = useState('');
 
+  // SL10 RC8 Wave 3 state: attendance QR, minutes addendum, BAP draft, receipt verification
+  const [qrPayloadInput, setQrPayloadInput] = useState('');
+  const [addendumNote, setAddendumNote] = useState('');
+  const [bapDraft, setBapDraft] = useState<RoomBapDraftResponse | null>(null);
+  const [receiptCodeInput, setReceiptCodeInput] = useState('');
+  const [receiptVerifyResult, setReceiptVerifyResult] = useState<SubmissionReceiptVerificationResponse | null>(null);
+
   const baseId = useId();
 
   const loadBundle = useCallback(async () => {
@@ -148,12 +163,98 @@ export const RoomAdministrationPanel: React.FC<RoomAdministrationPanelProps> = (
       await loadBundle();
     } catch (err) {
       const info = extractAdminErrorInfo(err);
+      const rawCode = String((err as { code?: unknown } | null)?.code ?? '');
+      const isLocked = info.title.includes('MINUTES_FINALIZED_LOCKED') || rawCode === 'MINUTES_FINALIZED_LOCKED';
       setFeedbackError({
-        title: info.title,
-        hint: info.title.includes('CONCURRENT_MODIFICATION')
-          ? 'Berita Acara telah diperbarui sesi lain. Tekan Muat Ulang terlebih dahulu.'
-          : info.hint,
+        title: isLocked ? 'Berita Acara sudah difinalisasi dan terkunci.' : info.title,
+        hint: isLocked
+          ? 'Gunakan formulir Adendum Berita Acara di bawah jika perlu menambahkan catatan susulan.'
+          : info.title.includes('CONCURRENT_MODIFICATION')
+            ? 'Berita Acara telah diperbarui sesi lain. Tekan Muat Ulang terlebih dahulu.'
+            : info.hint,
       });
+      if (isLocked) void loadBundle();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAppendAddendum = async () => {
+    if (busy || addendumNote.trim().length < 3) {
+      setFeedbackError({
+        title: 'Catatan adendum terlalu singkat.',
+        hint: 'Masukkan catatan adendum minimal 3 karakter sebelum menyimpan.',
+      });
+      return;
+    }
+    setBusy(true);
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      await appendRoomMinutesAddendumRpc(accessToken, {
+        sesiId,
+        ruangId,
+        addendumNote: addendumNote.trim(),
+      });
+      setAddendumNote('');
+      setFeedbackSuccess(`Adendum Berita Acara ruang ${roomLabel} berhasil ditambahkan secara append-only.`);
+      await loadBundle();
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLoadBapDraft = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFeedbackError(null);
+    try {
+      const draft = await getRoomBapDraftRpc(accessToken, { sesiId, ruangId });
+      setBapDraft(draft);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyReceiptCode = async () => {
+    const code = receiptCodeInput.trim().toUpperCase();
+    if (!code || busy) return;
+    setBusy(true);
+    setFeedbackError(null);
+    setReceiptVerifyResult(null);
+    try {
+      const res = await staffVerifySubmissionReceiptRpc(accessToken, code);
+      setReceiptVerifyResult(res);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyAttendanceQr = async () => {
+    const payload = qrPayloadInput.trim();
+    if (!payload || busy) return;
+    setBusy(true);
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      const res = await staffVerifyAttendanceQrRpc(accessToken, {
+        sesiId,
+        ruangId,
+        qrPayload: payload,
+      });
+      setQrPayloadInput('');
+      setFeedbackSuccess(
+        `Kehadiran ${res.nama || res.id_siswa || res.peserta_id || 'peserta'} terverifikasi via QR (${res.manual_status || 'HADIR'}).`
+      );
+      await loadBundle();
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
     } finally {
       setBusy(false);
     }
@@ -266,6 +367,30 @@ export const RoomAdministrationPanel: React.FC<RoomAdministrationPanelProps> = (
             <Alert variant="info">
               Status <strong>Kehadiran Manual</strong> tidak pernah menimpa status ujian server (<code>observed_exam_status</code>). Jika terjadi ketidaksesuaian (misal ditandai ALPA padahal peserta aktif mengerjakan), tanda konflik ditampilkan otomatis.
             </Alert>
+            <div className="flex flex-wrap items-end gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+              <div className="min-w-[220px] flex-1 space-y-1">
+                <Label htmlFor={`${baseId}-att-qr`}>Verifikasi QR Kehadiran Ruang (Opsional)</Label>
+                <Input
+                  id={`${baseId}-att-qr`}
+                  value={qrPayloadInput}
+                  onChange={(e) => setQrPayloadInput(e.target.value)}
+                  placeholder="Tempel/pindai muatan QR kehadiran siswa..."
+                />
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || !qrPayloadInput.trim()}
+                onClick={confirmedStaffHandler(
+                  { kind: 'EDIT', action: 'Verifikasi QR kehadiran peserta', target: roomLabel },
+                  handleVerifyAttendanceQr
+                )}
+              >
+                <QrCode className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                <span>Verifikasi QR</span>
+              </Button>
+            </div>
             {(bundle?.attendance.length ?? 0) === 0 ? (
               <GuidedEmptyState
                 title="Belum ada peserta terdaftar pada ruang ini"
@@ -527,40 +652,131 @@ export const RoomAdministrationPanel: React.FC<RoomAdministrationPanelProps> = (
               </div>
             </details>
 
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="flex flex-wrap justify-between gap-2">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 loading={busy}
-                onClick={confirmedStaffHandler(
-                  { kind: 'EDIT', action: 'Simpan draf Berita Acara ruang', target: roomLabel },
-                  () => handleSaveMinutes(false)
-                )}
+                onClick={() => void handleLoadBapDraft()}
               >
-                Simpan Draf
+                <FileText className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                <span>Muat Draf BAP Server</span>
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                loading={busy}
-                onClick={confirmedStaffHandler(
-                  {
-                    kind: 'EDIT',
-                    action: 'Finalisasi Berita Acara ruang ujian',
-                    target: roomLabel,
-                    consequences: [
-                      'Berita Acara ditandai final di server dengan perlindungan konflik versi (OCC).',
-                      'Ringkasan ini siap diverifikasi Administrator pada menu Cetak Dokumen.',
-                    ],
-                  },
-                  () => handleSaveMinutes(true)
-                )}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Finalisasi Berita Acara</span>
-              </Button>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  loading={busy}
+                  disabled={Boolean(bundle?.minutes?.finalized_at)}
+                  onClick={confirmedStaffHandler(
+                    { kind: 'EDIT', action: 'Simpan draf Berita Acara ruang', target: roomLabel },
+                    () => handleSaveMinutes(false)
+                  )}
+                >
+                  Simpan Draf
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  loading={busy}
+                  disabled={Boolean(bundle?.minutes?.finalized_at)}
+                  onClick={confirmedStaffHandler(
+                    {
+                      kind: 'EDIT',
+                      action: 'Finalisasi Berita Acara ruang ujian',
+                      target: roomLabel,
+                      consequences: [
+                        'Berita Acara ditandai final di server dengan perlindungan konflik versi (OCC).',
+                        'Ringkasan ini siap diverifikasi Administrator pada menu Cetak Dokumen.',
+                      ],
+                    },
+                    () => handleSaveMinutes(true)
+                  )}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Finalisasi Berita Acara</span>
+                </Button>
+              </div>
+            </div>
+
+            {bapDraft && (
+              <Alert variant="info" title="Ringkasan Draf BAP Otoritatif Server">
+                Hadir: {bapDraft.hadir_count ?? 0} · Tidak Hadir: {bapDraft.tidak_hadir_count ?? 0} · Terkumpul: {bapDraft.submitted_count ?? 0} · Insiden Ruang: {bapDraft.incident_count ?? 0}
+                {bapDraft.draft_summary ? ` — ${bapDraft.draft_summary}` : ''}
+              </Alert>
+            )}
+
+            {bundle?.minutes?.finalized_at && (
+              <div className="space-y-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3">
+                <p className="font-semibold text-[var(--fg-primary)]">
+                  Adendum Berita Acara (Tercatat Append-Only Setelah Finalisasi)
+                </p>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-[220px] flex-1 space-y-1">
+                    <Label htmlFor={`${baseId}-addendum`}>Catatan Adendum Susulan</Label>
+                    <Input
+                      id={`${baseId}-addendum`}
+                      value={addendumNote}
+                      onChange={(e) => setAddendumNote(e.target.value)}
+                      placeholder="Tambahkan klarifikasi atau catatan susulan pasca-finalisasi..."
+                      maxLength={2000}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || addendumNote.trim().length < 3}
+                    onClick={confirmedStaffHandler(
+                      {
+                        kind: 'EDIT',
+                        action: 'Tambahkan adendum Berita Acara ruang',
+                        target: roomLabel,
+                        consequences: ['Adendum ditambahkan secara append-only tanpa menimpa teks finalisasi awal.'],
+                      },
+                      handleAppendAddendum
+                    )}
+                  >
+                    Simpan Adendum
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+              <p className="font-semibold text-[var(--fg-primary)]">Verifikasi Kode Bukti Pengumpulan Siswa</p>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[220px] flex-1 space-y-1">
+                  <Label htmlFor={`${baseId}-rcp-verify`}>Kode Verifikasi Bukti (mis. RCP-...)</Label>
+                  <Input
+                    id={`${baseId}-rcp-verify`}
+                    value={receiptCodeInput}
+                    onChange={(e) => setReceiptCodeInput(e.target.value)}
+                    placeholder="Masukkan kode verifikasi tanda terima..."
+                    maxLength={64}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || !receiptCodeInput.trim()}
+                  onClick={() => void handleVerifyReceiptCode()}
+                >
+                  <Search className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Cek Kode Bukti</span>
+                </Button>
+              </div>
+              {receiptVerifyResult && (
+                <p className="text-[11px] text-[var(--fg-secondary)]" data-testid="receipt-verify-result">
+                  {receiptVerifyResult.verified
+                    ? `TERVERIFIKASI: ${receiptVerifyResult.nama || receiptVerifyResult.id_siswa} (${receiptVerifyResult.kelas || '-'}) · ${receiptVerifyResult.mapel || '-'} · Status ${receiptVerifyResult.status || '-'} · Ref ${receiptVerifyResult.id_hasil || '-'}`
+                    : 'Kode tanda terima tidak ditemukan pada ruang/mapel Anda.'}
+                </p>
+              )}
             </div>
           </div>
         )}

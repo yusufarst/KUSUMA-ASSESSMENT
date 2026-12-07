@@ -27,3 +27,18 @@ export function formatViolationPolicyDisplay(rawCount: number | null | undefined
         : `${count} pelanggaran · buka blokir ${unlockUsed}/${MAX_UNLOCKABLE_VIOLATIONS} (henti otomatis ke-${AUTO_STOP_VIOLATION_THRESHOLD})`,
   };
 }
+
+export function formatReceiptCodeDisplay(code: string | null | undefined): string {
+  const clean = String(code ?? '').trim().toUpperCase();
+  return clean.length > 0 ? clean : 'Belum tersedia';
+}
+
+export const NON_CHEATING_SIGNAL_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  NETWORK_DROP: 'Gangguan jaringan / putus koneksi (bukan pelanggaran)',
+  NETWORK_RECONNECT: 'Koneksi tersambung kembali (bukan pelanggaran)',
+  OFFLINE_QUEUE: 'Antrean sinkronisasi luring (bukan pelanggaran)',
+  LOW_BATTERY: 'Peringatan daya perangkat rendah (bukan pelanggaran)',
+  DEVICE_RESUME: 'Pemulihan sesi perangkat (bukan pelanggaran)',
+  STORAGE_PRESSURE: 'Tekanan penyimpanan lokal peramban (bukan pelanggaran)',
+  BROWSER_CRASH: 'Pemulihan setelah peramban tertutup (bukan pelanggaran)',
+});

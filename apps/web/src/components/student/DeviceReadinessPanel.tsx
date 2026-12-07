@@ -61,6 +61,11 @@ export function DeviceReadinessPanel({ env }: { env?: ReadinessEnv }) {
                 <strong className="text-[var(--fg-primary)]">{c.label}</strong>
                 <span className="text-[var(--fg-muted)]"> · {LEVEL_TEXT[c.level]}</span>
                 <span className="block text-[var(--fg-secondary)]">{c.detail}</span>
+                {c.recoveryHint ? (
+                  <span className="mt-0.5 block font-medium text-[var(--fg-primary)]">
+                    Saran pemulihan: {c.recoveryHint}
+                  </span>
+                ) : null}
               </span>
             </li>
           ))}

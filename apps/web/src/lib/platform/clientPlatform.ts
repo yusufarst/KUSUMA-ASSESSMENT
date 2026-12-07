@@ -95,3 +95,14 @@ export function describeIntegrity(report: ClientIntegrityReport): string {
     ? 'Aplikasi KUSUMA ASSESSMENT terverifikasi oleh sistem operasi.'
     : 'Aplikasi KUSUMA ASSESSMENT belum terverifikasi oleh sistem operasi; sinyal perangkat bersifat informatif.';
 }
+
+/**
+ * WP-10 (#140, #150-#153, #157, #163, #165): Explicit browser/PWA boundary statements.
+ * Missing attestation or unverifiable OS states NEVER trigger automatic penalties or violations.
+ */
+export const BROWSER_UNVERIFIABLE_BOUNDARIES: readonly string[] = Object.freeze([
+  'Status root/jailbreak, USB debugging (ADB), atau emulator tidak dapat diverifikasi oleh peramban web standar.',
+  'Layar terbelah (split screen), jendela mengambang (floating window), dan Picture-in-Picture dari aplikasi lain tidak dapat dideteksi secara pasti dari dalam peramban.',
+  'Panggilan telepon, notifikasi sistem operasi, penggunaan VPN/proxy, maupun akses data seluler pribadi berada di luar kendali peramban.',
+  'Status UNKNOWN atau UNAVAILABLE selalu dicatat secara netral dan tidak pernah dijadikan pelanggaran ujian.',
+]);

@@ -74,6 +74,16 @@ export function UnlockAuthorizationCard({ participantName, issued, issuedClientM
           </div>
         </div>
       </div>
+      {issued.reason_code ? (
+        <div
+          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--fg-secondary)]"
+          data-testid="unlock-reason-badge"
+        >
+          <span className="font-semibold text-[var(--fg-primary)]">Alasan tercatat:</span>{' '}
+          <code className="font-mono text-[11px]">{issued.reason_code}</code>
+          {issued.reason_note ? <span> — {issued.reason_note}</span> : null}
+        </div>
+      ) : null}
       {issued.replaced_previous ? (
         <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--fg-secondary)]">
           Kode dan QR sebelumnya sudah tidak berlaku.

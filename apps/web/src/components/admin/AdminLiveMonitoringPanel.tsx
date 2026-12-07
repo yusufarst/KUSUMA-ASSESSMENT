@@ -2,8 +2,21 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { confirmedStaffHandler, runWithStaffConfirmation } from '@/lib/acx/acxClient';
 import { SeatingLayoutGrid, type SeatCell } from '@/components/proctor/SeatingLayoutGrid';
 import { DeviceRecoveryDialog } from '@/components/recovery/DeviceRecoveryDialog';
+import { AttemptGovernanceDialog } from '@/components/proctor/AttemptGovernanceDialog';
 import { UnlockAuthorizationCard } from '@/components/unlock/UnlockAuthorizationCard';
 import { cancelExamUnlockRpc, issueExamUnlockRpc, type ExamUnlockIssueResponse } from '@/lib/sl6/unlockApi';
+import {
+  AUDIT_STREAM_OPTIONS,
+  UNLOCK_REASON_OPTIONS,
+  adminCreateAuditCheckpointRpc,
+  adminGetFlaggedEscalationsRpc,
+  adminRotateSessionTokenV2Rpc,
+  adminVerifyAuditCheckpointsRpc,
+  isValidUnlockReason,
+  type AuditCheckpointStream,
+  type AuditCheckpointVerifyResponse,
+  type FlaggedEscalationRow,
+} from '@/lib/sl10GovernanceApi';
 import {
   Activity,
   CheckSquare,
@@ -164,6 +177,18 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
     issuedClientMs: number;
   } | null>(null);
   const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockReasonCode, setUnlockReasonCode] = useState<string>('PROCTOR_INSPECTION_CLEARED');
+  const [unlockReasonNote, setUnlockReasonNote] = useState('');
+  const [governanceTarget, setGovernanceTarget] = useState<LiveAdminMonitoringParticipantRow | null>(null);
+  const [escalations, setEscalations] = useState<FlaggedEscalationRow[]>([]);
+  const [escalationsLoading, setEscalationsLoading] = useState(false);
+  const [rotateNewToken, setRotateNewToken] = useState('');
+  const [rotateTtlSeconds, setRotateTtlSeconds] = useState('3600');
+  const [rotateOverlapSeconds, setRotateOverlapSeconds] = useState('120');
+  const [rotateBusy, setRotateBusy] = useState(false);
+  const [checkpointStream, setCheckpointStream] = useState<AuditCheckpointStream>('violation');
+  const [checkpointVerifyResult, setCheckpointVerifyResult] = useState<AuditCheckpointVerifyResponse | null>(null);
+  const [checkpointBusy, setCheckpointBusy] = useState(false);
 
   // Confirm dialogs state
   const [resetTargets, setResetTargets] = useState<LiveAdminMonitoringParticipantRow[] | null>(null);
@@ -442,12 +467,24 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
 
   const handleIssueToken = async (row: LiveAdminMonitoringParticipantRow) => {
     if (!row.attempt_id || submitting) return;
+    if (!isValidUnlockReason(unlockReasonCode, unlockReasonNote)) {
+      setFeedbackError({
+        title: 'Alasan buka kunci belum lengkap.',
+        hint: 'Pilih alasan terstruktur (dan isi keterangan min. 5 karakter untuk Alasan Terverifikasi Lainnya).',
+      });
+      return;
+    }
     const purpose: 'REENTRY' | 'VIOLATION' =
       row.status === 'BLOCKED_VIOLATION' ? 'VIOLATION' : 'REENTRY';
     setSubmitting(true);
     setFeedbackError(null);
     try {
-      const res = await issueExamUnlockRpc(accessToken, { attemptId: row.attempt_id, purpose });
+      const res = await issueExamUnlockRpc(accessToken, {
+        attemptId: row.attempt_id,
+        purpose,
+        reasonCode: unlockReasonCode,
+        reasonNote: unlockReasonNote,
+      });
       setIssuedTokenReceipt({ nama: row.nama, attemptId: row.attempt_id, purpose, issued: res, issuedClientMs: Date.now() });
       await loadData(false);
     } catch (err) {
@@ -460,12 +497,24 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
   const handleReissueUnlock = async () => {
     const cur = issuedTokenReceipt;
     if (!cur) return;
+    if (!isValidUnlockReason(unlockReasonCode, unlockReasonNote)) {
+      setFeedbackError({
+        title: 'Alasan buka kunci belum lengkap.',
+        hint: 'Pilih alasan terstruktur (dan isi keterangan min. 5 karakter untuk Alasan Terverifikasi Lainnya).',
+      });
+      return;
+    }
     setUnlockBusy(true);
     try {
       await runWithStaffConfirmation(
         { kind: 'TOKEN', action: 'Terbitkan ulang kode dan QR buka kunci', target: cur.nama, consequences: ['Kode dan QR sebelumnya langsung tidak berlaku.'] },
         async () => {
-          const res = await issueExamUnlockRpc(accessToken, { attemptId: cur.attemptId, purpose: cur.purpose });
+          const res = await issueExamUnlockRpc(accessToken, {
+            attemptId: cur.attemptId,
+            purpose: cur.purpose,
+            reasonCode: unlockReasonCode,
+            reasonNote: unlockReasonNote,
+          });
           setIssuedTokenReceipt({ ...cur, issued: res, issuedClientMs: Date.now() });
         }
       );
@@ -500,6 +549,87 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
       setFeedbackError(extractAdminErrorInfo(err));
     } finally {
       setUnlockBusy(false);
+    }
+  };
+
+  const handleLoadEscalations = async () => {
+    setEscalationsLoading(true);
+    setFeedbackError(null);
+    try {
+      const res = await adminGetFlaggedEscalationsRpc(accessToken, {
+        sesiId: sesiFilter !== 'ALL' ? sesiFilter : null,
+        limit: 50,
+      });
+      setEscalations(Array.isArray(res.items) ? res.items : []);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    } finally {
+      setEscalationsLoading(false);
+    }
+  };
+
+  const handleRotateSessionToken = async () => {
+    if (sesiFilter === 'ALL') {
+      setFeedbackError({
+        title: 'Pilih satu sesi ujian terlebih dahulu.',
+        hint: 'Rotasi Kode Masuk Ujian hanya dapat dijalankan pada satu sesi tertentu.',
+      });
+      return;
+    }
+    const cleanTok = rotateNewToken.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{4,32}$/.test(cleanTok)) {
+      setFeedbackError({
+        title: 'Format Kode Masuk Ujian tidak valid.',
+        hint: 'Gunakan 4–32 karakter (A–Z, 0–9, - atau _).',
+      });
+      return;
+    }
+    const ttlNum = rotateTtlSeconds.trim() ? Math.max(60, Math.min(86_400, Number(rotateTtlSeconds) || 3600)) : null;
+    const overlapNum = Math.max(0, Math.min(1800, Number(rotateOverlapSeconds) || 120));
+    setRotateBusy(true);
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      const out = await adminRotateSessionTokenV2Rpc(accessToken, {
+        sesiId: sesiFilter,
+        newToken: cleanTok,
+        ttlSeconds: ttlNum,
+        overlapSeconds: overlapNum,
+      });
+      setRotateNewToken('');
+      setFeedbackSuccess(`Kode Masuk Ujian sesi ${out.sesi_id} dirotasi (jendela transisi ${overlapNum} detik).`);
+      await loadData(false);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    } finally {
+      setRotateBusy(false);
+    }
+  };
+
+  const handleCreateCheckpoint = async () => {
+    setCheckpointBusy(true);
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      const res = await adminCreateAuditCheckpointRpc(accessToken, { streamName: checkpointStream });
+      setFeedbackSuccess(`Checkpoint log ${checkpointStream} dibuat (${res.record_count ?? 0} entri).`);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    } finally {
+      setCheckpointBusy(false);
+    }
+  };
+
+  const handleVerifyCheckpoints = async () => {
+    setCheckpointBusy(true);
+    setFeedbackError(null);
+    try {
+      const res = await adminVerifyAuditCheckpointsRpc(accessToken, checkpointStream);
+      setCheckpointVerifyResult(res);
+    } catch (err) {
+      setFeedbackError(extractAdminErrorInfo(err));
+    } finally {
+      setCheckpointBusy(false);
     }
   };
 
@@ -705,6 +835,36 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
           </div>
         </div>
 
+        {/* Structured Unlock Reason Bar */}
+        <div className="flex flex-wrap items-end gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 sm:px-5">
+          <div className="min-w-[240px] flex-1 space-y-1">
+            <Label htmlFor={`${searchInputId}-unlock-reason`}>Alasan Terstruktur Buka Kunci / Token</Label>
+            <Select
+              id={`${searchInputId}-unlock-reason`}
+              value={unlockReasonCode}
+              onChange={(e) => setUnlockReasonCode(e.target.value)}
+            >
+              {UNLOCK_REASON_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          {unlockReasonCode === 'OTHER_VERIFIED' && (
+            <div className="min-w-[220px] flex-1 space-y-1">
+              <Label htmlFor={`${searchInputId}-unlock-note`}>Keterangan Khusus (Min. 5 Karakter)</Label>
+              <Input
+                id={`${searchInputId}-unlock-note`}
+                value={unlockReasonNote}
+                onChange={(e) => setUnlockReasonNote(e.target.value)}
+                placeholder="Tuliskan keterangan terverifikasi..."
+                maxLength={500}
+              />
+            </div>
+          )}
+        </div>
+
         {/* Bulk Operations Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5 sm:px-5">
           <div className="flex flex-wrap items-center gap-2">
@@ -899,6 +1059,15 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
                                 size="xs"
                                 variant="outline"
                                 disabled={submitting}
+                                onClick={() => setGovernanceTarget(row)}
+                              >
+                                <span>Tinjau</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                disabled={submitting}
                                 onClick={() => setRecoveryTarget(row)}
                               >
                                 <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1022,6 +1191,119 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
         }
       />
 
+      <details className="mx-4 mb-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-xs sm:mx-5">
+        <summary className="cursor-pointer font-semibold text-[var(--fg-primary)]">
+          Tata Kelola Lanjutan Administrator (Eskalasi Pelanggaran, Rotasi Kode Sesi Terjadwal &amp; Checkpoint Audit)
+        </summary>
+        <div className="mt-3 space-y-4">
+          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-[var(--fg-primary)]">Daftar Eskalasi Pengawas ke Administrator</p>
+              <Button type="button" size="xs" variant="outline" disabled={escalationsLoading} onClick={() => void handleLoadEscalations()}>
+                {escalationsLoading ? 'Memuat...' : 'Muat Eskalasi'}
+              </Button>
+            </div>
+            {escalations.length === 0 ? (
+              <p className="text-[11px] text-[var(--fg-muted)]">Belum ada eskalasi dimuat atau belum ada eskalasi aktif.</p>
+            ) : (
+              <ul className="max-h-40 space-y-1.5 overflow-y-auto">
+                {escalations.map((esc) => (
+                  <li key={esc.review_id} className="rounded border border-[var(--border-subtle)] px-2.5 py-1.5">
+                    <strong>{esc.nama}</strong> ({esc.kelas}) · {esc.sesi_id || '-'} / {esc.ruang_id || '-'} · <code>{esc.reason_code}</code>
+                    <p className="text-[11px] text-[var(--fg-secondary)]">{esc.reason_note}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <p className="font-semibold text-[var(--fg-primary)]">Rotasi Kode Masuk Ujian Terjadwal (Memerlukan Re-Autentikasi Kata Sandi)</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <Input
+                aria-label="Kode Masuk Ujian baru"
+                value={rotateNewToken}
+                onChange={(e) => setRotateNewToken(e.target.value)}
+                placeholder="Kode baru (4–32 kar)"
+                maxLength={32}
+              />
+              <Input
+                aria-label="Masa berlaku TTL detik"
+                type="number"
+                min={60}
+                max={86400}
+                value={rotateTtlSeconds}
+                onChange={(e) => setRotateTtlSeconds(e.target.value)}
+                placeholder="TTL detik (mis. 3600)"
+              />
+              <Input
+                aria-label="Jendela transisi kode lama detik"
+                type="number"
+                min={0}
+                max={1800}
+                value={rotateOverlapSeconds}
+                onChange={(e) => setRotateOverlapSeconds(e.target.value)}
+                placeholder="Transisi detik (120)"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={rotateBusy}
+                onClick={confirmedStaffHandler(
+                  {
+                    kind: 'TOKEN',
+                    action: 'Rotasi Kode Masuk Ujian terjadwal',
+                    target: sesiFilter === 'ALL' ? 'Sesi aktif' : sesiFilter,
+                    consequences: ['Kode baru langsung aktif dengan masa tenggang kode lama sesuai pengaturan.'],
+                  },
+                  handleRotateSessionToken
+                )}
+              >
+                Rotasi Kode Sesi
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <p className="font-semibold text-[var(--fg-primary)]">Checkpoint &amp; Verifikasi Rantai Integritas Audit Log</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                aria-label="Stream log audit"
+                value={checkpointStream}
+                onChange={(e) => setCheckpointStream(e.target.value as AuditCheckpointStream)}
+              >
+                {AUDIT_STREAM_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={checkpointBusy}
+                onClick={confirmedStaffHandler(
+                  { kind: 'EDIT', action: 'Buat checkpoint integritas log audit', target: checkpointStream },
+                  handleCreateCheckpoint
+                )}
+              >
+                Buat Checkpoint
+              </Button>
+              <Button type="button" size="xs" variant="outline" disabled={checkpointBusy} onClick={() => void handleVerifyCheckpoints()}>
+                Verifikasi Rantai
+              </Button>
+            </div>
+            {checkpointVerifyResult && (
+              <p className="text-[11px] text-[var(--fg-secondary)]">
+                Stream <code>{checkpointVerifyResult.stream_name}</code>: {checkpointVerifyResult.verified ? 'UTUH / TERVERIFIKASI' : 'TERDETEKSI ANOMALI'} ({checkpointVerifyResult.checked_checkpoints} checkpoint).
+              </p>
+            )}
+          </div>
+        </div>
+      </details>
+
       {/* Audit Detail Dialog */}
       <DeviceRecoveryDialog
         open={Boolean(recoveryTarget)}
@@ -1029,6 +1311,18 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
         attemptId={recoveryTarget?.attempt_id ?? null}
         participantName={recoveryTarget?.nama ?? ''}
         onClose={() => setRecoveryTarget(null)}
+      />
+      <AttemptGovernanceDialog
+        open={Boolean(governanceTarget)}
+        onOpenChange={(open) => !open && setGovernanceTarget(null)}
+        accessToken={accessToken}
+        attemptId={governanceTarget?.attempt_id ?? null}
+        idSiswa={governanceTarget?.id_siswa ?? ''}
+        studentName={governanceTarget?.nama ?? ''}
+        sesiId={governanceTarget?.sesi_id ?? ''}
+        ruangId={governanceTarget?.ruang_id ?? ''}
+        isAdmin
+        onActionCompleted={() => void loadData(false)}
       />
       <NativeDialog
         open={Boolean(auditTarget)}

@@ -873,12 +873,16 @@ export async function fetchProctorPracticeData(
 
 export async function issueProctorTokenRpc(
   accessToken: string,
-  args: { attemptId: string; purpose: 'REENTRY' | 'VIOLATION'; ttlMinutes?: number }
+  args: { attemptId: string; purpose: 'REENTRY' | 'VIOLATION'; ttlMinutes?: number; reasonCode?: string | null; reasonNote?: string | null }
 ): Promise<IssueProctorTokenRpcResponse> {
+  const cleanCode = args.reasonCode?.trim();
+  const cleanNote = args.reasonNote?.trim();
   return callInsforgeRpc<IssueProctorTokenRpcResponse>('rpc_issue_proctor_token', accessToken, {
     p_attempt_id: args.attemptId,
     p_purpose: args.purpose,
     p_ttl_minutes: args.ttlMinutes ?? 10,
+    ...(cleanCode ? { p_reason_code: cleanCode } : {}),
+    ...(cleanNote ? { p_reason_note: cleanNote } : {}),
   });
 }
 

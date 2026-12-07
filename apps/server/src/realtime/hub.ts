@@ -81,6 +81,7 @@ export interface RealtimeHubOptions {
   notifyJitterMaxMs?: number;
   maxBatchesPerWake?: number;
   batchLimit?: number;
+  reservedStaffStreams?: number;
   maxConsecutiveErrors?: number;
   random?: () => number;
 }
@@ -145,6 +146,7 @@ export class RealtimeHub {
   private readonly sessionBatchValidator: RealtimeBatchSessionValidator | undefined;
   readonly maxStreams: number;
   readonly maxStreamsPerSession: number;
+  readonly reservedStaffStreams: number;
   private readonly keepaliveMs: number;
   private readonly staffRevalidateMs: number;
   private readonly studentRevalidateMs: number;
@@ -188,6 +190,10 @@ export class RealtimeHub {
     this.notifyJitterMaxMs = Math.max(this.notifyJitterMinMs, options.notifyJitterMaxMs ?? 350);
     this.maxBatchesPerWake = Math.max(1, options.maxBatchesPerWake ?? 5);
     this.batchLimit = Math.max(1, Math.min(200, options.batchLimit ?? 100));
+    const defaultReserved = this.maxStreams >= 20 ? Math.min(100, Math.floor(this.maxStreams * 0.15)) : 0;
+    const requestedReserved = options.reservedStaffStreams ?? defaultReserved;
+    this.reservedStaffStreams =
+      this.maxStreams > 1 ? Math.max(0, Math.min(this.maxStreams - 1, requestedReserved)) : 0;
     this.maxConsecutiveErrors = Math.max(1, options.maxConsecutiveErrors ?? 3);
     this.random = options.random ?? Math.random;
   }
@@ -197,9 +203,13 @@ export class RealtimeHub {
     this.wakeListeners.push(cb);
   }
 
-  assertCapacity(sessionKey: string): void {
+  assertCapacity(sessionKey: string, role?: string): void {
     if (this.closed) throw new RealtimeHubError('REALTIME_UNAVAILABLE', 503, 'Layanan realtime sedang dimatikan.');
-    if (this.subs.size >= this.maxStreams) {
+    const isStudent = role === 'SISWA';
+    const effectiveMaxStreams = isStudent
+      ? Math.max(1, this.maxStreams - this.reservedStaffStreams)
+      : this.maxStreams;
+    if (this.subs.size >= effectiveMaxStreams) {
       throw new RealtimeHubError('REALTIME_CAPACITY_REACHED', 503, 'Kapasitas koneksi realtime penuh; gunakan pembaruan berkala.');
     }
     if ((this.bySession.get(sessionKey) ?? 0) >= this.maxStreamsPerSession) {
@@ -208,7 +218,7 @@ export class RealtimeHub {
   }
 
   attach(args: { authCtx: AuthenticatedContext; channel: string; cursor: string; sink: SseSink }): number {
-    this.assertCapacity(args.authCtx.session.sessionId);
+    this.assertCapacity(args.authCtx.session.sessionId, args.authCtx.session.role);
     const id = this.nextId;
     this.nextId += 1;
     const sub: Subscription = {
@@ -438,6 +448,7 @@ export class RealtimeHub {
     let heldBehindHorizon: boolean;
     try {
       let batches = 0;
+      let lastHasMore = false;
       do {
         sub.pendingWake = false;
         batches += 1;
@@ -480,9 +491,10 @@ export class RealtimeHub {
           sub.cursor = res.nextCursor;
         }
         heldBehindHorizon = res.pendingBehindHorizon === true;
-        if (!res.hasMore && !sub.pendingWake) break;
+        lastHasMore = res.hasMore === true;
+        if (!lastHasMore && !sub.pendingWake) break;
       } while (batches < this.maxBatchesPerWake && !sub.closed && !sub.blocked);
-      if (sub.pendingWake && !sub.closed && !sub.blocked) {
+      if ((sub.pendingWake || lastHasMore) && !sub.closed && !sub.blocked) {
         setImmediate(() => this.wake(sub));
       } else if (heldBehindHorizon && !sub.closed && !sub.blocked) {
         this.scheduleHorizonRetry(sub);

@@ -41,11 +41,17 @@ export const PracticeReviewDialog: React.FC<PracticeReviewDialogProps> = ({
       .catch((err) => {
         if (cancelled) return;
         const info = extractAdminErrorInfo(err);
+        const rawCode = String((err as { code?: unknown } | null)?.code ?? '');
         let hint = info.hint;
-        if (info.title.includes('OFFICIAL_EXAM_REUSE_BLOCKED')) {
+        if (info.title.includes('OFFICIAL_EXAM_REUSE_BLOCKED') || rawCode === 'OFFICIAL_EXAM_REUSE_BLOCKED') {
           hint = 'Paket latihan ini sedang dijadwalkan untuk ujian resmi sehingga kunci dan pembahasan dikunci.';
-        } else if (info.title.includes('PRACTICE_REVIEW_DISABLED')) {
+        } else if (info.title.includes('PRACTICE_REVIEW_DISABLED') || rawCode === 'PRACTICE_REVIEW_DISABLED') {
           hint = 'Guru pengampu belum mengaktifkan tampilan pembahasan untuk paket latihan ini.';
+        } else if (
+          info.title.includes('PRACTICE_REVIEW_OFFICIAL_FORBIDDEN') ||
+          rawCode === 'PRACTICE_REVIEW_OFFICIAL_FORBIDDEN'
+        ) {
+          hint = 'Pembahasan soal hanya tersedia untuk latihan mandiri, bukan ujian resmi.';
         }
         setErrorInfo({ title: info.title, hint });
       })
@@ -76,7 +82,7 @@ export const PracticeReviewDialog: React.FC<PracticeReviewDialogProps> = ({
               <Badge variant="info">{data.mapel}</Badge>
               {data.nilai !== null && <Badge variant="success">Nilai: {Number(data.nilai).toFixed(2)}</Badge>}
               <span className="text-[var(--fg-secondary)]">
-                Benar {data.jumlah_benar} · Salah {data.jumlah_salah} · Kosong {data.tidak_dijawab}
+                Benar {data.jumlah_benar ?? 0} · Salah {data.jumlah_salah ?? 0} · Kosong {data.tidak_dijawab ?? 0}
               </span>
             </div>
 

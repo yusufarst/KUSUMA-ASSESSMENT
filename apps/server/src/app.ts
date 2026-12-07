@@ -7,9 +7,13 @@ import { registerAuthRoutes } from './auth/routes.js';
 import { withInternalAuthRpc } from './auth/internalAuthDb.js';
 import { createAuthService, type AuthService } from './auth/service.js';
 import { AuthServiceError, type AuthDbPool } from './auth/types.js';
+import { extractBearerToken } from './auth/middleware.js';
+import { extractTrustedClientIp } from './auth/rateLimiter.js';
+import { evaluateNetworkAllowlist } from './auth/trustedIp.js';
 import { registerExamRoutes } from './exam/routes.js';
 import { GatewayError } from './gateway/errors.js';
 import { registerGatewayRoutes } from './gateway/routes.js';
+import { ApiAdmissionLimiter, classifyApiRequest } from './security/apiAdmissionLimiter.js';
 import { registerSimulationRoutes } from './simulation/routes.js';
 import { registerLcrRoutes } from './lcr/routes.js';
 import { registerScoringRoutes } from './scoring/routes.js';
@@ -87,8 +91,8 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   const operationTracer = createOperationTracer();
   installOperationTracing(app, operationTracer);
 
-  app.addHook('onSend', async (request, reply) => {
-    reply.header('X-Request-Id', request.id);
+  app.addHook('onSend', async (_request, reply) => {
+    reply.header('X-Request-Id', _request.id);
     reply.header('Cache-Control', 'no-store');
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'DENY');
@@ -194,6 +198,138 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         }
       },
     });
+
+  const admissionLimiter = new ApiAdmissionLimiter();
+  const activeAdmissionReleases = new WeakMap<object, () => void>();
+  const staffRoles = new Set(['ADMIN', 'PENGAWAS', 'GURU']);
+
+  const compareSemverLike = (actual: string, minimum: string): number => {
+    const parseTuple = (v: string): number[] | null => {
+      const m = v.trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/i);
+      if (!m) return null;
+      return [Number(m[1] ?? 0), Number(m[2] ?? 0), Number(m[3] ?? 0)];
+    };
+    const a = parseTuple(actual);
+    const b = parseTuple(minimum);
+    if (a && b) {
+      for (let i = 0; i < 3; i += 1) {
+        if (a[i]! !== b[i]!) return a[i]! < b[i]! ? -1 : 1;
+      }
+      return 0;
+    }
+    return actual.localeCompare(minimum);
+  };
+
+  app.addHook('onRequest', async (request, reply) => {
+    const pathOnly = (request.url.split('?')[0] ?? '/').trim();
+    if (pathOnly === '/healthz' || pathOnly === '/readyz') {
+      return;
+    }
+
+    const clientIp = extractTrustedClientIp(
+      request,
+      config.server.trustProxyHops,
+      config.server.trustedProxyCidrs
+    );
+
+    // Optional #142 network allowlist (OFF by default unless configured non-empty)
+    if (config.server.examNetworkAllowlistCidrs && config.server.examNetworkAllowlistCidrs.length > 0) {
+      const isExamAdmissionOrAttemptPath =
+        pathOnly.startsWith('/api/exam/') ||
+        pathOnly.startsWith('/api/auth/student/') ||
+        pathOnly === '/api/database/rpc/rpc_resolve_student_session_token' ||
+        pathOnly === '/api/database/rpc/rpc_start_official_exam' ||
+        pathOnly === '/api/database/rpc/rpc_resume_official_exam' ||
+        pathOnly === '/api/database/rpc/rpc_save_answer_batch' ||
+        pathOnly === '/api/database/rpc/rpc_submit_exam_attempt';
+      if (isExamAdmissionOrAttemptPath) {
+        const allowEval = evaluateNetworkAllowlist(clientIp, config.server.examNetworkAllowlistCidrs);
+        if (!allowEval.allowed) {
+          throw new GatewayError(
+            'NETWORK_NOT_ALLOWED',
+            403,
+            'Akses ujian dibatasi pada jaringan lokal sekolah yang diizinkan.',
+            { details: { networkReason: allowEval.reason } }
+          );
+        }
+      }
+    }
+
+    // Optional #139 minimum build check (enforced strictly at start/resume boundary, non-blocking during active exam)
+    if (config.server.minClientBuild) {
+      const hdrRaw = request.headers['x-client-build'];
+      const clientBuild = typeof hdrRaw === 'string' ? hdrRaw.trim() : '';
+      const isOutdated = !clientBuild || compareSemverLike(clientBuild, config.server.minClientBuild) < 0;
+      if (isOutdated) {
+        const isStartAdmissionBoundary =
+          pathOnly === '/api/database/rpc/rpc_start_official_exam' ||
+          pathOnly === '/api/database/rpc/rpc_resolve_student_session_token' ||
+          pathOnly === '/api/auth/student/verify-entry-code';
+        if (isStartAdmissionBoundary) {
+          throw new GatewayError(
+            'CLIENT_BUILD_OUTDATED',
+            426,
+            `Versi aplikasi ujian (${clientBuild || 'tidak dikenal'}) sudah usang. Muat ulang halaman agar versi minimal ${config.server.minClientBuild} aktif sebelum memulai ujian.`,
+            { details: { minClientBuild: config.server.minClientBuild, clientBuild: clientBuild || null } }
+          );
+        }
+        reply.header('X-Client-Update-Recommended', 'true');
+      }
+    }
+
+    if (config.server.apiAdmissionEnabled === false) {
+      return;
+    }
+
+    let actorKey: string | null = null;
+    let isStaff = false;
+    try {
+      const bearer = extractBearerToken(request);
+      if (bearer && typeof (authService as { verifyBearerClaimsOnly?: unknown }).verifyBearerClaimsOnly === 'function') {
+        const verified = authService.verifyBearerClaimsOnly(bearer);
+        actorKey = verified.claimContext.userId;
+        isStaff = staffRoles.has(verified.claims.app_role);
+      }
+    } catch {
+      // Unauthenticated or expired bearer falls back to route-normalized per-IP quota cleanly
+    }
+
+    const className = classifyApiRequest(request.method, request.url);
+    const decision = admissionLimiter.admit({
+      className,
+      actorKey,
+      ipKey: clientIp,
+      isStaff,
+    });
+    if (!decision.allowed) {
+      throw new GatewayError(
+        'RATE_LIMITED',
+        429,
+        'Server sedang padat atau batas permintaan tercapai. Antrean jawaban tetap tersimpan aman di perangkat Anda.',
+        {
+          extraHeaders: { 'Retry-After': String(decision.retryAfterSeconds) },
+          details: { retryAfterSeconds: decision.retryAfterSeconds, admissionClass: decision.className, admissionReason: decision.reason },
+        }
+      );
+    }
+    activeAdmissionReleases.set(request, decision.release);
+  });
+
+  app.addHook('onResponse', async (request) => {
+    const rel = activeAdmissionReleases.get(request);
+    if (rel) {
+      activeAdmissionReleases.delete(request);
+      rel();
+    }
+  });
+
+  app.addHook('onError', async (request) => {
+    const rel = activeAdmissionReleases.get(request);
+    if (rel) {
+      activeAdmissionReleases.delete(request);
+      rel();
+    }
+  });
 
   registerAuthRoutes(app, {
     config,
