@@ -753,13 +753,16 @@ try {
       `UPDATE public.exam_violation_incidents
        SET nominal_expires_at = clock_timestamp() - interval '15 seconds',
            release_margin_until = clock_timestamp() - interval '10 seconds'
-       WHERE id = $1;
-       UPDATE public.violation_states
+       WHERE id = $1;`,
+      [incId]
+    );
+    await migrator.query(
+      `UPDATE public.violation_states
        SET pending_grace_until = clock_timestamp() - interval '15 seconds',
            active_incident_expires_at = clock_timestamp() - interval '15 seconds',
            active_incident_release_margin_until = clock_timestamp() - interval '10 seconds'
-       WHERE attempt_id = $2;`,
-      [incId, att2]
+       WHERE attempt_id = $1;`,
+      [att2]
     );
     const fin = await rpc(tokS2, 'rpc_finalize_violation_grace', {
       p_attempt_id: att2,
