@@ -574,10 +574,17 @@ BEGIN
                 sc.ruang_id,
                 q.id_soal,
                 public.normalize_student_answer(q.jenis_soal, a.answer_json, a.legacy_answer) AS normalized_answer,
-                'UNKNOWN'::text AS item_status
+                sc.o_status AS item_status
             FROM sim_cohort sc
             JOIN public.exam_answers a ON a.attempt_id = sc.attempt_id
             JOIN public.questions q ON q.paket_id = v_paket AND q.id_soal = a.id_soal AND q.archived_at IS NULL
+            CROSS JOIN LATERAL public._sl5_score_item(
+                q.jenis_soal,
+                q.kunci_jawaban,
+                q.poin,
+                public.normalize_student_answer(q.jenis_soal, a.answer_json, a.legacy_answer),
+                FALSE
+            ) AS sc
             WHERE NOT EXISTS (
                 SELECT 1 FROM public.exam_result_item_evidence ev0 WHERE ev0.result_id = sc.result_id
             )

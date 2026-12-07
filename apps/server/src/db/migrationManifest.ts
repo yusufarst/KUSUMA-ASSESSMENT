@@ -511,8 +511,8 @@ export const APPROVED_MIGRATION_MANIFEST: readonly ApprovedMigrationEntry[] = Ob
     relativePath: 'apps/server/db/standalone-migrations/0026_sl10_wp05_wp06_wp08_proctoring_governance_disclosure.sql',
     sourceCategory: 'STANDALONE_POST_HARDENING',
     executionRole: 'mas_migrator',
-    byteSize: 137078,
-    sha256: '4846be2589e503256f5c0005ce92db69c4be3e6f0a4cec8cd5f8c0f0fc7d6e2b',
+    byteSize: 137219,
+    sha256: 'b485d487f303a17548df22335609dfeb6f29cd7d5bcb03ad1c3c24d93710e1e4',
     approvalClassification: 'APPROVED_STANDALONE',
   },
   {
@@ -531,8 +531,8 @@ export const APPROVED_MIGRATION_MANIFEST: readonly ApprovedMigrationEntry[] = Ob
     relativePath: 'apps/server/db/standalone-migrations/0028_sl10_wp09_post_exam_review_analytics_and_forensics.sql',
     sourceCategory: 'STANDALONE_POST_HARDENING',
     executionRole: 'mas_migrator',
-    byteSize: 46291,
-    sha256: '4d860e40a9974b0ad3573789d0b3e44c4b240f993211a825b185b5ee17d95ce6',
+    byteSize: 46566,
+    sha256: '56246278928dab5af8c099032a3d827ef54586e3bec9ee94c30ea66878784d24',
     approvalClassification: 'APPROVED_STANDALONE',
   },
 ]);

@@ -472,8 +472,11 @@ try {
      ($1, 'Q-INACT', 5, 'PG', '<p>Tidak aktif</p>', 'A', 'B', 'C', 'D', 'A', 'Rahasia INACT', 10, 'NONAKTIF', 'AUTO', NULL, 0),
      ($2, 'QP-OVERLAP', 1, 'PG', '<p>Soal PG acak satu?</p>', 'Opsi 1', 'Opsi 2', 'Opsi 3', 'Opsi 4', 'B', 'Harus disembunyikan!', 10, 'AKTIF', 'AUTO', NULL, 0),
      ($2, 'QP-DIST', 2, 'PG', '<p>Soal latihan unik?</p>', 'Satu', 'Dua', 'Tiga', 'Empat', 'C', 'Penjelasan latihan unik sah', 10, 'AKTIF', 'AUTO', NULL, 0),
-     ($3, 'QA-1', 1, 'PG', '<p>Analitik 1</p>', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'B', 'Rahasia QA1', 50, 'AKTIF', 'AUTO', NULL, 0),
-     ($3, 'QA-2', 2, 'PG', '<p>Analitik 2</p>', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'C', 'Rahasia QA2', 50, 'AKTIF', 'AUTO', NULL, 0);`,
+     ($3, 'QA-1', 1, 'PG', '<p>Analitik 1</p>', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'B', 'Rahasia QA1', 20, 'AKTIF', 'AUTO', NULL, 0),
+     ($3, 'QA-2', 2, 'PG', '<p>Analitik 2</p>', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'C', 'Rahasia QA2', 20, 'AKTIF', 'AUTO', NULL, 0),
+     ($3, 'QA-3', 3, 'PG', '<p>Analitik 3</p>', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'A', 'Rahasia QA3', 20, 'AKTIF', 'AUTO', NULL, 0),
+     ($3, 'QA-4', 4, 'PG', '<p>Analitik 4</p>', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'B', 'Rahasia QA4', 20, 'AKTIF', 'AUTO', NULL, 0),
+     ($3, 'QA-5', 5, 'PG', '<p>Analitik 5</p>', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'C', 'Rahasia QA5', 20, 'AKTIF', 'AUTO', NULL, 0);`,
     [PKG_OFF, PKG_PRAC, PKG_AN]
   );
   await migrator.query(
@@ -859,11 +862,17 @@ try {
   // ==========================================================================
   currentPhase = 'R03';
   const rcpOk = await rpc(tokP1, 'rpc_staff_verify_submission_receipt', { p_verification_code: sub1Json.receipt_verification_code });
-  assert.equal(rcpOk.statusCode, 200);
+  assert.equal(rcpOk.statusCode, 200, `rcpOk got ${rcpOk.statusCode}: ${rcpOk.body.slice(0, 180)}`);
   assert.equal(rcpOk.json().valid, true);
   assert.equal(rcpOk.json().attempt_id, att1);
   const rcpWrongRoom = await rpc(tokP2, 'rpc_staff_verify_submission_receipt', { p_verification_code: sub1Json.receipt_verification_code });
-  assert.equal(rcpWrongRoom.statusCode, 403);
+  assert.equal(rcpWrongRoom.statusCode, 403, `rcpWrongRoom got ${rcpWrongRoom.statusCode}: ${rcpWrongRoom.body.slice(0, 180)}`);
+  const rcpGuruOk = await rpc(tokG1, 'rpc_staff_verify_submission_receipt', { p_verification_code: sub1Json.receipt_verification_code });
+  assert.equal(rcpGuruOk.statusCode, 200, `rcpGuruOk got ${rcpGuruOk.statusCode}: ${rcpGuruOk.body.slice(0, 180)}`);
+  assert.equal(rcpGuruOk.json().valid, true);
+  assert.equal(rcpGuruOk.json().attempt_id, att1);
+  const rcpGuruWrong = await rpc(tokG2, 'rpc_staff_verify_submission_receipt', { p_verification_code: sub1Json.receipt_verification_code });
+  assert.equal(rcpGuruWrong.statusCode, 403, `rcpGuruWrong got ${rcpGuruWrong.statusCode}: ${rcpGuruWrong.body.slice(0, 180)}`);
 
   // Append-only mutation block (#057) under runtime role
   const rtConn = await connectDb(port, mainDbName, 'mas_app_runtime', rolePasswords.mas_app_runtime);
@@ -886,7 +895,7 @@ try {
     p_violation_log_id: logForReviewId,
     p_incident_id: lastIncId,
   });
-  assert.equal(revRes.statusCode, 200);
+  assert.equal(revRes.statusCode, 200, `revRes got ${revRes.statusCode}: ${revRes.body.slice(0, 180)}`);
   assert.equal(revRes.json().recorded, true);
   const vCountAfter = (await migrator.query('SELECT count(*)::int AS c FROM public.violation_logs WHERE attempt_id=$1;', [att2])).rows[0].c;
   assert.equal(vCountAfter, vCountBefore);
@@ -897,56 +906,58 @@ try {
   const bapFin = await staffMutate(tokP1, 'rpc_upsert_room_minutes', {
     p_sesi_id: SESI, p_ruang_id: R1, p_room_condition: 'TERTIB_DENGAN_CATATAN', p_general_notes: 'BAP awal', p_finalize: true,
   });
-  assert.equal(bapFin.statusCode, 200);
+  assert.equal(bapFin.statusCode, 200, `bapFin got ${bapFin.statusCode}: ${bapFin.body.slice(0, 180)}`);
   const bapEditLocked = await staffMutate(tokP1, 'rpc_upsert_room_minutes', {
     p_sesi_id: SESI, p_ruang_id: R1, p_room_condition: 'TERTIB', p_general_notes: 'Coba ubah final', p_finalize: false, p_expected_version: 1,
   });
-  assert.notEqual(bapEditLocked.statusCode, 200);
+  assert.notEqual(bapEditLocked.statusCode, 200, `bapEditLocked unexpected 200: ${bapEditLocked.body.slice(0, 180)}`);
   const addRes = await staffMutate(tokP1, 'rpc_append_room_minutes_addendum', {
     p_sesi_id: SESI, p_ruang_id: R1, p_addendum_note: 'Adendum resmi pengawas ruang 1',
   });
-  assert.equal(addRes.statusCode, 200);
+  assert.equal(addRes.statusCode, 200, `addRes got ${addRes.statusCode}: ${addRes.body.slice(0, 180)}`);
   assert.equal(addRes.json().ok, true);
 
   // #075/#076/#079/#100/#058/qbank audit + F12 practice redaction
   const accomRes = await staffMutate(tokP1, 'rpc_staff_manage_accommodation', {
     p_id_siswa: `${RUN}-S1`, p_attempt_id: att1, p_extra_grace_seconds: 15, p_fullscreen_exempt: true, p_reason: 'Pembaca layar terverifikasi',
   });
-  assert.equal(accomRes.statusCode, 200);
+  assert.equal(accomRes.statusCode, 200, `accomRes got ${accomRes.statusCode}: ${accomRes.body.slice(0, 180)}`);
   assert.equal(accomRes.json().ok, true);
 
   const warnOk = await staffMutate(tokP1, 'rpc_send_directed_warning', {
     p_sesi_id: SESI, p_ruang_id: R1, p_message_text: 'Harap fokus pada layar ujian.', p_severity: 'PERINGATAN',
   });
-  assert.equal(warnOk.statusCode, 200);
+  assert.equal(warnOk.statusCode, 200, `warnOk got ${warnOk.statusCode}: ${warnOk.body.slice(0, 180)}`);
   const warnCross = await staffMutate(tokP2, 'rpc_send_directed_warning', {
     p_sesi_id: SESI, p_ruang_id: R1, p_message_text: 'Lintas ruang terlarang.', p_severity: 'PERINGATAN',
   });
-  assert.equal(warnCross.statusCode, 403);
+  assert.equal(warnCross.statusCode, 403, `warnCross got ${warnCross.statusCode}: ${warnCross.body.slice(0, 180)}`);
 
   const ckptCreate = await staffMutate(tokAdm, 'rpc_admin_create_audit_checkpoint', { p_stream_name: 'activity' });
-  assert.equal(ckptCreate.statusCode, 200);
+  assert.equal(ckptCreate.statusCode, 200, `ckptCreate got ${ckptCreate.statusCode}: ${ckptCreate.body.slice(0, 180)}`);
   const ckptVerify = await rpc(tokAdm, 'rpc_admin_verify_audit_checkpoints', { p_stream_name: 'activity' });
-  assert.equal(ckptVerify.statusCode, 200);
+  assert.equal(ckptVerify.statusCode, 200, `ckptVerify got ${ckptVerify.statusCode}: ${ckptVerify.body.slice(0, 180)}`);
   assert.equal(ckptVerify.json().ok, true);
 
   // F12 practice review overlap redaction + help request + qbank audit
   const pracStart = await rpc(tokS1, 'rpc_start_practice_exam', { p_paket_id: PKG_PRAC });
-  assert.equal(pracStart.statusCode, 200);
+  assert.equal(pracStart.statusCode, 200, `pracStart got ${pracStart.statusCode}: ${pracStart.body.slice(0, 180)}`);
   const attPrac = pracStart.json().attempt_id;
   const hlp1 = await rpc(tokS1, 'rpc_student_request_help', { p_attempt_id: attPrac, p_category: 'TEKNIS', p_message_text: 'Hanya official' });
-  assert.equal(hlp1.statusCode, 400);
+  assert.equal(hlp1.statusCode, 400, `hlp1 got ${hlp1.statusCode}: ${hlp1.body.slice(0, 180)}`);
 
-  await rpc(tokS1, 'rpc_save_answer_batch', {
+  const pracSave = await rpc(tokS1, 'rpc_save_answer_batch', {
     p_attempt_id: attPrac,
     p_answers: [
       { id_soal: 'QP-OVERLAP', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1 },
       { id_soal: 'QP-DIST', answer_json: { type: 'PG', value: 'C' }, legacy_answer: 'C', is_doubt: false, revision: 1 },
     ],
   });
-  await rpc(tokS1, 'rpc_submit_exam_attempt', { p_attempt_id: attPrac, p_status: 'SELESAI' });
+  assert.equal(pracSave.statusCode, 200, `pracSave got ${pracSave.statusCode}: ${pracSave.body.slice(0, 180)}`);
+  const pracSub = await rpc(tokS1, 'rpc_submit_exam_attempt', { p_attempt_id: attPrac, p_status: 'SELESAI' });
+  assert.equal(pracSub.statusCode, 200, `pracSub got ${pracSub.statusCode}: ${pracSub.body.slice(0, 180)}`);
   const pracRev = await rpc(tokS1, 'rpc_get_student_practice_review', { p_attempt_id: attPrac });
-  assert.equal(pracRev.statusCode, 200);
+  assert.equal(pracRev.statusCode, 200, `pracRev got ${pracRev.statusCode}: ${pracRev.body.slice(0, 180)}`);
   const prJson = pracRev.json();
   assert.equal(prJson.summary_withheld, true);
   assert.equal(prJson.nilai, null);
@@ -965,9 +976,9 @@ try {
   currentPhase = 'R04';
   const qRes1 = await rpc(tokS1, 'rpc_get_attempt_questions', { p_attempt_id: att1 });
   // att1 is already SUBMITTED so SISWA cannot re-read; test via ADMIN projection + active attempt below!
-  assert.equal(qRes1.statusCode, 403);
+  assert.equal(qRes1.statusCode, 403, `qRes1 got ${qRes1.statusCode}: ${qRes1.body.slice(0, 180)}`);
   const qAdm1 = await rpc(tokAdm, 'rpc_get_attempt_questions', { p_attempt_id: att1 });
-  assert.equal(qAdm1.statusCode, 200);
+  assert.equal(qAdm1.statusCode, 200, `qAdm1 got ${qAdm1.statusCode}: ${qAdm1.body.slice(0, 180)}`);
   assertNoKeyLeak(qAdm1.json(), 'rpc_get_attempt_questions');
   const qs = qAdm1.json().questions;
   assert.equal(qs.length, 4);
@@ -988,11 +999,11 @@ try {
   const setPresOk = await staffMutate(tokG1, 'rpc_staff_set_question_presentation', {
     p_question_id: qs[0].id, p_option_shuffle_mode: 'SHUFFLE',
   });
-  assert.equal(setPresOk.statusCode, 200);
+  assert.equal(setPresOk.statusCode, 200, `setPresOk got ${setPresOk.statusCode}: ${setPresOk.body.slice(0, 180)}`);
   const setPresDeny = await staffMutate(tokG2, 'rpc_staff_set_question_presentation', {
     p_question_id: qs[0].id, p_option_shuffle_mode: 'FIXED',
   });
-  assert.equal(setPresDeny.statusCode, 403);
+  assert.equal(setPresDeny.statusCode, 403, `setPresDeny got ${setPresDeny.statusCode}: ${setPresDeny.body.slice(0, 180)}`);
   results.push({ id: 'R04', suite: 'T21/T22 0027 option shuffle, position opt-out, stimulus grouping & LCR order', status: 'PASS' });
 
   // ==========================================================================
@@ -1013,11 +1024,22 @@ try {
     );
     // Test change_count trigger on attempt 0: insert A -> doubt-only update -> genuine change D -> retry D
     const a1Val = i < 2 ? 'D' : i === 4 ? 'A' : 'B';
+    const a2Val = i < 2 ? 'D' : i === 4 ? 'A' : 'C';
     await migrator.query(
       `INSERT INTO public.exam_answers (attempt_id, id_soal, answer_json, legacy_answer, is_doubt, revision, source) VALUES
        ($1, 'QA-1', $2::jsonb, $3, FALSE, 1, 'CLIENT_AUTOSAVE'),
-       ($1, 'QA-2', '{"type":"PG","value":"D"}'::jsonb, 'D', FALSE, 1, $4);`,
-      [aId, JSON.stringify({ type: 'PG', value: 'A' }), 'A', i === 0 ? 'BEACON_FLUSH' : 'FINAL_SUBMIT']
+       ($1, 'QA-2', $4::jsonb, $5, FALSE, 1, $6),
+       ($1, 'QA-3', '{"type":"PG","value":"A"}'::jsonb, 'A', FALSE, 1, 'FINAL_SUBMIT'),
+       ($1, 'QA-4', '{"type":"PG","value":"B"}'::jsonb, 'B', FALSE, 1, 'FINAL_SUBMIT'),
+       ($1, 'QA-5', '{"type":"PG","value":"C"}'::jsonb, 'C', FALSE, 1, 'FINAL_SUBMIT');`,
+      [
+        aId,
+        JSON.stringify({ type: 'PG', value: 'A' }),
+        'A',
+        JSON.stringify({ type: 'PG', value: a2Val }),
+        a2Val,
+        i === 0 ? 'BEACON_FLUSH' : 'FINAL_SUBMIT',
+      ]
     );
     if (i === 0) {
       await migrator.query('UPDATE public.exam_answers SET is_doubt = TRUE, revision = 2 WHERE attempt_id=$1 AND id_soal=$2;', [aId, 'QA-1']);
@@ -1030,24 +1052,27 @@ try {
         aId, 'QA-1', JSON.stringify({ type: 'PG', value: a1Val }), a1Val,
       ]);
     }
+    const benar = (i === 2 || i === 3) ? 5 : 3;
+    const salah = 5 - benar;
+    const nilai = benar * 20;
     await migrator.query(
       `INSERT INTO public.exam_results (id_hasil, attempt_id, mode, sesi_id, paket_id, id_siswa, nis, nama, kelas, mapel, ruang_id, waktu_mulai, waktu_selesai, jumlah_benar, jumlah_salah, tidak_dijawab, nilai, status)
-       VALUES ($1, $2, 'OFFICIAL', $3, $4, $5, 'N', 'Siswa Analitik', 'XII-1', 'MTK', $6, now() - interval '15 minutes', now() - interval '5 minutes', 1, 1, 0, 50.00, 'SELESAI');`,
-      [`HSL-AN-${i}-${RUN}`, aId, SESI, PKG_AN, sIds[i], rId]
+       VALUES ($1, $2, 'OFFICIAL', $3, $4, $5, 'N', 'Siswa Analitik', 'XII-1', 'MTK', $6, now() - interval '15 minutes', now() - interval '5 minutes', $7, $8, 0, $9, 'SELESAI');`,
+      [`HSL-AN-${i}-${RUN}`, aId, SESI, PKG_AN, sIds[i], rId, benar, salah, nilai]
     );
   }
   await migrator.query('COMMIT');
 
   // Small cohort (< 5) on PKG_OFF -> suppressed
   const smallAn = await rpc(tokG1, 'rpc_staff_get_post_exam_review_analytics', { p_paket_id: PKG_OFF });
-  assert.equal(smallAn.statusCode, 200);
+  assert.equal(smallAn.statusCode, 200, `smallAn got ${smallAn.statusCode}: ${smallAn.body.slice(0, 180)}`);
   assert.equal(smallAn.json().similarity_suppressed, true);
   assert.equal(smallAn.json().suppression_reason, 'SMALL_COHORT_N_LT_5');
   assertNoKeyLeak(smallAn.json(), 'small cohort analytics');
 
   // Full n = 5 cohort on PKG_AN -> computes canonical & rare-wrong pairs, enforces role scope
   const bigAn = await rpc(tokG1, 'rpc_staff_get_post_exam_review_analytics', { p_paket_id: PKG_AN });
-  assert.equal(bigAn.statusCode, 200);
+  assert.equal(bigAn.statusCode, 200, `bigAn got ${bigAn.statusCode}: ${bigAn.body.slice(0, 180)}`);
   const bigJson = bigAn.json();
   assert.equal(bigJson.sample_size, 5);
   assert.equal(bigJson.similarity_suppressed, false);
@@ -1057,17 +1082,17 @@ try {
   assertNoKeyLeak(bigJson, 'full cohort analytics');
 
   const guruWrongMapel = await rpc(tokG2, 'rpc_staff_get_post_exam_review_analytics', { p_paket_id: PKG_AN });
-  assert.equal(guruWrongMapel.statusCode, 403);
+  assert.equal(guruWrongMapel.statusCode, 403, `guruWrongMapel got ${guruWrongMapel.statusCode}: ${guruWrongMapel.body.slice(0, 180)}`);
   const procWrongRoom = await rpc(tokP2, 'rpc_staff_get_post_exam_review_analytics', { p_paket_id: PKG_AN, p_sesi_id: SESI, p_ruang_id: R1 });
-  assert.equal(procWrongRoom.statusCode, 403);
+  assert.equal(procWrongRoom.statusCode, 403, `procWrongRoom got ${procWrongRoom.statusCode}: ${procWrongRoom.body.slice(0, 180)}`);
 
   const forensicOk = await rpc(tokP1, 'rpc_staff_get_attempt_forensic_report', { p_attempt_id: anAttemptIds[0] });
-  assert.equal(forensicOk.statusCode, 200);
+  assert.equal(forensicOk.statusCode, 200, `forensicOk got ${forensicOk.statusCode}: ${forensicOk.body.slice(0, 180)}`);
   assert.equal(forensicOk.json().report_version, 'SL10-RC8-FORENSIC-V1');
   assert.equal(forensicOk.json().answer_transition_summary.total_answer_changes, 1);
   assertNoKeyLeak(forensicOk.json(), 'forensic report');
   const forensicDeny = await rpc(tokP2, 'rpc_staff_get_attempt_forensic_report', { p_attempt_id: anAttemptIds[0] });
-  assert.equal(forensicDeny.statusCode, 403);
+  assert.equal(forensicDeny.statusCode, 403, `forensicDeny got ${forensicDeny.statusCode}: ${forensicDeny.body.slice(0, 180)}`);
   results.push({ id: 'R05', suite: 'T26 0028 change_count trigger, small-cell n<5 & n>=5 analytics + forensics', status: 'PASS' });
 
   // ==========================================================================
@@ -1106,7 +1131,7 @@ try {
       headers: { authorization: `Bearer ${tokS1}`, 'x-forwarded-for': '203.0.113.88' },
       payload: { p_sesi_id: SESI, p_paket_id: PKG_OFF, p_session_token: SESI_TOK },
     });
-    assert.equal(blockedStart.statusCode, 403);
+    assert.equal(blockedStart.statusCode, 403, `blockedStart got ${blockedStart.statusCode}: ${blockedStart.body.slice(0, 180)}`);
     assert.equal(blockedStart.json().error, 'NETWORK_NOT_ALLOWED');
 
     const blockedResume = await appStrict.inject({
@@ -1115,7 +1140,7 @@ try {
       headers: { authorization: `Bearer ${tokS1}`, 'x-forwarded-for': '203.0.113.88' },
       payload: { p_sesi_id: SESI, p_paket_id: PKG_OFF, p_continuity_nonce: n1 },
     });
-    assert.equal(blockedResume.statusCode, 403);
+    assert.equal(blockedResume.statusCode, 403, `blockedResume got ${blockedResume.statusCode}: ${blockedResume.body.slice(0, 180)}`);
     assert.equal(blockedResume.json().error, 'NETWORK_NOT_ALLOWED');
 
     // 2. UNKNOWN_RPC burst hits bounded limiter -> 429 + Retry-After, peer unaffected
@@ -1142,7 +1167,7 @@ try {
     const sseDeny = await fetch(`${baseUrl}/api/realtime/stream?channel=${encodeURIComponent(`exam_session:${SESI}:${R1}`)}&cursor=HEAD`, {
       headers: { authorization: `Bearer ${tokP2}` },
     });
-    assert.equal(sseDeny.status, 403);
+    assert.equal(sseDeny.status, 403, `sseDeny got ${sseDeny.status}`);
     await sseDeny.body?.cancel().catch(() => undefined);
 
     const ac = new AbortController();
@@ -1150,8 +1175,9 @@ try {
       headers: { authorization: `Bearer ${tokP1}` },
       signal: ac.signal,
     });
-    assert.equal(sseOk.status, 200);
+    assert.equal(sseOk.status, 200, `sseOk got ${sseOk.status}`);
     assert.match(String(sseOk.headers.get('content-type') ?? ''), /text\/event-stream/i);
+    await sseOk.body?.cancel().catch(() => undefined);
     ac.abort();
   } finally {
     await appStrict.close().catch(() => undefined);

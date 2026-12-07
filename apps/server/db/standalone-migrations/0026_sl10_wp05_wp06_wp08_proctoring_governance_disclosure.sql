@@ -2385,10 +2385,11 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
-    v_uid  UUID := (SELECT auth.uid());
-    v_role TEXT := public.current_app_role();
-    v_code TEXT := upper(btrim(COALESCE(p_verification_code, '')));
-    v_res  public.exam_results%ROWTYPE;
+    v_uid   UUID := (SELECT auth.uid());
+    v_role  TEXT := public.current_app_role();
+    v_code  TEXT := upper(btrim(COALESCE(p_verification_code, '')));
+    v_res   public.exam_results%ROWTYPE;
+    v_scope RECORD;
 BEGIN
     PERFORM public.assert_official_jwt_env();
     IF v_uid IS NULL OR v_role NOT IN ('ADMIN', 'PENGAWAS', 'GURU') THEN
@@ -2405,8 +2406,11 @@ BEGIN
     IF v_role = 'PENGAWAS' AND NOT public._l41_is_proctor_assigned_room_session(COALESCE(v_res.sesi_id, ''), COALESCE(v_res.ruang_id, '')) THEN
         RAISE EXCEPTION 'Akses ditolak: tanda terima berada di luar ruang pengawasan Anda.' USING ERRCODE = '42501';
     END IF;
-    IF v_role = 'GURU' AND NOT public._l41_can_view_subject_analytics(v_res.mapel) THEN
-        RAISE EXCEPTION 'Akses ditolak: mapel di luar cakupan pengajaran Anda.' USING ERRCODE = '42501';
+    IF v_role = 'GURU' THEN
+        SELECT * INTO v_scope FROM public._l41_can_view_subject_analytics(v_res.paket_id, v_res.mapel);
+        IF NOT COALESCE(v_scope.allowed, FALSE) THEN
+            RAISE EXCEPTION 'Akses ditolak: mapel di luar cakupan pengajaran Anda.' USING ERRCODE = '42501';
+        END IF;
     END IF;
 
     RETURN jsonb_build_object(
