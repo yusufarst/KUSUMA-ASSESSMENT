@@ -45,6 +45,8 @@ jobs:
         run: node scripts/ci/uji-integrasi-pg16-lengkap.mjs
       - name: Verifikasi siklus hidup SL10-RC7-R2 & Dual-Ledger 42/44 + tolak L35 (PG16)
         run: node scripts/ci/uji-sl10-rc7-r2-smoke-pg16.mjs
+      - name: Verifikasi kontrak Bash R3, single-tx snapshot, & isolasi PG16 (SL10-RC7-R3)
+        run: node scripts/ci/uji-sl10-rc7-r3-pg16.mjs
       - name: Simpan hasil yang disanitasi
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -67,5 +69,13 @@ jobs:
         with:
           name: hasil-sl10-rc7-r2-smoke-${{ github.sha }}
           path: bukti-sl10-rc7-r2-smoke-pg16.json
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Simpan hasil kontrak R3 PG16
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hasil-sl10-rc7-r3-pg16-${{ github.sha }}
+          path: bukti-sl10-rc7-r3-pg16.json
           if-no-files-found: warn
           retention-days: 3
