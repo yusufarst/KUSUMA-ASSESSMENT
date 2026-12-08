@@ -41,7 +41,10 @@ interface SessionBehavior {
   accountEnv?: 'OFFICIAL' | 'SIMULATION';
 }
 
-function createCountingMockPool(sessions: Map<string, SessionBehavior>) {
+function createCountingMockPool(
+  sessions: Map<string, SessionBehavior>,
+  monitor?: { scope: (room: unknown) => Promise<object>; snapshot: () => Promise<object> }
+) {
   let connectCount = 0;
   let beginCount = 0;
   let commitCount = 0;
@@ -139,6 +142,14 @@ function createCountingMockPool(sessions: Map<string, SessionBehavior>) {
                 } as unknown as R,
               ],
             };
+          }
+          if (monitor && sql.includes('rpc_verify_monitoring_scope')) {
+            const result = await monitor.scope(values?.[1]);
+            return { command: 'SELECT', rowCount: 1, oid: 0, fields: [], rows: [{ result } as unknown as R] };
+          }
+          if (monitor && sql.includes('rpc_get_proctor_room_snapshot')) {
+            const result = await monitor.snapshot();
+            return { command: 'SELECT', rowCount: 1, oid: 0, fields: [], rows: [{ result } as unknown as R] };
           }
           if (sql.includes('rpc_internal_list_active_sessions_filtered')) {
             return {
@@ -467,4 +478,102 @@ describe('FD-PERF-01: Single-TX session verification collapses 2 TX -> 1 TX whil
       await app.close();
     }
   });
+});
+
+it('keeps verified monitoring POSTs alive after the request body closes, and isolates disconnected waiters', async () => {
+  const session: SessionBehavior = { role: 'PENGAWAS', userId: UUID_1, sessionId: UUID_1 };
+  const student: SessionBehavior = { role: 'SISWA', userId: UUID_2, sessionId: UUID_2 };
+  const sessions = new Map([[UUID_1, session], [UUID_2, student]]);
+  let incomingCloses = 0;
+  let disconnected = 0;
+  const monitoringErrors: string[] = [];
+  let snapshots = 0;
+  let heldSnapshot: Promise<void> | undefined;
+  let releaseSnapshot = () => {};
+  const mock = createCountingMockPool(sessions, {
+    async scope(room) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (room === 'ROOM-DENIED') throw Object.assign(new Error('Scope denied'), { code: '42501' });
+      return { authorized: true, scope_key: `PENGAWAS:SESSION-SYNTH:${room}` };
+    },
+    async snapshot() {
+      const revision = ++snapshots;
+      await heldSnapshot;
+      return { revision };
+    },
+  });
+  const app = buildApp({ config: UNIT_CFG, pool: mock.pool, mediaStore: null, logger: false, realtime: { notifications: false } });
+  app.addHook('preHandler', (request, reply, done) => {
+    request.raw.once('close', () => { if (request.raw.complete) incomingCloses += 1; });
+    reply.raw.once('close', () => { if (!reply.raw.writableFinished) disconnected += 1; });
+    done();
+  });
+  app.addHook('onError', async (_request, _reply, error) => { monitoringErrors.push(error.name); });
+  const base = await app.listen({ host: '127.0.0.1', port: 0 });
+  const post = (rpc: string, body: object, actor: SessionBehavior, signal?: AbortSignal) =>
+    fetch(`${base}/api/database/rpc/${rpc}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${issueJwt(actor.role, actor.userId, actor.sessionId)}` },
+      body: JSON.stringify(body),
+      signal,
+    });
+  const monitor = (room: string, signal?: AbortSignal) =>
+    post('rpc_get_proctor_room_snapshot', { p_sesi_id: 'SESSION-SYNTH', p_ruang_id: room }, session, signal);
+  const check = async (response: Response, cache: string, revision: number) => {
+    expect(response.status, JSON.stringify({ body: await response.clone().json(), incomingCloses, monitoringErrors })).toBe(200);
+    expect(response.headers.get('x-mas-monitoring-cache')).toBe(cache);
+    expect(await response.json()).toEqual({ revision });
+  };
+  const controller = new AbortController();
+  try {
+    await check(await monitor('ROOM-A'), 'MISS', 1);
+    expect(incomingCloses).toBeGreaterThan(0);
+    await check(await monitor('ROOM-A'), 'HIT', 1);
+    const denied = await monitor('ROOM-DENIED');
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get('x-mas-monitoring-cache')).toBeNull();
+    await denied.text();
+
+    heldSnapshot = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+    const departing = expect(monitor('ROOM-B', controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect.poll(() => snapshots).toBe(2);
+    const follower = monitor('ROOM-B');
+    await expect.poll(() => incomingCloses).toBe(5);
+    controller.abort();
+    await departing;
+    await expect.poll(() => disconnected).toBe(1);
+    releaseSnapshot();
+    await check(await follower, 'COALESCED', 2);
+    await check(await monitor('ROOM-B'), 'HIT', 2);
+
+    heldSnapshot = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+    const stale = monitor('ROOM-C');
+    await expect.poll(() => snapshots).toBe(3);
+    const invalidation = await post('rpc_submit_exam_attempt', { p_attempt_id: UUID_3 }, student);
+    expect(invalidation.status, await invalidation.text()).toBe(200);
+    releaseSnapshot();
+    await check(await stale, 'MISS', 3);
+    await check(await monitor('ROOM-C'), 'MISS', 4);
+    await check(await monitor('ROOM-C'), 'HIT', 4);
+
+    session.role = 'GURU';
+    const roleRevoked = await post('rpc_get_proctor_room_snapshot', { p_sesi_id: 'SESSION-SYNTH', p_ruang_id: 'ROOM-C' },
+      { ...session, role: 'PENGAWAS' });
+    expect(roleRevoked.status).toBeGreaterThanOrEqual(400);
+    expect(roleRevoked.status).toBeLessThan(500);
+    expect(roleRevoked.headers.get('x-mas-monitoring-cache')).toBeNull();
+    await roleRevoked.text();
+    session.role = 'PENGAWAS';
+    session.revoked = true;
+    const revoked = await monitor('ROOM-C');
+    expect(revoked.status).toBe(401);
+    expect(revoked.headers.get('x-mas-monitoring-cache')).toBeNull();
+    await revoked.text();
+    expect(snapshots).toBe(4);
+    expect(monitoringErrors).not.toContain('AbortError');
+  } finally {
+    controller.abort();
+    releaseSnapshot();
+    await app.close();
+  }
 });

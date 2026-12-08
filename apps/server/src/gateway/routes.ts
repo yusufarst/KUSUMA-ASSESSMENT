@@ -346,8 +346,12 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
                 : ['admin:all'];
 
           const abortCtrl = new AbortController();
-          const onClose = () => abortCtrl.abort();
-          request.raw.once('close', onClose);
+          const onClose = () => {
+            if (!reply.raw.writableFinished) abortCtrl.abort();
+          };
+          // A fully received POST body also closes IncomingMessage while its response is still pending.
+          reply.raw.once('close', onClose);
+          if (reply.raw.destroyed) onClose();
           let scopeVerified = false;
           let canonicalScopeKey = `${role}:${sesiParam}:${ruangParam ?? 'ALL'}`;
           try {
@@ -431,8 +435,13 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
                 }
               );
             }
+          } catch (err) {
+            if (abortCtrl.signal.aborted && err instanceof Error && err.name === 'AbortError') {
+              return reply.hijack();
+            }
+            throw err;
           } finally {
-            request.raw.off('close', onClose);
+            reply.raw.off('close', onClose);
           }
         } else {
           payload = await withVerifiedSessionDbContext<unknown>(

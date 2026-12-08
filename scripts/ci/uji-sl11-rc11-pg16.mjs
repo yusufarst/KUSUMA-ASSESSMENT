@@ -265,6 +265,7 @@ class CiLoginError extends Error {
 async function verifyLiveApplication({ mig, fixture }) {
   const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admins, proctors, studentCount } = fixture;
   const studentId = `${tag}-STU-0001`;
+  const origin = await app.listen({ host: loopbackHost, port: 0 });
 
   async function login(id, roleHint, devId) {
     const res = await app.inject({
@@ -289,10 +290,20 @@ async function verifyLiveApplication({ mig, fixture }) {
     }
     return payload.accessToken;
   }
-  const rpc = (tok, fn, payload) => app.inject({
-    method: 'POST', url: `/api/database/rpc/${fn}`,
-    headers: { authorization: `Bearer ${tok}` }, payload,
-  });
+  const rpc = async (tok, fn, payload) => {
+    const response = await fetch(`${origin}/api/database/rpc/${fn}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const text = await response.text();
+    return {
+      statusCode: response.status,
+      headers: Object.fromEntries(response.headers),
+      json: () => JSON.parse(text),
+    };
+  };
   const requireStatus = (res, status, label) => {
     assert.equal(res.statusCode, status, `${label}: HTTP ${res.statusCode}, expected ${status}`);
     return res.json();

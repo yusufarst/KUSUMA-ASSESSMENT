@@ -104,13 +104,13 @@ export const RC11_TWENTY_SCENARIOS = Object.freeze([
 export function classifyObservedHttpLatency(
   method,
   urlPath,
-  { actorRole = null, cachePhase = null, faultInjection = false, isExpectedRejection = false } = {}
+  { actorRole = null, cacheOutcome = null, faultInjection = false, isExpectedRejection = false } = {}
 ) {
   if (faultInjection || isExpectedRejection) return null;
   const cleanMethod = String(method || 'GET').toUpperCase();
   const cleanPath = String(urlPath || '').split('?')[0];
   const role = actorRole ? String(actorRole).toUpperCase() : null;
-  const phase = cachePhase === 'cold' || cachePhase === 'warm' ? cachePhase : null;
+  const phase = cacheOutcome === 'MISS' ? 'cold' : cacheOutcome === 'HIT' ? 'warm' : null;
 
   if (cleanMethod === 'POST' && cleanPath === '/api/database/rpc/rpc_save_answer_batch') {
     return { bucket: 'autosave', alsoSnapshot: false, cachePhase: null };
@@ -142,6 +142,59 @@ export function classifyObservedHttpLatency(
     return { bucket: 'realtime', alsoSnapshot: false, cachePhase: null };
   }
   return null;
+}
+
+const EVIDENCE_ENDPOINTS = new Set([
+  '/api/auth/login', '/api/auth/me', '/api/auth/refresh',
+  '/api/admin/catalog/packages', '/api/admin/catalog/questions', '/api/admin/observability',
+  '/api/announcements/active', '/api/exam/continuity/status', '/functions/exam-media-guard',
+  '/api/lcr/questions/revise', '/api/lcr/questions/state',
+  '/api/lcr/attempts/:attemptId/notices', '/api/lcr/attempts/:attemptId/notices/resolve',
+  '/api/media/reconcile', '/api/media/status', '/api/realtime/status', '/api/realtime/stream',
+  '/api/monitoring/admin/snapshot', '/api/monitoring/proctor/snapshot',
+  ...[
+    'rpc_get_admin_monitoring_snapshot', 'rpc_get_attempt_questions', 'rpc_get_exam_continuity_status',
+    'rpc_get_my_auth_context', 'rpc_get_proctor_room_snapshot', 'rpc_resume_official_exam',
+    'rpc_save_answer_batch', 'rpc_start_official_exam', 'rpc_submit_exam_attempt', 'rpc_verify_monitoring_scope',
+  ].map((rpc) => `/api/database/rpc/${rpc}`),
+]);
+const EVIDENCE_CODES = new Set([
+  '42501', '57014', '55P03', '40P01', '40001', '22023', '23505', '23503', '23514', '23502', 'P0002',
+  'INTERNAL_SERVER_ERROR', 'INTERNAL_ERROR', 'GATEWAY_TIMEOUT', 'REQUEST_TIMEOUT', 'DB_QUERY_TIMEOUT',
+  'DB_COMMIT_AMBIGUOUS', 'DB_TRANSACTION_ROLLED_BACK', 'BAD_REQUEST', 'FORBIDDEN', 'UNAUTHORIZED',
+  'NOT_FOUND', 'RATE_LIMITED', 'TOO_MANY_REQUESTS', 'SERVICE_UNAVAILABLE', 'SESSION_FENCED_OR_REVOKED',
+  'TRANSPORT_TIMEOUT', 'TRANSPORT_ABORTED', 'TRANSPORT_ERROR', 'UNCLASSIFIED',
+]);
+
+export function sanitizeRampHttpFailure(method, urlPath, status, ...codes) {
+  const cleanPath = String(urlPath ?? '').split('?')[0];
+  const normalizedPath = cleanPath.replace(/^\/api\/lcr\/attempts\/[^/]+\/notices(?=\/resolve$|$)/, '/api/lcr/attempts/:attemptId/notices');
+  return {
+    m: method === 'GET' || method === 'POST' ? method : 'OTHER',
+    p: EVIDENCE_ENDPOINTS.has(normalizedPath) ? normalizedPath : 'OTHER',
+    st: Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0,
+    code: codes.find((code) => EVIDENCE_CODES.has(code)) ?? 'UNCLASSIFIED',
+  };
+}
+
+// A fetch deadline covers body reads as well as headers and is released when the operation settles.
+export async function fetchRampResponse(url, options, timeoutMs, rawBytes) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('Ramp HTTP deadline elapsed', 'TimeoutError')), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    let bytes = null;
+    let json = null;
+    if (rawBytes && response.ok) {
+      bytes = Buffer.from(await response.arrayBuffer());
+    } else {
+      const body = await response.text();
+      try { json = JSON.parse(body); } catch { /* Non-JSON responses carry no parsed envelope. */ }
+    }
+    return { status: response.status, json, bytes, cacheOutcome: response.headers.get('x-mas-monitoring-cache') };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function summarizeLatenciesMs(samples) {
@@ -476,9 +529,13 @@ export function computeEnduranceMemoryTelemetry({
       coldStartHeapUsedBytes: coldStart?.generator?.heapUsedBytes ?? 0,
       enduranceBaselineRssBytes: base?.generator?.rssBytes ?? 0,
       enduranceBaselineHeapUsedBytes: base?.generator?.heapUsedBytes ?? 0,
+      enduranceBaselineHeapTotalBytes: base?.generator?.heapTotalBytes ?? 0,
+      enduranceBaselineExternalBytes: base?.generator?.externalBytes ?? 0,
+      enduranceBaselineArrayBuffersBytes: base?.generator?.arrayBuffersBytes ?? 0,
       endurancePeakRssBytes: genEndurancePeakRss,
       enduranceEndRssBytes: term?.generator?.rssBytes ?? 0,
       enduranceEndHeapUsedBytes: term?.generator?.heapUsedBytes ?? 0,
+      enduranceEndHeapTotalBytes: term?.generator?.heapTotalBytes ?? 0,
       enduranceEndExternalBytes: term?.generator?.externalBytes ?? 0,
       enduranceEndArrayBuffersBytes: term?.generator?.arrayBuffersBytes ?? 0,
       fullRunPeakRssBytes: genPeakRss,
@@ -522,6 +579,9 @@ export function computeEnduranceMemoryTelemetry({
       t: s.capturedAtUtc,
       genRss: s.generator?.rssBytes ?? 0,
       genHeapUsed: s.generator?.heapUsedBytes ?? 0,
+      genHeapTotal: s.generator?.heapTotalBytes ?? 0,
+      genExternal: s.generator?.externalBytes ?? 0,
+      genArrayBuffers: s.generator?.arrayBuffersBytes ?? 0,
       appVmRss: s.appWorker?.available ? s.appWorker.vmRssBytes : null,
       appRssAnon: s.appWorker?.available ? s.appWorker.rssAnonBytes ?? null : null,
       appHeapUsed: s.appWorker?.healthEndpointAvailable ? s.appWorker.heapUsedBytes ?? null : null,
@@ -939,6 +999,7 @@ async function readSseReady(origin, token, channel, timeoutMs = 4000) {
     });
     status = res.status;
     if (!res.ok || !res.body) {
+      await res.body?.cancel();
       return { status, ok: false, events, readyLatencyMs: Number((performance.now() - t0).toFixed(2)) };
     }
     reader = res.body.getReader();
@@ -1183,6 +1244,8 @@ export async function runRealAppScenarioSuite(cfg) {
     const targetInFlightConcurrency = typeof concSpec === 'object' && concSpec !== null ? Number(concSpec.targetInFlight ?? offeredCohortActors) : offeredCohortActors;
     const t0 = performance.now();
     const scLatTracker = createBoundedLatencyTracker(2048);
+    const scFailedLatTracker = createBoundedLatencyTracker(512);
+    const scRejectionLatTracker = createBoundedLatencyTracker(128);
     let inFlight = 0;
     let peakConcurrency = 0;
     let totalOperations = 0;
@@ -1196,11 +1259,18 @@ export async function runRealAppScenarioSuite(cfg) {
     let timeouts = 0;
     let retries = 0;
     const badRequests = [];
+    const recordBadRequest = (method, urlPath, status, ...codes) => {
+      const sample = sanitizeRampHttpFailure(method, urlPath, status, ...codes);
+      const existing = badRequests.find((item) =>
+        item.m === sample.m && item.p === sample.p && item.st === sample.st && item.code === sample.code);
+      if (existing) existing.count += 1;
+      else if (badRequests.length < 6) badRequests.push({ ...sample, count: 1 });
+    };
 
     const http = async (
       method,
       urlPath,
-      { baseOrigin = cfg.origin, token, body, headers = {}, timeoutMs = 15000, expectStatus = null, rawBytes = false, metricRole = null, cachePhase = null } = {}
+      { baseOrigin = cfg.origin, token, body, headers = {}, timeoutMs = 15000, expectStatus = null, rawBytes = false, metricRole = null } = {}
     ) => {
       inFlight += 1;
       globalInFlight += 1;
@@ -1209,9 +1279,9 @@ export async function runRealAppScenarioSuite(cfg) {
       totalOperations += 1;
       totalOpsAll += 1;
       const opT0 = performance.now();
-      const payload = body !== undefined ? JSON.stringify(body) : undefined;
       try {
-        const res = await fetch(`${baseOrigin}${urlPath}`, {
+        const payload = body !== undefined ? JSON.stringify(body) : undefined;
+        const { status, json, bytes, cacheOutcome } = await fetchRampResponse(`${baseOrigin}${urlPath}`, {
           method,
           headers: {
             ...(payload !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -1219,28 +1289,29 @@ export async function runRealAppScenarioSuite(cfg) {
             ...headers,
           },
           body: payload,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        const buf = Buffer.from(await res.arrayBuffer());
+        }, timeoutMs, rawBytes);
         const dt = performance.now() - opT0;
-        scLatTracker.record(dt);
-
-        let json = null;
-        if (!rawBytes && buf.length > 0) {
-          try { json = JSON.parse(buf.toString('utf8')); } catch { json = null; }
-        }
         const okExpected = Array.isArray(expectStatus)
-          ? expectStatus.includes(res.status)
+          ? expectStatus.includes(status)
           : expectStatus !== null
-            ? res.status === expectStatus
-            : res.status >= 200 && res.status < 300;
+            ? status === expectStatus
+            : status >= 200 && status < 300;
+        const success = okExpected && status >= 200 && status < 300;
+        const expectedRejection = okExpected && status >= 400;
         const metricClass = classifyObservedHttpLatency(method, urlPath, {
           actorRole: metricRole,
-          cachePhase,
+          cacheOutcome,
           faultInjection: Boolean(meta.faultInjection),
-          isExpectedRejection: Boolean(okExpected && res.status >= 400),
+          isExpectedRejection: expectedRejection,
         });
-        if (metricClass) {
+        if (metricClass?.alsoSnapshot) {
+          if (cacheOutcome === 'HIT') monitoringCacheStats.hit += 1;
+          else if (cacheOutcome === 'MISS') monitoringCacheStats.miss += 1;
+          else if (cacheOutcome === 'COALESCED') monitoringCacheStats.coalesced += 1;
+          else if (cacheOutcome === 'BYPASS') monitoringCacheStats.bypass += 1;
+          else monitoringCacheStats.headerMissing += 1;
+        }
+        if (success && metricClass) {
           if (metricClass.bucket === 'autosave') autosaveTracker.record(dt);
           else if (metricClass.bucket === 'submit') submitTracker.record(dt);
           else if (metricClass.bucket === 'media') mediaTracker.record(dt);
@@ -1248,51 +1319,44 @@ export async function runRealAppScenarioSuite(cfg) {
             proctorSnapshotTracker.record(dt);
             if (metricClass.cachePhase === 'cold') proctorSnapshotColdTracker.record(dt);
             else if (metricClass.cachePhase === 'warm') proctorSnapshotWarmTracker.record(dt);
-            if (metricClass.alsoSnapshot) snapshotTracker.record(dt);
-            const ch = String(res.headers.get('x-mas-monitoring-cache') || '').toUpperCase();
-            if (ch === 'HIT') monitoringCacheStats.hit += 1;
-            else if (ch === 'MISS') monitoringCacheStats.miss += 1;
-            else if (ch === 'COALESCED') monitoringCacheStats.coalesced += 1;
-            else if (ch === 'BYPASS') monitoringCacheStats.bypass += 1;
-            else monitoringCacheStats.headerMissing += 1;
           } else if (metricClass.bucket === 'adminMonitoring') {
             adminMonitoringTracker.record(dt);
             if (metricClass.cachePhase === 'cold') adminMonitoringColdTracker.record(dt);
             else if (metricClass.cachePhase === 'warm') adminMonitoringWarmTracker.record(dt);
-            if (metricClass.alsoSnapshot) snapshotTracker.record(dt);
-            const ch = String(res.headers.get('x-mas-monitoring-cache') || '').toUpperCase();
-            if (ch === 'HIT') monitoringCacheStats.hit += 1;
-            else if (ch === 'MISS') monitoringCacheStats.miss += 1;
-            else if (ch === 'COALESCED') monitoringCacheStats.coalesced += 1;
-            else if (ch === 'BYPASS') monitoringCacheStats.bypass += 1;
-            else monitoringCacheStats.headerMissing += 1;
           } else if (metricClass.bucket === 'guruOps') {
             guruOpsTracker.record(dt);
           } else if (metricClass.bucket === 'realtime') {
             realtimeTracker.record(dt);
           }
+          if (metricClass.alsoSnapshot) snapshotTracker.record(dt);
         }
-        if (okExpected) {
-          if (res.status >= 400 && res.status < 500) expectedRejections += 1;
-          else successfulOperations += 1;
-        } else if (res.status >= 500) {
-          unexpected5xx += 1;
-          total5xxAll += 1;
-          if (badRequests.length < 6) badRequests.push({ m: method, p: urlPath.split('?')[0], st: res.status, code: json?.code ?? json?.error ?? null });
-        } else if (res.status >= 400) {
-          unexpected4xx += 1;
-          if (badRequests.length < 6) badRequests.push({ m: method, p: urlPath.split('?')[0], st: res.status, code: json?.code ?? json?.error ?? null });
+        if (success) {
+          successfulOperations += 1;
+          scLatTracker.record(dt);
+        } else if (expectedRejection) {
+          expectedRejections += 1;
+          scRejectionLatTracker.record(dt);
+        } else {
+          scFailedLatTracker.record(dt);
+          if (!okExpected && status >= 500) {
+            unexpected5xx += 1;
+            total5xxAll += 1;
+          } else if (!okExpected && status >= 400) {
+            unexpected4xx += 1;
+          }
+          recordBadRequest(method, urlPath, status, json?.code, json?.error);
         }
-        return { status: res.status, ok: okExpected, json, bytes: rawBytes ? buf : Buffer.alloc(0), headers: res.headers };
+        return { status, ok: okExpected, json, bytes };
       } catch (err) {
-        scLatTracker.record(performance.now() - opT0);
+        scFailedLatTracker.record(performance.now() - opT0);
+        const code = err?.name === 'TimeoutError' ? 'TRANSPORT_TIMEOUT' : err?.name === 'AbortError' ? 'TRANSPORT_ABORTED' : 'TRANSPORT_ERROR';
+        recordBadRequest(method, urlPath, 0, code);
         if (meta.faultInjection) retries += 1;
         else {
           timeouts += 1;
           totalTimeoutsAll += 1;
-          if (badRequests.length < 6) badRequests.push({ m: method, p: urlPath.split('?')[0], st: 0, code: String(err?.message ?? err).slice(0, 80) });
         }
-        return { status: 0, ok: false, json: null, bytes: Buffer.alloc(0), error: String(err?.message ?? err) };
+        return { status: 0, ok: false, json: null, bytes: null };
       } finally {
         inFlight -= 1;
         globalInFlight -= 1;
@@ -1332,9 +1396,9 @@ export async function runRealAppScenarioSuite(cfg) {
           return sem;
         },
       });
-    } catch (err) {
+    } catch {
       passed = false;
-      details.error = String(err?.message ?? err).slice(0, 260);
+      details.error = 'SCENARIO_EXECUTION_ERROR';
     }
     if (badRequests.length > 0) details.badRequests = badRequests;
 
@@ -1363,6 +1427,8 @@ export async function runRealAppScenarioSuite(cfg) {
       retries,
       durationMs,
       latencyMs: scLatTracker.summarize(),
+      failedLatencyMs: scFailedLatTracker.summarize(),
+      expectedRejectionLatencyMs: scRejectionLatTracker.summarize(),
       generatorEventLoopP99Ms: elP99Ms,
       details,
     };
@@ -1835,7 +1901,6 @@ export async function runRealAppScenarioSuite(cfg) {
             body: { p_sesi_id: cfg.sesiId, p_ruang_id: pr.ruangId },
             expectStatus: 200,
             metricRole: 'PENGAWAS',
-            cachePhase: 'cold',
           });
           if (!snap.ok) markFail();
           else {
@@ -1851,7 +1916,6 @@ export async function runRealAppScenarioSuite(cfg) {
             body: { p_sesi_id: cfg.sesiId, p_ruang_id: pr.ruangId },
             expectStatus: 200,
             metricRole: 'PENGAWAS',
-            cachePhase: 'warm',
           });
           if (!snap.ok) markFail();
         });
@@ -1905,7 +1969,6 @@ export async function runRealAppScenarioSuite(cfg) {
           body: { p_sesi_id: cfg.sesiId, p_physical_room_id: null, p_ruang_id: null, p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0 },
           expectStatus: 200,
           metricRole: 'ADMIN',
-          cachePhase: 'cold',
         });
         const routeCont = await http('GET', '/api/exam/continuity/status', { token: ad.token, headers: ad.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
         const rpcCont = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { token: ad.token, headers: ad.ipHdr, body: {}, expectStatus: 200, metricRole: 'ADMIN' });
@@ -1936,7 +1999,6 @@ export async function runRealAppScenarioSuite(cfg) {
           body: { p_sesi_id: cfg.sesiId, p_physical_room_id: null, p_ruang_id: null, p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0 },
           expectStatus: 200,
           metricRole: 'ADMIN',
-          cachePhase: 'warm',
         });
         if (!snap.ok) markFail();
       });
@@ -2192,7 +2254,6 @@ export async function runRealAppScenarioSuite(cfg) {
       let staffOps = 0;
       if (waveIndex % 10 === 1) {
         const staffRoundIdx = Math.floor((waveIndex - 1) / 10);
-        const waveCachePhase = staffRoundIdx === 0 ? 'cold' : 'warm';
         const validRooms = distinctRooms.length > 0 ? distinctRooms : [stuList[0]?.ruangId].filter(Boolean);
         const staffWork = [];
         if (adminTokens.length > 0) {
@@ -2204,7 +2265,6 @@ export async function runRealAppScenarioSuite(cfg) {
               body: { p_sesi_id: cfg.sesiId, p_physical_room_id: null, p_ruang_id: null, p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0 },
               expectStatus: 200,
               metricRole: 'ADMIN',
-              cachePhase: waveCachePhase,
             });
             const routeCont = await http('GET', '/api/exam/continuity/status', { token: ad.token, headers: ad.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
             const rpcCont = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { token: ad.token, headers: ad.ipHdr, body: {}, expectStatus: 200, metricRole: 'ADMIN' });
@@ -2229,7 +2289,6 @@ export async function runRealAppScenarioSuite(cfg) {
                 body: { p_sesi_id: cfg.sesiId, p_ruang_id: pr.ruangId },
                 expectStatus: 200,
                 metricRole: 'PENGAWAS',
-                cachePhase: waveCachePhase,
               });
               staffOps += 1;
               if (snap.ok) {
@@ -2673,15 +2732,18 @@ export function runRc10AdapterSelfTest() {
     { bucket: 'autosave', alsoSnapshot: false, cachePhase: null }
   );
   assert.deepEqual(
-    classifyObservedHttpLatency('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', { actorRole: 'PENGAWAS', cachePhase: 'cold' }),
+    classifyObservedHttpLatency('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', { actorRole: 'PENGAWAS', cacheOutcome: 'MISS' }),
     { bucket: 'proctorSnapshot', alsoSnapshot: true, cachePhase: 'cold' }
   );
   assert.deepEqual(
-    classifyObservedHttpLatency('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', { actorRole: 'ADMIN', cachePhase: 'warm' }),
+    classifyObservedHttpLatency('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', { actorRole: 'ADMIN', cacheOutcome: 'HIT' }),
     { bucket: 'adminMonitoring', alsoSnapshot: true, cachePhase: 'warm' }
   );
   assert.equal(classifyObservedHttpLatency('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', { actorRole: 'SISWA', isExpectedRejection: true }), null);
   assert.equal(classifyObservedHttpLatency('GET', '/api/admin/observability', { actorRole: 'ADMIN' }), null);
+  for (const cacheOutcome of [null, 'COALESCED', 'BYPASS', 'warm']) {
+    assert.equal(classifyObservedHttpLatency('POST', '/api/database/rpc/rpc_get_admin_monitoring_snapshot', { cacheOutcome }).cachePhase, null);
+  }
 
   const vAdmSlow = reduceSuiteVerdict({ profile: 'Ramp500', targetUsers: 500, smokeOnly: false, hostExecutionOccurred: true, metrics: { snapshotP95Ms: 40, proctorSnapshotP95Ms: 25, adminMonitoringP95Ms: 145 } });
   assert.equal(vAdmSlow.shouldStop, true);
@@ -2711,5 +2773,36 @@ const _isDirectCliAdapter = (() => {
 })();
 
 if (_isDirectCliAdapter && process.argv.includes('--self-test')) {
-  console.log(JSON.stringify(runRc10AdapterSelfTest(), null, 2));
+  const result = runRc10AdapterSelfTest();
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+  const server = createServer((request, response) => {
+    if (request.url === '/timeout') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write('{');
+    } else if (request.url === '/media') {
+      response.end(syntheticPngBytes());
+    } else {
+      response.writeHead(500, { 'Content-Type': 'application/json' });
+      response.end('{"error":"INTERNAL_SERVER_ERROR"}');
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const failure = await fetchRampResponse(origin + '/failure', {}, 2000, false);
+    assert.equal(failure.status, 500);
+    assert.equal(failure.json.error, 'INTERNAL_SERVER_ERROR');
+    assert.equal(failure.cacheOutcome, null);
+    const media = await fetchRampResponse(origin + '/media', {}, 2000, true);
+    assert.equal(media.bytes.subarray(0, 4).toString('hex'), '89504e47');
+    await assert.rejects(fetchRampResponse(origin + '/timeout', {}, 100, false), { name: 'TimeoutError' });
+  } finally {
+    server.closeAllConnections();
+    const closed = once(server, 'close');
+    server.close();
+    await closed;
+  }
+  console.log(JSON.stringify({ ...result, loopbackHttpDeadlineVerified: true }, null, 2));
 }
