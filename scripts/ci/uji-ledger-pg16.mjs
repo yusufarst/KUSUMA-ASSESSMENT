@@ -3,13 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
-  APPROVED_MIGRATION_MANIFEST, verifyDatabaseLedgerAgainstManifest,
+  APPROVED_MIGRATION_MANIFEST,
+  computeLedgerPrefixDigest,
+  verifyDatabaseLedgerAgainstManifest,
 } from '../../apps/server/src/db/migrationManifest.ts';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const prefix42 = 'ecfc1f800f065379f94892ce2a58bc50b74d08a1ce69fc69880ca73e606e7795';
 const step43Sha = '7325538da66a6939fd6e358f7baba81dfc32823d64702ca426184a38377263f0';
 const step44Sha = '21f2392a31aaf452af5ffb75c78e1b1e68431631b5f61513f7acb2f4ef72f89e';
+const step49Sha = '890c28e47197fd2dc181c32709f7f150cabbbcf73db9a980ffcedc4f58109556';
+const expectedStagingDigest49 = '74b8ecdba35a30903dbe542ed2ff2fb5486b3d3ac098990d7f0f403d6e796b86';
 const freshDb = 'mas_v4_sl2_test_ci_fresh';
 const upgradeDb = 'mas_v4_sl2_test_ci_upgrade';
 const roles = ['mas_migrator', 'mas_app_runtime'];
@@ -19,13 +23,15 @@ const attemptId = randomUUID();
 
 function verifiedEntries(root) {
   const manifest = APPROVED_MIGRATION_MANIFEST;
-  assert.equal(manifest.length, 48);
+  assert.equal(manifest.length, 49);
   const prefix = manifest.slice(0, 42).map(item => [
     item.seqNo, item.migrationName, item.sourceCategory, item.sha256, item.byteSize,
   ].join('|')).join('\n') + '\n';
   assert.equal(sha(prefix), prefix42);
   assert.equal(manifest[42].sha256, step43Sha);
   assert.equal(manifest[43].sha256, step44Sha);
+  assert.equal(manifest[48].sha256, step49Sha);
+  assert.equal(computeLedgerPrefixDigest(manifest), expectedStagingDigest49);
   return manifest.map((entry, index) => {
     assert.equal(entry.seqNo, index + 1);
     assert.equal(entry.executionRole, index ? 'mas_migrator' : 'postgres');
@@ -141,14 +147,16 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
   const manifest = migrations.map(({ entry }) => entry);
   milestones.push({
     test: 'hash input dan ledger historis',
-    count: 48,
+    count: 49,
     prefix42,
+    stagingDigest49: expectedStagingDigest49,
     migration43: manifest[42].sha256,
     migration44: manifest[43].sha256,
     migration45: manifest[44].sha256,
     migration46: manifest[45].sha256,
     migration47: manifest[46].sha256,
     migration48: manifest[47].sha256,
+    migration49: manifest[48].sha256,
   });
   const credentials = Object.fromEntries(roles.map(role => [role, randomBytes(24).toString('base64url')]));
 
@@ -166,7 +174,7 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
     return { bootstrap, migrator };
   }
 
-  const fresh = await database(freshDb, 48);
+  const fresh = await database(freshDb, 49);
   assert.equal((await record(fresh.bootstrap, "SELECT to_regclass('public.exam_maintenance_fence') IS NOT NULL AS available")).available, true);
   assert.equal((await record(fresh.bootstrap, "SELECT to_regprocedure('public.rpc_recover_media_maintenance_fence(uuid,text,boolean)') IS NOT NULL AS available")).available, true);
   assert.equal((await record(fresh.bootstrap, "SELECT to_regclass('public.exam_violation_incidents') IS NOT NULL AS available")).available, true);
@@ -177,7 +185,7 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
   assert.equal((await record(fresh.bootstrap, "SELECT to_regprocedure('public.rpc_staff_get_attempt_forensic_report(uuid)') IS NOT NULL AS available")).available, true);
   await disconnect(fresh.migrator);
   await disconnect(fresh.bootstrap);
-  milestones.push({ test: 'bootstrap database sintetis kosong', applied: 48 });
+  milestones.push({ test: 'bootstrap database sintetis kosong', applied: 49 });
 
   const { bootstrap, migrator } = await database(upgradeDb, 42);
   const admin = await seedUser(bootstrap, 'ADMIN');
@@ -231,7 +239,7 @@ export async function runLedgerAcceptance({ root, controller, connect, disconnec
     assert.deepEqual(await fixtureRows(), before);
   }
   await disconnect(migrator);
-  milestones.push({ test: 'upgrade 42→48 dengan rollback pada 43..48 dan preservasi record sintetis', reapplied: 6, historical: 42 });
+  milestones.push({ test: 'upgrade 42→49 dengan rollback pada 43..49 dan preservasi record sintetis', reapplied: manifest.length - 42, historical: 42 });
 
   const runtime = await connect(upgradeDb, 'mas_app_runtime', credentials.mas_app_runtime);
   await assert.rejects(runtime.query('SELECT id FROM auth.users'), { code: '42501' });

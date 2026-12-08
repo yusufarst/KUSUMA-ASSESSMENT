@@ -352,8 +352,8 @@ try {
       const w = computeSyntheticExamSessionWindow({ nowMs: Date.parse(ts.iso), workloadSec: durSec });
       const sid = `SYN-${prof}-${ts.label}`;
       await mig.query(
-        `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token_sesi, status, period_id)
-         VALUES ($1, $1, $2, $3::date, $4::time, $5::time, $6, 'SYN123', 'AKTIF', $7);`,
+        `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
+         VALUES ($1, $1, $2, $3::date, $4::time, $5::time, $6, 'SYN123', FALSE, 'AKTIF', $7);`,
         [sid, `${prof} ${ts.label}`, w.tanggal, w.jamMulai, w.jamSelesai, w.durasiMenit, periodId]
       );
       await mig.query('DELETE FROM public.exam_sessions WHERE sesi_id = $1;', [sid]);
@@ -364,8 +364,8 @@ try {
   // Negative check: confirm exam_sessions_check actually rejects jam_selesai < jam_mulai
   await assert.rejects(
     mig.query(
-      `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token_sesi, status, period_id)
-       VALUES ('SYN-BAD-CHK', 'SYN-BAD-CHK', 'Bad Window', '2026-12-08', '23:30:35', '02:32:35', 180, 'BAD123', 'AKTIF', $1);`,
+      `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
+       VALUES ('SYN-BAD-CHK', 'SYN-BAD-CHK', 'Bad Window', '2026-12-08', '23:30:35', '02:32:35', 180, 'BAD123', FALSE, 'AKTIF', $1);`,
       [periodId]
     ),
     (err) => err && (err.constraint === 'exam_sessions_check' || err.code === '23514')
@@ -431,8 +431,8 @@ try {
     [PKG]
   );
   await mig.query(
-    `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token_sesi, status, period_id)
-     VALUES ($1, $1, 'Sesi 12 Ruang RC11', $2::date, $3::time, $4::time, $5, $6, 'AKTIF', $7);`,
+    `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
+     VALUES ($1, $1, 'Sesi 12 Ruang RC11', $2::date, $3::time, $4::time, $5, $6, FALSE, 'AKTIF', $7);`,
     [SESI, liveWin.tanggal, liveWin.jamMulai, liveWin.jamSelesai, liveWin.durasiMenit, SESI_TOK, periodId]
   );
 
@@ -535,11 +535,12 @@ try {
   });
   assert.equal(startRes.statusCode, 200, startRes.body);
   const stuAttemptId = startRes.json().attempt_id;
+  const resetGeneration = startRes.json().reset_generation ?? 0;
   assert.ok(stuAttemptId);
 
   const saveRes = await rpc(tokStu1, 'rpc_save_answer_batch', {
     p_attempt_id: stuAttemptId,
-    p_reset_generation: 0,
+    p_reset_generation: resetGeneration,
     p_answers: [{ id_soal: 'RC11-Q1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' }],
   });
   assert.equal(saveRes.statusCode, 200, saveRes.body);
@@ -548,9 +549,9 @@ try {
   // Seed 5 synthetic violation logs for incident-history pagination test
   for (let i = 1; i <= 5; i++) {
     await mig.query(
-      `INSERT INTO public.violation_logs (id_pelanggaran, attempt_id, sesi_id, paket_id, id_siswa, ruang_id, jenis, tingkat, keterangan, tindakan, actor_role, period_id)
-       VALUES ($1, $2, $3, $4, 'RC11-S0001', 'RC11-R01', 'TAB_SWITCH', 'SEDANG', $5, 'PERINGATAN', 'SISWA', $6);`,
-      [`RC11-VL-${i}`, stuAttemptId, SESI, PKG, `Simulasi kejadian ${i}`, periodId]
+      `INSERT INTO public.violation_logs (id_pelanggaran, attempt_id, sesi_id, paket_id, id_siswa, nama, kelas, mapel, ruang_id, jenis, tingkat, keterangan, tindakan, actor_role)
+       VALUES ($1, $2, $3, $4, 'RC11-S0001', 'Peserta RC11 0001', 'X-1', 'Matematika', 'RC11-R01', 'TAB_SWITCH', 'SEDANG', $5, 'PERINGATAN', 'SISWA');`,
+      [`RC11-VL-${i}`, stuAttemptId, SESI, PKG, `Simulasi kejadian ${i}`]
     );
   }
 
@@ -617,7 +618,7 @@ try {
 
   const postSubmitSave = await rpc(tokStu1, 'rpc_save_answer_batch', {
     p_attempt_id: stuAttemptId,
-    p_reset_generation: 0,
+    p_reset_generation: resetGeneration,
     p_answers: [{ id_soal: 'RC11-Q1', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 2, source: 'CLIENT_AUTOSAVE' }],
   });
   assert.equal(postSubmitSave.statusCode, 200);
