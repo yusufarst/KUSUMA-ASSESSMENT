@@ -2,12 +2,56 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
 import { compileFunction } from 'node:vm';
 import {
   computeSyntheticExamSessionWindow,
   resolveProfileStageCounts,
   resolveSyntheticRoomTopology,
 } from './sl10-rc11-r1-session-core.mjs';
+
+export const loopbackHost = '127.0.0.1';
+
+export function applicationTestEnv({ port, password, mediaRoot }) {
+  return {
+    NODE_ENV: 'test',
+    MAS_SERVER_HOST: loopbackHost,
+    MAS_SERVER_PORT: '3111',
+    MAS_PUBLIC_ORIGIN: 'http://127.0.0.1:3111',
+    MAS_DB_HOST: loopbackHost,
+    MAS_DB_PORT: String(port),
+    MAS_DB_NAME: 'mas_v4_sl2_test_rc11_main',
+    MAS_DB_RUNTIME_USER: 'mas_app_runtime',
+    MAS_DB_RUNTIME_PASSWORD: password,
+    MAS_DB_POOL_MAX: '8',
+    MAS_TRUST_PROXY_HOPS: '1',
+    MAS_MEDIA_ROOT: mediaRoot,
+    MAS_MEDIA_DELIVERY: 'node-stream',
+  };
+}
+
+export function safeEnvDiagnostic(message, env) {
+  // Return field names and a fixed reason. Validator text can contain raw values.
+  const fields = Object.keys(env).filter((field) => new RegExp(`\\b${field}\\b`).test(message));
+  if (message.includes('port PostgreSQL 16 terisolasi') && !fields.includes('MAS_DB_PORT')) {
+    fields.push('MAS_DB_PORT');
+  }
+  if (message.includes('hanya mengizinkan database terisolasi') && !fields.includes('MAS_DB_NAME')) {
+    fields.push('MAS_DB_NAME');
+  }
+  return { reason: 'test-environment-rejected', fields };
+}
+
+export async function assertLoopbackPortAvailable(port) {
+  // Probe with a real bind, without connecting to or identifying the occupant.
+  const socket = createServer();
+  await new Promise((resolve, reject) => {
+    socket.once('error', reject);
+    socket.listen({ host: loopbackHost, port, exclusive: true }, () => {
+      socket.close((err) => err ? reject(err) : resolve());
+    });
+  });
+}
 
 // Approved workload and room matrix. Keep these expectations independent of the runner.
 export const profileCases = [
@@ -95,7 +139,7 @@ return { SESI, TOK, PKG_MAIN, PKG_FORBID, runPassword, tag };
   );
 }
 
-export async function seedVerifiedProfile({ db, authDb, databaseName, test, nowMs, hashPasswordArgon2id, seed }) {
+export async function seedVerifiedProfile({ db, authDb, databaseName, port, test, nowMs, hashPasswordArgon2id, seed }) {
   const { profile, counts, roomCount, capacityPerRoom, workloadSec } = test;
   assert.match(databaseName, /^mas_v4_sl2_test_rc11_(?:main|seed_\d+)$/);
   const identity = (await db.query(`
@@ -106,8 +150,8 @@ export async function seedVerifiedProfile({ db, authDb, databaseName, test, nowM
     FROM mas_meta.environment_identity WHERE singleton_id = 1
   `)).rows[0];
   assert.deepEqual(identity, {
-    database_name: databaseName, database_role: 'mas_migrator', address: '127.0.0.1',
-    port: 55438, major: 16, environment_class: 'MAS_V4_SL2_DISPOSABLE_TEST', allow_synthetic_fixtures: true,
+    database_name: databaseName, database_role: 'mas_migrator', address: loopbackHost,
+    port, major: 16, environment_class: 'MAS_V4_SL2_DISPOSABLE_TEST', allow_synthetic_fixtures: true,
   }, 'RC11 seeder target must be the isolated CI cluster');
 
   const baselineActors = (await db.query('SELECT count(*)::int AS count FROM auth.users')).rows[0].count;

@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildApp } from '../../apps/server/dist/app.js';
 import { hashPasswordArgon2id } from '../../apps/server/dist/auth/password.js';
-import { validateEnv } from '../../apps/server/dist/config/env.js';
+import { EnvValidationError, ISOLATED_SL2_DB_PORT, validateEnv } from '../../apps/server/dist/config/env.js';
 import {
   APPROVED_MIGRATION_MANIFEST,
   PRODUCTION_MIGRATION_MANIFEST,
@@ -46,7 +46,8 @@ import { LocalMediaStore } from '../../apps/server/dist/media/localStore.js';
 import { MonitoringProjectionCache } from '../../apps/server/dist/monitoring/projectionCache.js';
 import { RC11_RELEASE_PIN } from './sl10-rc11-r1-session-core.mjs';
 import {
-  crashTime, loadRunnerSeeder, midnight, profileCases, seedVerifiedProfile, verifyCacheRace, verifyProfileWindows,
+  applicationTestEnv, assertLoopbackPortAvailable, crashTime, loadRunnerSeeder, loopbackHost, midnight,
+  profileCases, safeEnvDiagnostic, seedVerifiedProfile, verifyCacheRace, verifyProfileWindows,
 } from './uji-sl11-rc11-fixtures.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -107,7 +108,7 @@ const mediaRoot = path.join(runDir, 'media');
 const passFile = path.join(runDir, 'initpw.tmp');
 const pgLog = path.join(runDir, 'postgres-staging.log');
 const pgLogProd = path.join(runDir, 'postgres-prod.log');
-const port = 55438;
+const port = ISOLATED_SL2_DB_PORT;
 const portProd = 55439;
 const pgPassword = randomBytes(24).toString('base64url');
 const rolePasswords = {
@@ -115,13 +116,14 @@ const rolePasswords = {
   mas_app_runtime: randomBytes(24).toString('base64url'),
   mas_maintenance: randomBytes(24).toString('base64url'),
 };
+const appEnv = applicationTestEnv({ port, password: rolePasswords.mas_app_runtime, mediaRoot });
 
 const cmd = (exe, args) => execFileAsync(exe, args, { cwd: root, env: cleanEnv, windowsHide: true, timeout: 60_000 });
 const openClients = new Set();
 
 async function connectDb(targetPort, database = 'postgres', user = 'postgres', pw = pgPassword) {
   const c = new Client({
-    host: '127.0.0.1',
+    host: loopbackHost,
     port: targetPort,
     database,
     user,
@@ -219,6 +221,8 @@ let app = null;
 function recordFailure(phase, err) {
   // SQL errors can carry synthetic credentials in their detail fields. Record metadata only.
   const failure = { phase, type: err.name, code: err.code ?? null, constraint: err.constraint ?? null };
+  if (err instanceof EnvValidationError) Object.assign(failure, safeEnvDiagnostic(err.message, appEnv));
+  if (err.address === loopbackHost && [port, portProd].includes(err.port)) failure.port = err.port;
   if (err.code === 'ERR_ASSERTION') {
     // Only the explicit assertion label, never serialized actual/expected rows.
     failure.assertion = err.message.split('\n', 1)[0].slice(0, 180);
@@ -239,32 +243,17 @@ async function phase(name, run) {
 async function verifySeedInDatabase(db, databaseName, test, nowMs, seed) {
   const authDb = await connectDb(port, databaseName, 'mas_app_runtime', rolePasswords.mas_app_runtime);
   try {
-    return await seedVerifiedProfile({ db, authDb, databaseName, test, nowMs, hashPasswordArgon2id, seed });
+    return await seedVerifiedProfile({ db, authDb, databaseName, port, test, nowMs, hashPasswordArgon2id, seed });
   } finally {
     await closeDb(authDb);
   }
 }
 
-async function verifyLiveApplication({ mainDbName, mig, mediaRoot, fixture }) {
+async function verifyLiveApplication({ serverConfig, mig, fixture }) {
   const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 } = fixture;
   const studentId = `${tag}-STU-0001`;
-  const serverConfig = validateEnv({
-    NODE_ENV: 'test',
-    MAS_SERVER_HOST: '127.0.0.1',
-    MAS_SERVER_PORT: '3111',
-    MAS_PUBLIC_ORIGIN: 'http://127.0.0.1:3111',
-    MAS_DB_HOST: '127.0.0.1',
-    MAS_DB_PORT: String(port),
-    MAS_DB_NAME: mainDbName,
-    MAS_DB_RUNTIME_USER: 'mas_app_runtime',
-    MAS_DB_RUNTIME_PASSWORD: rolePasswords.mas_app_runtime,
-    MAS_DB_POOL_MAX: '8',
-    MAS_TRUST_PROXY_HOPS: '1',
-    MAS_MEDIA_ROOT: mediaRoot,
-    MAS_MEDIA_DELIVERY: 'node-stream',
-  });
   runtimePool = createRuntimePool(serverConfig.db);
-  const mediaStore = new LocalMediaStore({ rootDir: mediaRoot });
+  const mediaStore = new LocalMediaStore({ rootDir: serverConfig.media.rootDir });
   await mediaStore.init();
   app = buildApp({ config: serverConfig, pool: runtimePool, mediaStore, logger: false,
     realtime: { notifications: false } });
@@ -435,7 +424,26 @@ async function verifyLiveApplication({ mainDbName, mig, mediaRoot, fixture }) {
 }
 
 
+let setupPhase = 'fastify-config-preflight';
 try {
+  const serverConfig = validateEnv(appEnv);
+  const { database: mainDbName } = serverConfig.db;
+  evidence.checks.fastifyConfiguration = {
+    status: 'PASS',
+    nodeEnv: serverConfig.nodeEnv,
+    dbHost: serverConfig.db.host,
+    dbPort: serverConfig.db.port,
+    database: mainDbName,
+    runtimeRole: serverConfig.db.user,
+    mediaDelivery: serverConfig.media.delivery,
+    trustProxyHops: serverConfig.server.trustProxyHops,
+  };
+
+  setupPhase = 'staging-port-preflight';
+  await assertLoopbackPortAvailable(port);
+  evidence.checks.stagingPortPreflight = { status: 'PASS', port };
+
+  setupPhase = 'required-setup';
   fs.mkdirSync(runDir, { recursive: true });
   cleanEnv.TEMP = runDir;
   cleanEnv.TMP = runDir;
@@ -453,10 +461,13 @@ try {
   };
 
   await initCluster(dataDir);
+  setupPhase = 'staging-port-before-start';
+  await assertLoopbackPortAvailable(port);
+  setupPhase = 'required-setup';
   startIssuedStg = true;
   await cmd(pgExe('pg_ctl'), [
     'start', '-D', dataDir, '-l', pgLog, '-w', '-t', '25',
-    '-o', `-h 127.0.0.1 -p ${port} -c unix_socket_directories='' -c max_connections=40 -c shared_buffers=32MB`,
+    '-o', `-h ${loopbackHost} -p ${port} -c unix_socket_directories='' -c max_connections=40 -c shared_buffers=32MB`,
   ]);
 
   const probe = await connectDb(port, 'postgres', 'postgres', pgPassword);
@@ -475,7 +486,6 @@ try {
   assert.equal(computeLedgerPrefixDigest(APPROVED_MIGRATION_MANIFEST), expectedStg49);
   assert.equal(computeLedgerPrefixDigest(PRODUCTION_MIGRATION_MANIFEST), expectedProd49);
 
-  const mainDbName = 'mas_v4_sl2_test_rc11_main';
   const mainCtx = await bootstrapDatabase(port, mainDbName, APPROVED_MIGRATION_MANIFEST, 49);
   await closeDb(mainCtx.boot);
 
@@ -514,12 +524,19 @@ try {
   }
 
   // Isolated production-manifest bootstrap (16/mas_v4_prod)
+  setupPhase = 'production-manifest-port-preflight';
+  await assertLoopbackPortAvailable(portProd);
+  evidence.checks.productionManifestPortPreflight = { status: 'PASS', port: portProd };
+  setupPhase = 'required-setup';
   await initCluster(dataDirProd);
   fs.appendFileSync(path.join(dataDirProd, 'postgresql.conf'), "\ncluster_name = '16/mas_v4_prod'\n", 'utf8');
+  setupPhase = 'production-manifest-port-before-start';
+  await assertLoopbackPortAvailable(portProd);
+  setupPhase = 'required-setup';
   startIssuedProd = true;
   await cmd(pgExe('pg_ctl'), [
     'start', '-D', dataDirProd, '-l', pgLogProd, '-w', '-t', '25',
-    '-o', `-h 127.0.0.1 -p ${portProd} -c unix_socket_directories='' -c max_connections=15 -c shared_buffers=24MB`,
+    '-o', `-h ${loopbackHost} -p ${portProd} -c unix_socket_directories='' -c max_connections=15 -c shared_buffers=24MB`,
   ]);
   const prodCtx = await bootstrapDatabase(portProd, 'mas_v4_prod', PRODUCTION_MIGRATION_MANIFEST, 49);
   const prodIdent = (await prodCtx.boot.query(
@@ -668,7 +685,7 @@ try {
     if (explain) evidence.explainPlans = explain;
 
     const monitoring = await phase('fastify-monitoring-rbac-and-integrity', () => verifyLiveApplication({
-      mainDbName, mig, mediaRoot, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 },
+      serverConfig, mig, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 },
     }));
     evidence.checks.monitoringRbacCacheAndStudentIntegrity = monitoring ?? { status: 'FAIL' };
   } else {
@@ -679,7 +696,7 @@ try {
   evidence.checks.cacheSingleFlightAndRace = { status: race ? 'PASS' : 'FAIL' };
   evidence.passed = evidence.failures.length === 0;
 } catch (err) {
-  recordFailure('required-setup', err);
+  recordFailure(setupPhase, err);
 } finally {
   if (app) await phase('close-fastify', () => app.close());
   if (runtimePool) await phase('close-runtime-pool', () => runtimePool.end());
