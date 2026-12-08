@@ -44,7 +44,7 @@ const DEFAULT_BUDGETS: Readonly<Record<ApiCostClass, ClassBudgetConfig>> = Objec
   SUBMIT_RECOVERY: { actorMaxPerWindow: 30, windowMs: 60_000, ipMaxPerWindow: 2_000, maxInFlight: 100, reservedCriticalSlots: 30 },
   INTEGRITY_EVENT: { actorMaxPerWindow: 60, windowMs: 60_000, ipMaxPerWindow: 3_000, maxInFlight: 90 },
   READ_CHEAP: { actorMaxPerWindow: 180, windowMs: 60_000, ipMaxPerWindow: 6_000, maxInFlight: 180 },
-  SNAPSHOT_EXPORT: { actorMaxPerWindow: 40, windowMs: 60_000, ipMaxPerWindow: 1_500, maxInFlight: 48, reservedCriticalSlots: 8 },
+  SNAPSHOT_EXPORT: { actorMaxPerWindow: 60, windowMs: 60_000, ipMaxPerWindow: 2_000, maxInFlight: 14, reservedCriticalSlots: 4 },
   MEDIA_STREAM: { actorMaxPerWindow: 120, windowMs: 60_000, ipMaxPerWindow: 5_000, maxInFlight: 96 },
   SSE_OPEN: { actorMaxPerWindow: 16, windowMs: 60_000, ipMaxPerWindow: 1_200, maxInFlight: 64, reservedCriticalSlots: 8 },
   UNKNOWN_RPC: { actorMaxPerWindow: 12, windowMs: 60_000, ipMaxPerWindow: 120, maxInFlight: 16 },
@@ -84,7 +84,14 @@ export function classifyApiRequest(method: string, url: string): ApiCostClass {
     if (fnName === 'rpc_resolve_student_session_token' || fnName === 'rpc_start_official_exam') {
       return 'ENTRY_TOKEN';
     }
-    if (fnName.includes('snapshot') || fnName.includes('analysis') || fnName.includes('audit') || fnName.includes('results')) {
+    if (
+      fnName.includes('snapshot') ||
+      fnName.includes('monitoring') ||
+      fnName.includes('violation_history') ||
+      fnName.includes('analysis') ||
+      fnName.includes('audit') ||
+      fnName.includes('results')
+    ) {
       return Object.prototype.hasOwnProperty.call(RPC_REGISTRY, fnName) ? 'SNAPSHOT_EXPORT' : 'UNKNOWN_RPC';
     }
     if (Object.prototype.hasOwnProperty.call(RPC_REGISTRY, fnName)) return 'READ_CHEAP';

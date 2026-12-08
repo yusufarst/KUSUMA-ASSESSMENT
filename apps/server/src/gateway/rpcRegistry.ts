@@ -613,6 +613,58 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
     resolveAcxPolicy: readOnlyPolicy('RPC_GET_PROCTOR_ROOM_SNAPSHOT'),
   },
 
+  rpc_get_admin_monitoring_snapshot: {
+    rpcName: 'rpc_get_admin_monitoring_snapshot',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 8_000,
+    paramsOrder: [
+      optParam('p_sesi_id', 'text', null),
+      optParam('p_physical_room_id', 'text', null),
+      optParam('p_ruang_id', 'text', null),
+      optParam('p_status_filter', 'text', 'ALL'),
+      optParam('p_search', 'text', null),
+      optParam('p_limit', 'int', 100),
+      optParam('p_offset', 'int', 0),
+    ],
+    paramsSchema: z
+      .object({
+        p_sesi_id: optNullableText(128),
+        p_physical_room_id: optNullableText(128),
+        p_ruang_id: optNullableText(128),
+        p_status_filter: optNullableText(64),
+        p_search: optNullableText(128),
+        p_limit: optNullableInt(1, 250),
+        p_offset: optNullableInt(0, 100_000),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_GET_ADMIN_MONITORING_SNAPSHOT'),
+  },
+
+  rpc_get_attempt_violation_history: {
+    rpcName: 'rpc_get_attempt_violation_history',
+    allowedRoles: ADMIN_PENGAWAS,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 6_000,
+    paramsOrder: [
+      reqParam('p_attempt_id', 'uuid'),
+      optParam('p_limit', 'int', 50),
+      optParam('p_offset', 'int', 0),
+    ],
+    paramsSchema: z
+      .object({
+        p_attempt_id: UUID_STRING,
+        p_limit: optNullableInt(1, 200),
+        p_offset: optNullableInt(0, 100_000),
+      })
+      .strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_GET_ATTEMPT_VIOLATION_HISTORY'),
+  },
+
   rpc_authorize_exam_recovery_grant: {
     rpcName: 'rpc_authorize_exam_recovery_grant',
     allowedRoles: ADMIN_PENGAWAS,
@@ -2909,6 +2961,11 @@ export const DENIED_RPCS: Readonly<Record<string, DeniedRpcEntry>> = Object.free
     rpcName: 'resolve_room_scope_key',
     category: 'INTERNAL_ONLY',
     reason: 'Helper pemetaan ruang fisik internal SQL (L41P), bukan RPC klien.',
+  },
+  rpc_verify_monitoring_scope: {
+    rpcName: 'rpc_verify_monitoring_scope',
+    category: 'INTERNAL_ONLY',
+    reason: 'Verifikator otorisasi ruang pra-cache internal gateway (RC11), bukan RPC klien langsung.',
   },
   rpc_get_media_maintenance_fence_status: {
     rpcName: 'rpc_get_media_maintenance_fence_status',

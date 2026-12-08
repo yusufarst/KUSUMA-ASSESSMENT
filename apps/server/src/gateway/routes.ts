@@ -20,6 +20,10 @@ import {
 import { GatewayError, mapPgErrorToGatewayReply, throwIfExamPayloadRejected } from './errors.js';
 import { invalidateAnnouncementsCache } from '../ops/announcementRoutes.js';
 import {
+  buildCanonicalParamsHash,
+  type MonitoringProjectionCache,
+} from '../monitoring/projectionCache.js';
+import {
   assertWriteRowsValid,
   coerceWriteValue,
   parseRestQueryParams,
@@ -41,7 +45,40 @@ export interface GatewayRoutesDeps {
   readonly config: ServerConfig;
   readonly pool: AuthDbPool;
   readonly authService: AuthService;
+  readonly monitoringCache?: MonitoringProjectionCache;
 }
+
+const MONITORING_CACHEABLE_RPCS = new Set([
+  'rpc_get_proctor_room_snapshot',
+  'rpc_get_admin_monitoring_snapshot',
+]);
+
+const MONITORING_INVALIDATING_RPCS = new Set([
+  'rpc_start_official_exam',
+  'rpc_submit_exam_attempt',
+  'rpc_report_violation_pending',
+  'rpc_release_violation_grace',
+  'rpc_finalize_violation_grace',
+  'rpc_record_exam_integrity_event',
+  'rpc_issue_proctor_unlock_token',
+  'rpc_redeem_proctor_token',
+  'rpc_sl6_redeem_exam_unlock_qr',
+  'rpc_proctor_stop_attempt',
+  'rpc_proctor_reset_attempt',
+  'rpc_authorize_exam_recovery_grant',
+  'rpc_reopen_student_attempt',
+]);
+
+const MONITORING_INVALIDATING_TABLES = new Set([
+  'exam_sessions',
+  'rooms',
+  'physical_rooms',
+  'exam_participants',
+  'proctor_session_assignments',
+  'exam_attempts',
+  'violation_states',
+  'violation_logs',
+]);
 
 const STAFF_ROLE_SET = new Set<ApprovedAppRole>(['ADMIN', 'GURU', 'PENGAWAS']);
 // FD-PERF-04: Audited against `REST_TABLE_REGISTRY`: only tables allowing `DELETE` remain reachable here
@@ -200,7 +237,7 @@ async function authenticateOfficialGateway(
 }
 
 export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesDeps): void {
-  const { config, pool, authService } = deps;
+  const { config, pool, authService, monitoringCache } = deps;
 
   // ==========================================================================
   // 1. Static Allowlisted RPC Gateway (`POST /api/database/rpc/:fnName`)
@@ -285,30 +322,144 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
           ? { ...claimOnly.claimContext, lockForMutation: true }
           : claimOnly.claimContext;
 
-        payload = await withVerifiedSessionDbContext<unknown>(
-          pool,
-          claimCtx,
-          async (tx) => {
-            const res = await tx.query<Record<string, unknown>>(sql, values);
-            const out =
-              spec.returnMode === 'rows'
-                ? res.rows
-                : (res.rows[0]?.result ?? null);
-            if (
-              spec.rpcName === 'rpc_record_exam_integrity_event' ||
-              spec.rpcName === 'rpc_reconcile_supervised_answers' ||
-              spec.rpcName === 'rpc_authorize_exam_recovery_grant'
-            ) {
-              throwIfExamPayloadRejected(out, 'Permintaan integritas/rekonsiliasi ujian ditolak oleh server.');
+        const isMonitoringCacheable =
+          Boolean(monitoringCache) &&
+          MONITORING_CACHEABLE_RPCS.has(spec.rpcName) &&
+          !spec.isMutation;
+
+        if (isMonitoringCacheable && monitoringCache) {
+          const role = claimOnly.claims.app_role;
+          const sesiParam =
+            typeof parsedFast.data.p_sesi_id === 'string' && parsedFast.data.p_sesi_id.trim()
+              ? parsedFast.data.p_sesi_id.trim()
+              : 'ALL';
+          const ruangParam =
+            typeof parsedFast.data.p_ruang_id === 'string' && parsedFast.data.p_ruang_id.trim()
+              ? parsedFast.data.p_ruang_id.trim()
+              : null;
+          const paramsHash = buildCanonicalParamsHash(parsedFast.data);
+          const cacheTags =
+            spec.rpcName === 'rpc_get_proctor_room_snapshot' && sesiParam !== 'ALL' && ruangParam
+              ? [`session:${sesiParam}`, `room:${sesiParam}:${ruangParam}`, 'admin:all']
+              : sesiParam !== 'ALL'
+                ? [`session:${sesiParam}`, 'admin:all']
+                : ['admin:all'];
+
+          const abortCtrl = new AbortController();
+          const onClose = () => abortCtrl.abort();
+          request.raw.once('close', onClose);
+          let scopeVerified = false;
+          let canonicalScopeKey = `${role}:${sesiParam}:${ruangParam ?? 'ALL'}`;
+          try {
+            try {
+              const scopeRes = await withVerifiedSessionDbContext<unknown>(
+                pool,
+                claimCtx,
+                async (tx) => {
+                  const res = await tx.query<{ result: unknown }>(
+                    `SELECT public.rpc_verify_monitoring_scope($1::text, $2::text) AS result;`,
+                    [
+                      sesiParam === 'ALL' ? null : sesiParam,
+                      spec.rpcName === 'rpc_get_proctor_room_snapshot' ? ruangParam : null,
+                    ]
+                  );
+                  return res.rows[0]?.result ?? null;
+                },
+                {
+                  requiredRoles: spec.allowedRoles,
+                  allowMustChangePassword: spec.allowMustChangePassword,
+                  statementTimeoutMs: 4_000,
+                }
+              );
+              if (isPlainObject(scopeRes) && scopeRes.authorized === true) {
+                scopeVerified = true;
+                if (typeof scopeRes.scope_key === 'string' && scopeRes.scope_key.trim()) {
+                  canonicalScopeKey = scopeRes.scope_key.trim();
+                }
+              }
+            } catch (scopeErr) {
+              const pgCode =
+                scopeErr && typeof scopeErr === 'object'
+                  ? String((scopeErr as { code?: unknown }).code ?? '')
+                  : '';
+              // 42883 = undefined_function (pre-0029 schema or minimal unit-test mock): fall back to direct uncached RPC
+              if (pgCode !== '42883') {
+                throw scopeErr;
+              }
             }
-            return out;
-          },
-          {
-            requiredRoles: spec.allowedRoles,
-            allowMustChangePassword: spec.allowMustChangePassword,
-            statementTimeoutMs: spec.statementTimeoutMs,
+
+            const scopedCacheKey = `${claimOnly.claims.env}:${canonicalScopeKey}:${spec.rpcName}:${paramsHash}`;
+            if (scopeVerified) {
+              const cachedRes = await monitoringCache.getOrCompute<unknown>({
+                key: scopedCacheKey,
+                tags: cacheTags,
+                signal: abortCtrl.signal,
+                compute: async () =>
+                  withVerifiedSessionDbContext<unknown>(
+                    pool,
+                    claimCtx,
+                    async (tx) => {
+                      const res = await tx.query<Record<string, unknown>>(sql, values);
+                      return spec.returnMode === 'rows'
+                        ? res.rows
+                        : (res.rows[0]?.result ?? null);
+                    },
+                    {
+                      requiredRoles: spec.allowedRoles,
+                      allowMustChangePassword: spec.allowMustChangePassword,
+                      statementTimeoutMs: spec.statementTimeoutMs,
+                    }
+                  ),
+              });
+              reply.header('X-Mas-Monitoring-Cache', cachedRes.outcome);
+              payload = cachedRes.value;
+            } else {
+              reply.header('X-Mas-Monitoring-Cache', 'BYPASS');
+              payload = await withVerifiedSessionDbContext<unknown>(
+                pool,
+                claimCtx,
+                async (tx) => {
+                  const res = await tx.query<Record<string, unknown>>(sql, values);
+                  return spec.returnMode === 'rows'
+                    ? res.rows
+                    : (res.rows[0]?.result ?? null);
+                },
+                {
+                  requiredRoles: spec.allowedRoles,
+                  allowMustChangePassword: spec.allowMustChangePassword,
+                  statementTimeoutMs: spec.statementTimeoutMs,
+                }
+              );
+            }
+          } finally {
+            request.raw.off('close', onClose);
           }
-        );
+        } else {
+          payload = await withVerifiedSessionDbContext<unknown>(
+            pool,
+            claimCtx,
+            async (tx) => {
+              const res = await tx.query<Record<string, unknown>>(sql, values);
+              const out =
+                spec.returnMode === 'rows'
+                  ? res.rows
+                  : (res.rows[0]?.result ?? null);
+              if (
+                spec.rpcName === 'rpc_record_exam_integrity_event' ||
+                spec.rpcName === 'rpc_reconcile_supervised_answers' ||
+                spec.rpcName === 'rpc_authorize_exam_recovery_grant'
+              ) {
+                throwIfExamPayloadRejected(out, 'Permintaan integritas/rekonsiliasi ujian ditolak oleh server.');
+              }
+              return out;
+            },
+            {
+              requiredRoles: spec.allowedRoles,
+              allowMustChangePassword: spec.allowMustChangePassword,
+              statementTimeoutMs: spec.statementTimeoutMs,
+            }
+          );
+        }
       } else {
         const authCtx = await authenticateOfficialGateway(request, authService, config);
 
@@ -533,6 +684,9 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
 
       if (spec.rpcName === 'rpc_admin_upsert_announcement' || spec.rpcName === 'rpc_admin_set_announcement_status') {
         invalidateAnnouncementsCache();
+      }
+      if (monitoringCache && MONITORING_INVALIDATING_RPCS.has(spec.rpcName)) {
+        monitoringCache.invalidateAll();
       }
 
       return reply.code(200).send(payload);
@@ -882,6 +1036,9 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
           );
         }
 
+        if (monitoringCache && MONITORING_INVALIDATING_TABLES.has(spec.tableName)) {
+          monitoringCache.invalidateAll();
+        }
         if (parsed.prefer.returnMinimal) {
           return reply.code(201).send([]);
         }
@@ -1047,6 +1204,9 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
         if (spec.tableName === 'school_settings') {
           invalidateAnnouncementsCache();
         }
+        if (monitoringCache && MONITORING_INVALIDATING_TABLES.has(spec.tableName)) {
+          monitoringCache.invalidateAll();
+        }
         if (parsed.prefer.returnMinimal) {
           return reply.code(200).send([]);
         }
@@ -1115,6 +1275,9 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
         );
       }
 
+      if (monitoringCache && MONITORING_INVALIDATING_TABLES.has(spec.tableName)) {
+        monitoringCache.invalidateAll();
+      }
       if (parsed.prefer.returnMinimal) {
         return reply.code(200).send([]);
       }

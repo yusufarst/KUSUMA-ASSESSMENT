@@ -230,15 +230,15 @@ try {
   //            0017 Zero-Recursion & _sl10_* Privilege/search_path Audit
   // ==========================================================================
   currentPhase = 'R01';
-  assert.equal(APPROVED_MIGRATION_MANIFEST.length, 48);
-  assert.equal(PRODUCTION_MIGRATION_MANIFEST.length, 48);
+  assert.equal(APPROVED_MIGRATION_MANIFEST.length, 49);
+  assert.equal(PRODUCTION_MIGRATION_MANIFEST.length, 49);
 
   const prefix44Actual = computeLedgerPrefixDigest(APPROVED_MIGRATION_MANIFEST, 44, 'SQL_STRING_AGG');
   const prefix44Expected = '7d2963d418a7c603ae3a067da0a4d6298058ffd3a95522a4037cbeb12c56e426';
   assert.equal(prefix44Actual, prefix44Expected);
 
   const mainDbName = 'mas_v4_sl2_test_rc8_main';
-  const mainCtx = await bootstrapDatabase(port, mainDbName, APPROVED_MIGRATION_MANIFEST, 48);
+  const mainCtx = await bootstrapDatabase(port, mainDbName, APPROVED_MIGRATION_MANIFEST, 49);
 
   // Catalog audit: 0017 helper + _sl10_* functions + internal trigger revocation
   const helperAudit = await mainCtx.boot.query(`
@@ -288,7 +288,7 @@ try {
       INSERT INTO public.exam_answers (attempt_id, id_soal, answer_json, legacy_answer, revision)
       VALUES ('${seedAttId}', 'SOAL-UPG-1', '{"selected":"A"}', 'A', 4);
     `);
-    const fullItems = loadManifestFiles(APPROVED_MIGRATION_MANIFEST, 48);
+    const fullItems = loadManifestFiles(APPROVED_MIGRATION_MANIFEST, 49);
     for (const item of fullItems.slice(startStep)) {
       await applyMigrationStep(upg.migrator, item);
     }
@@ -296,7 +296,7 @@ try {
       requireComplete: true,
       manifest: APPROVED_MIGRATION_MANIFEST,
     });
-    assert.equal(ver.appliedCount, 48);
+    assert.equal(ver.appliedCount, 49);
     const preserved = (await upg.boot.query('SELECT legacy_answer, revision, change_count FROM public.exam_answers WHERE attempt_id = $1;', [seedAttId])).rows[0];
     assert.equal(preserved.legacy_answer, 'A');
     assert.equal(preserved.revision, 4);
@@ -321,7 +321,7 @@ try {
     '-o',
     `-h 127.0.0.1 -p ${portProd} -c unix_socket_directories='' -c max_connections=15 -c shared_buffers=24MB`,
   ]);
-  const prodCtx = await bootstrapDatabase(portProd, 'mas_v4_prod', PRODUCTION_MIGRATION_MANIFEST, 48);
+  const prodCtx = await bootstrapDatabase(portProd, 'mas_v4_prod', PRODUCTION_MIGRATION_MANIFEST, 49);
   const prodIdent = (await prodCtx.boot.query('SELECT environment_class, database_name, allow_synthetic_fixtures FROM mas_meta.environment_identity WHERE singleton_id = 1;')).rows[0];
   assert.equal(prodIdent.environment_class, 'MAS_V4_PRODUCTION');
   assert.equal(prodIdent.database_name, 'mas_v4_prod');
@@ -1220,7 +1220,7 @@ try {
       revision,
       postgresVersion: pgVersionOut,
       node: process.version,
-      ledgerSteps: 48,
+      ledgerSteps: 49,
       suitesPassed: results.filter((r) => r.status === 'PASS').length,
       totalSuites: 6,
       results,

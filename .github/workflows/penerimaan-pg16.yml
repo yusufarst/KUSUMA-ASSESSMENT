@@ -45,6 +45,8 @@ jobs:
         run: node scripts/ci/uji-integrasi-pg16-lengkap.mjs
       - name: Verifikasi SL10-RC8 L48P dual-bootstrap, 0025-0028 integritas, penyingkapan, pengacakan & analitik (PG16)
         run: node scripts/ci/uji-sl10-rc8-pg16.mjs
+      - name: Verifikasi SL11-RC11 L49P migrasi 0029, unified monitoring cache/RBAC, EXPLAIN ANALYZE & midnight exam_sessions_check (PG16)
+        run: node scripts/ci/uji-sl11-rc11-pg16.mjs
       - name: Simpan hasil yang disanitasi
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -67,5 +69,13 @@ jobs:
         with:
           name: hasil-sl10-rc8-pg16-${{ github.sha }}
           path: bukti-sl10-rc8-pg16.json
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Simpan hasil SL11-RC11 PG16
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hasil-sl11-rc11-pg16-${{ github.sha }}
+          path: bukti-sl11-rc11-pg16.json
           if-no-files-found: warn
           retention-days: 3

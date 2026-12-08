@@ -9,6 +9,7 @@ import { withVerifiedSessionDbContext } from '../auth/internalAuthDb.js';
 import type { LocalMediaStore } from '../media/localStore.js';
 import { summarizeMediaJournal } from '../media/reconcile.js';
 import type { RealtimeHub } from '../realtime/hub.js';
+import type { MonitoringProjectionCache } from '../monitoring/projectionCache.js';
 import {
   assertOfficialEnvironmentRequest,
   authenticateGatewayCaller,
@@ -251,6 +252,7 @@ export interface OpsHealthRoutesDeps {
   readonly authService: AuthService;
   readonly mediaStore: LocalMediaStore | null;
   readonly realtimeHub: RealtimeHub;
+  readonly monitoringCache?: MonitoringProjectionCache;
 }
 
 export function registerOpsHealthRoutes(app: FastifyInstance, deps: OpsHealthRoutesDeps): void {
@@ -366,6 +368,7 @@ export function registerOpsHealthRoutes(app: FastifyInstance, deps: OpsHealthRou
       },
       media: mediaInfo,
       realtime: realtimeHub.stats(),
+      monitoringCache: deps.monitoringCache ? deps.monitoringCache.stats() : null,
       examState: databaseHealth.examState,
       hostSnapshot,
     };

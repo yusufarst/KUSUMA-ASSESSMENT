@@ -535,6 +535,16 @@ export const APPROVED_MIGRATION_MANIFEST: readonly ApprovedMigrationEntry[] = Ob
     sha256: '88603fee36dbe1394e82f9d1b72a6d48d819b12bacd56e9f1283c7ebd4863bb0',
     approvalClassification: 'APPROVED_STANDALONE',
   },
+  {
+    seqNo: 49,
+    migrationName: '0029_sl11_rc11_unified_monitoring_projections.sql',
+    relativePath: 'apps/server/db/standalone-migrations/0029_sl11_rc11_unified_monitoring_projections.sql',
+    sourceCategory: 'STANDALONE_POST_HARDENING',
+    executionRole: 'mas_migrator',
+    byteSize: 44074,
+    sha256: '890c28e47197fd2dc181c32709f7f150cabbbcf73db9a980ffcedc4f58109556',
+    approvalClassification: 'APPROVED_STANDALONE',
+  },
 ]);
 
 export const HISTORICAL_SL2_BASELINE_COUNT = 23;

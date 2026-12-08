@@ -84,6 +84,8 @@ export interface RealtimeHubOptions {
   reservedStaffStreams?: number;
   maxConsecutiveErrors?: number;
   random?: () => number;
+  onChannelNotify?: (channel: string) => void;
+  onWakeAll?: () => void;
 }
 
 interface Subscription {
@@ -160,6 +162,8 @@ export class RealtimeHub {
   private readonly batchLimit: number;
   private readonly maxConsecutiveErrors: number;
   private readonly random: () => number;
+  private readonly onChannelNotifyCb: ((channel: string) => void) | undefined;
+  private readonly onWakeAllCb: (() => void) | undefined;
   private readonly subs = new Map<number, Subscription>();
   private readonly byChannel = new Map<string, Set<number>>();
   private readonly bySession = new Map<string, number>();
@@ -196,6 +200,8 @@ export class RealtimeHub {
       this.maxStreams > 1 ? Math.max(0, Math.min(this.maxStreams - 1, requestedReserved)) : 0;
     this.maxConsecutiveErrors = Math.max(1, options.maxConsecutiveErrors ?? 3);
     this.random = options.random ?? Math.random;
+    this.onChannelNotifyCb = options.onChannelNotify;
+    this.onWakeAllCb = options.onWakeAll;
   }
 
   /** Lets the owner start the LISTEN connection lazily on first attach. */
@@ -400,6 +406,11 @@ export class RealtimeHub {
   }
 
   notifyChannel(channel: string): void {
+    try {
+      this.onChannelNotifyCb?.(channel);
+    } catch {
+      // Never allow cache invalidation hook errors to interrupt SSE fan-out
+    }
     const ids = this.byChannel.get(channel);
     if (!ids) return;
     if (ids.size <= 1 || this.notifyJitterMaxMs <= 0) {
@@ -429,6 +440,11 @@ export class RealtimeHub {
 
   /** Wakes all streams (e.g. after the LISTEN connection was re-established and notifications may have been missed). */
   wakeAll(): void {
+    try {
+      this.onWakeAllCb?.();
+    } catch {
+      // ignore hook error
+    }
     for (const sub of this.subs.values()) this.wake(sub);
   }
 

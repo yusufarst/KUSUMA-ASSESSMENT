@@ -22,6 +22,7 @@ import { registerMediaRoutes } from './media/routes.js';
 import { registerAnnouncementRoutes } from './ops/announcementRoutes.js';
 import { registerAdminCatalogRoutes } from './catalog/routes.js';
 import { registerOpsHealthRoutes } from './ops/healthRoutes.js';
+import { MonitoringProjectionCache } from './monitoring/projectionCache.js';
 import { createOperationTracer, installOperationTracing } from './ops/tracing.js';
 import { registerOpsRumAndObservabilityRoutes } from './ops/rumRoutes.js';
 import { PgOutboxNotificationListener, RealtimeHub, type RealtimeHubOptions } from './realtime/hub.js';
@@ -337,10 +338,18 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     authService,
   });
 
+  const monitoringCache = new MonitoringProjectionCache({
+    maxEntries: 256,
+    maxTotalBytes: 16 * 1024 * 1024,
+    ttlMs: 3_000,
+    maxInFlight: 32,
+  });
+
   registerGatewayRoutes(app, {
     config,
     pool,
     authService,
+    monitoringCache,
   });
 
   registerExamRoutes(app, {
@@ -393,6 +402,12 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   const realtimeHub = new RealtimeHub({
     maxStreams: config.realtime?.maxStreams ?? 700,
     sessionBatchValidator: defaultBatchValidator,
+    onChannelNotify: (channel) => {
+      monitoringCache.invalidateChannel(channel);
+    },
+    onWakeAll: () => {
+      monitoringCache.invalidateAll();
+    },
     ...realtimeTuning,
     fetcher: realtimeFetcher,
   });
@@ -416,7 +431,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   registerRealtimeRoutes(app, { config, pool, authService, hub: realtimeHub, fetcher: realtimeFetcher });
   registerLcrRoutes(app, { config, pool, authService });
   registerScoringRoutes(app, { config, pool, authService });
-  registerOpsHealthRoutes(app, { config, pool, authService, mediaStore, realtimeHub });
+  registerOpsHealthRoutes(app, { config, pool, authService, mediaStore, realtimeHub, monitoringCache });
   registerAnnouncementRoutes(app, { config, pool, authService });
   registerAdminCatalogRoutes(app, { config, pool, authService });
   registerOpsRumAndObservabilityRoutes(app, { config, pool, authService, tracer: operationTracer });

@@ -176,7 +176,7 @@ try {
   await closeDb(superClient);
 
   const bootstrap = await connectDb(dbName, 'postgres', pgPassword);
-  assert.equal(APPROVED_MIGRATION_MANIFEST.length, 48);
+  assert.equal(APPROVED_MIGRATION_MANIFEST.length, 49);
   const loadedMigrations = APPROVED_MIGRATION_MANIFEST.map((entry, idx) => {
     assert.equal(entry.seqNo, idx + 1);
     const abs = resolveSafe(entry.relativePath);
@@ -222,7 +222,7 @@ try {
     requireComplete: true,
     manifest: APPROVED_MIGRATION_MANIFEST,
   });
-  assert.equal(ledgerCheck.appliedCount, 48);
+  assert.equal(ledgerCheck.appliedCount, 49);
 
   const serverConfig = validateEnv({
     NODE_ENV: 'test',
@@ -1201,7 +1201,7 @@ try {
       revision,
       postgresVersion: pgVersionOut,
       node: process.version,
-      ledgerSteps: 48,
+      ledgerSteps: 49,
       scenariosPassed: results.filter((r) => r.status === 'PASS').length,
       totalScenarios: 14,
       results,
