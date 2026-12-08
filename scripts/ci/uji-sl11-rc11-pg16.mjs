@@ -28,7 +28,6 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import crypto, { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -45,12 +44,10 @@ import {
 import { createRuntimePool } from '../../apps/server/dist/db/pool.js';
 import { LocalMediaStore } from '../../apps/server/dist/media/localStore.js';
 import { MonitoringProjectionCache } from '../../apps/server/dist/monitoring/projectionCache.js';
+import { RC11_RELEASE_PIN } from './sl10-rc11-r1-session-core.mjs';
 import {
-  RC11_RELEASE_PIN,
-  computeSyntheticExamSessionWindow,
-  resolveProfileStageCounts,
-  resolveSyntheticRoomTopology,
-} from './sl10-rc11-r1-session-core.mjs';
+  crashTime, loadRunnerSeeder, midnight, profileCases, seedVerifiedProfile, verifyCacheRace, verifyProfileWindows,
+} from './uji-sl11-rc11-fixtures.mjs';
 
 const execFileAsync = promisify(execFile);
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -106,7 +103,7 @@ const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => 
 const runDir = resolveSafe(path.join(directory, '.pg16-sl11-rc11-' + randomUUID()), false);
 const dataDir = path.join(runDir, 'cluster-staging');
 const dataDirProd = path.join(runDir, 'cluster-prod');
-const mediaRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kusuma-rc11-media-'));
+const mediaRoot = path.join(runDir, 'media');
 const passFile = path.join(runDir, 'initpw.tmp');
 const pgLog = path.join(runDir, 'postgres-staging.log');
 const pgLogProd = path.join(runDir, 'postgres-prod.log');
@@ -206,6 +203,7 @@ const evidence = {
   executedAt: new Date().toISOString(),
   pgVersion: null,
   checks: {},
+  failures: [],
   explainPlans: {},
   passed: false,
   failureDetail: null,
@@ -217,6 +215,225 @@ let stoppedStg = false;
 let stoppedProd = false;
 let runtimePool = null;
 let app = null;
+
+function recordFailure(phase, err) {
+  // SQL errors can carry synthetic credentials in their detail fields. Record metadata only.
+  const failure = { phase, type: err.name, code: err.code ?? null, constraint: err.constraint ?? null };
+  if (err.code === 'ERR_ASSERTION') {
+    // Only the explicit assertion label, never serialized actual/expected rows.
+    failure.assertion = err.message.split('\n', 1)[0].slice(0, 180);
+  }
+  evidence.failures.push(failure);
+  console.error(JSON.stringify(failure));
+}
+
+async function phase(name, run) {
+  try {
+    return await run();
+  } catch (err) {
+    recordFailure(name, err);
+    return null;
+  }
+}
+
+async function verifySeedInDatabase(db, databaseName, test, nowMs, seed) {
+  const authDb = await connectDb(port, databaseName, 'mas_app_runtime', rolePasswords.mas_app_runtime);
+  try {
+    return await seedVerifiedProfile({ db, authDb, databaseName, test, nowMs, hashPasswordArgon2id, seed });
+  } finally {
+    await closeDb(authDb);
+  }
+}
+
+async function verifyLiveApplication({ mainDbName, mig, mediaRoot, fixture }) {
+  const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 } = fixture;
+  const studentId = `${tag}-STU-0001`;
+  const serverConfig = validateEnv({
+    NODE_ENV: 'test',
+    MAS_SERVER_HOST: '127.0.0.1',
+    MAS_SERVER_PORT: '3111',
+    MAS_PUBLIC_ORIGIN: 'http://127.0.0.1:3111',
+    MAS_DB_HOST: '127.0.0.1',
+    MAS_DB_PORT: String(port),
+    MAS_DB_NAME: mainDbName,
+    MAS_DB_RUNTIME_USER: 'mas_app_runtime',
+    MAS_DB_RUNTIME_PASSWORD: rolePasswords.mas_app_runtime,
+    MAS_DB_POOL_MAX: '8',
+    MAS_TRUST_PROXY_HOPS: '1',
+    MAS_MEDIA_ROOT: mediaRoot,
+    MAS_MEDIA_DELIVERY: 'node-stream',
+  });
+  runtimePool = createRuntimePool(serverConfig.db);
+  const mediaStore = new LocalMediaStore({ rootDir: mediaRoot });
+  await mediaStore.init();
+  app = buildApp({ config: serverConfig, pool: runtimePool, mediaStore, logger: false,
+    realtime: { notifications: false } });
+
+  async function login(id, roleHint, devId) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: id, password: PASS_ALL, role_hint: roleHint, client_type: 'WEB_BROWSER', device_id: devId },
+    });
+    assert.equal(res.statusCode, 200, `HTTP login ${roleHint}`);
+    const token = res.json().accessToken;
+    assert.equal(typeof token, 'string', `Access token for ${roleHint}`);
+    return token;
+  }
+  const rpc = (tok, fn, payload) => app.inject({
+    method: 'POST', url: `/api/database/rpc/${fn}`,
+    headers: { authorization: `Bearer ${tok}` }, payload,
+  });
+  const requireStatus = (res, status, label) => {
+    assert.equal(res.statusCode, status, `${label}: HTTP ${res.statusCode}, expected ${status}`);
+    return res.json();
+  };
+  const tokAdm = await login(admin.id, 'ADMIN', 'rc11-adm-dev');
+  const tokPgw1 = await login(proctor1.id, 'PENGAWAS', 'rc11-p1-dev');
+  const tokPgw2 = await login(proctor2.id, 'PENGAWAS', 'rc11-p2-dev');
+  const tokStu = await login(studentId, 'SISWA', 'rc11-s1-dev');
+
+  const proctorPayload = { p_sesi_id: SESI, p_ruang_id: room1 };
+  const adminPayload = {
+    p_sesi_id: SESI, p_physical_room_id: null, p_ruang_id: null,
+    p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0,
+  };
+  const headers = (res) => res.headers['x-mas-monitoring-cache'];
+  const monitoring = await phase('http-monitoring-cache-rbac', async () => {
+    requireStatus(await rpc(tokAdm, 'rpc_verify_monitoring_scope', proctorPayload), 403, 'Internal RPC');
+    requireStatus(await rpc(tokPgw1, 'rpc_get_admin_monitoring_snapshot', adminPayload), 403, 'Proctor admin RPC');
+    requireStatus(await rpc(tokStu, 'rpc_get_proctor_room_snapshot', proctorPayload), 403, 'Student proctor RPC');
+    requireStatus(await rpc(tokStu, 'rpc_get_admin_monitoring_snapshot', adminPayload), 403, 'Student admin RPC');
+
+    const pgwMiss = await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', proctorPayload);
+    const seats = requireStatus(pgwMiss, 200, 'Assigned proctor snapshot').participants;
+    assert.equal(seats.length, 30, 'Operational seats per room');
+    assert.equal(headers(pgwMiss), 'MISS', 'Proctor cold cache');
+    const pgwHit = await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', proctorPayload);
+    requireStatus(pgwHit, 200, 'Assigned proctor cached snapshot');
+    assert.equal(headers(pgwHit), 'HIT', 'Proctor warm cache');
+    // Request the already cached room with a different proctor to verify authorization before cache.
+    requireStatus(await rpc(tokPgw2, 'rpc_get_proctor_room_snapshot', proctorPayload), 403, 'Cross-room cached snapshot');
+    requireStatus(await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', { ...proctorPayload, p_ruang_id: room2 }),
+      403, 'Cross-room uncached snapshot');
+
+    const admMiss = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload);
+    const page1 = requireStatus(admMiss, 200, 'Admin first page');
+    assert.equal(headers(admMiss), 'MISS', 'Admin cold cache');
+    assert.equal(page1.total_matching, 360, 'Admin complete match count');
+    assert.equal(page1.participants.length, 50, 'Admin bounded page size');
+    const admHit = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload);
+    requireStatus(admHit, 200, 'Admin cached snapshot');
+    assert.equal(headers(admHit), 'HIT', 'Admin warm cache');
+
+    const burst = await Promise.all(Array.from({ length: 5 }, () =>
+      rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', { ...adminPayload, p_offset: 50 })));
+    const firstIds = new Set(page1.participants.map((row) => row.id_siswa));
+    assert.equal(firstIds.size, 50, 'Unique identities on admin page 1');
+    for (const res of burst) {
+      const page2 = requireStatus(res, 200, 'Admin second page burst');
+      assert.equal(page2.participants.length, 50, 'Admin second page size');
+      const ids = new Set(page2.participants.map((row) => row.id_siswa));
+      assert.ok(ids.size === 50 && [...ids].every((id) => id && !firstIds.has(id)), 'Nonoverlapping admin pages');
+    }
+    const burstHeaders = burst.map(headers);
+    assert.equal(burstHeaders.filter((status) => status === 'MISS').length, 1, 'One cold computation per burst');
+    assert.ok(burstHeaders.every((status) => ['MISS', 'COALESCED', 'HIT'].includes(status)), 'Admin burst cache outcomes');
+    return { proctorCache: ['MISS', 'HIT'], adminCache: ['MISS', 'HIT'], burstHeaders, crossRoomDenied: 403 };
+  });
+
+  const admission = await phase('http-student-start-and-autosave', async () => {
+    const nonce = randomBytes(24).toString('base64url');
+    const start = requireStatus(await rpc(tokStu, 'rpc_start_official_exam', {
+      p_sesi_id: SESI, p_paket_id: PKG, p_session_token: SESI_TOK,
+      p_continuity_nonce: nonce, p_identity_confirmed: true,
+    }), 200, 'Start official exam');
+    assert.match(start.attempt_id ?? '', /^[a-f0-9-]{36}$/i, 'Admission attempt ID');
+    assert.equal(start.reset_count, 0, 'Initial attempt generation');
+    const binding = {
+      p_attempt_id: start.attempt_id, p_expected_reset_count: start.reset_count, p_continuity_nonce: nonce,
+    };
+    const answers = [{ id_soal: 'Q1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B',
+      is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' }];
+    const stale = requireStatus(await rpc(tokStu, 'rpc_save_answer_batch', {
+      ...binding, p_expected_reset_count: 1, p_answers: answers,
+    }), 200, 'Reject wrong autosave generation');
+    assert.equal(stale.saved, false, 'Wrong generation did not save');
+    assert.equal(stale.reason, 'RESET_GENERATION_MISMATCH', 'Wrong generation rejection reason');
+    const save = requireStatus(await rpc(tokStu, 'rpc_save_answer_batch', {
+      ...binding, p_answers: answers, p_operation_id: randomUUID(),
+    }), 200, 'Student autosave');
+    assert.equal(save.saved, true, 'Autosave accepted');
+    assert.equal(save.upserted_count, 1, 'Autosave persisted one item');
+    assert.equal(save.item_acks.length, 1, 'Autosave per-item ACK');
+    return binding;
+  });
+
+  let history = null;
+  let submitted = null;
+  if (admission) {
+    history = await phase('http-incident-history', async () => {
+      for (let i = 1; i <= 5; i++) {
+        await mig.query(
+          `INSERT INTO public.violation_logs
+           (id_pelanggaran, attempt_id, sesi_id, paket_id, id_siswa, nama, kelas, mapel, ruang_id,
+            jenis, tingkat, keterangan, tindakan, actor_role, created_at)
+           VALUES ($1, $2, $3, $4, $5, 'Peserta Sintetis', 'XII-1', 'MTK-SYN', $6,
+            'TAB_SWITCH', 'SEDANG', 'Kejadian sintetis', 'PERINGATAN', 'SISWA', $7)`,
+          [`RC11-VL-${i}`, admission.p_attempt_id, SESI, PKG, studentId, room1, new Date(Date.now() - (6 - i) * 1000)],
+        );
+      }
+      const payload = { p_attempt_id: admission.p_attempt_id, p_limit: 2, p_offset: 0 };
+      const p1 = requireStatus(await rpc(tokAdm, 'rpc_get_attempt_violation_history', payload), 200, 'Admin history');
+      const p2 = requireStatus(await rpc(tokPgw1, 'rpc_get_attempt_violation_history', { ...payload, p_offset: 2 }),
+        200, 'Assigned proctor history');
+      const p3 = requireStatus(await rpc(tokAdm, 'rpc_get_attempt_violation_history', { ...payload, p_offset: 4 }),
+        200, 'Admin last history page');
+      for (const page of [p1, p2, p3]) assert.equal(page.total, 5, 'Incident total across pages');
+      assert.deepEqual([p1.has_more, p2.has_more, p3.has_more], [true, true, false], 'Incident page boundaries');
+      assert.deepEqual([p1, p2, p3].flatMap((page) => page.logs.map((log) => log.id_pelanggaran)),
+        ['RC11-VL-5', 'RC11-VL-4', 'RC11-VL-3', 'RC11-VL-2', 'RC11-VL-1'], 'Complete chronological incident history');
+      requireStatus(await rpc(tokPgw2, 'rpc_get_attempt_violation_history', payload), 403, 'Cross-room incident history');
+      return { total: 5, crossRoomDenied: 403 };
+    });
+
+    submitted = await phase('http-student-submit-and-cache-invalidation', async () => {
+      // Start/autosave can invalidate cache. Rewarm the same page immediately before submit.
+      requireStatus(await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload), 200, 'Prime page before submit');
+      const warm = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload);
+      requireStatus(warm, 200, 'Warm page before submit');
+      assert.equal(headers(warm), 'HIT', 'Admin page cached before mutation');
+      assert.equal(warm.json().summary.completed, 0, 'No completed attempt before submit');
+      const sub = requireStatus(await rpc(tokStu, 'rpc_submit_exam_attempt', admission), 200, 'Student submit');
+      assert.equal(sub.submitted, true, 'Submission accepted');
+      const after = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload);
+      assert.equal(requireStatus(after, 200, 'Admin after submit').summary.completed, 1, 'Completed summary after submit');
+      assert.equal(headers(after), 'MISS', 'Submit invalidated the warm admin page');
+      const postSubmitSave = requireStatus(await rpc(tokStu, 'rpc_save_answer_batch', {
+        ...admission,
+        p_answers: [{ id_soal: 'Q1', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A',
+          is_doubt: false, revision: 2, source: 'CLIENT_AUTOSAVE' }],
+      }), 200, 'Reject post-submit save');
+      assert.equal(postSubmitSave.saved, false, 'Post-submit write refused');
+      assert.equal(postSubmitSave.reason, 'ALREADY_FINALIZED', 'Post-submit rejection reason');
+      const persisted = (await mig.query(`
+        SELECT ea.status, ans.legacy_answer, ans.revision, ea.reset_count
+        FROM public.exam_attempts ea JOIN public.exam_answers ans ON ans.attempt_id = ea.id
+        WHERE ea.id = $1 AND ea.sesi_id = $2 AND ea.id_siswa = $3 AND ans.id_soal = 'Q1'
+      `, [admission.p_attempt_id, SESI, studentId])).rows[0];
+      assert.deepEqual(persisted, { status: 'SUBMITTED', legacy_answer: 'B', revision: 1, reset_count: 0 },
+        'Submitted attempt preserved the acknowledged answer');
+      return { attemptPersisted: true, postSubmitWriteFailedClosed: true, adminAfterSubmit: 'MISS' };
+    });
+  }
+  return {
+    status: monitoring && history && submitted ? 'PASS' : 'FAIL',
+    monitoring, admissionAndAutosave: admission ? 'PASS' : 'FAIL',
+    history: history ?? { status: admission ? 'FAIL' : 'BLOCKED' },
+    submitted: submitted ?? { status: admission ? 'FAIL' : 'BLOCKED' },
+  };
+}
+
 
 try {
   fs.mkdirSync(runDir, { recursive: true });
@@ -260,6 +477,7 @@ try {
 
   const mainDbName = 'mas_v4_sl2_test_rc11_main';
   const mainCtx = await bootstrapDatabase(port, mainDbName, APPROVED_MIGRATION_MANIFEST, 49);
+  await closeDb(mainCtx.boot);
 
   // Upgrade L42 -> 49 and L48 -> 49 preserving existing data
   for (const startStep of [42, 48]) {
@@ -322,387 +540,169 @@ try {
     upgradesVerified: ['L42->L49', 'L48->L49'],
   };
 
-  // ---------------------------------------------------------------------------
-  // 2. Actual RC11 Fixture Seeder Profiles (ALL 11 Profiles) & Midnight Regression
-  // ---------------------------------------------------------------------------
+
+  const profileWindows = [];
+  for (const test of profileCases) {
+    const result = await phase(`helpers/${test.profile}`, () => verifyProfileWindows(test));
+    if (result) profileWindows.push(result);
+  }
+  evidence.checks.profileWindows = {
+    status: profileWindows.length === profileCases.length ? 'PASS' : 'FAIL',
+    profiles: profileWindows,
+    windowCases: profileWindows.reduce((n, test) => n + test.windowCases, 0),
+  };
+
+  const seed = await phase('runner-seeder-contract', loadRunnerSeeder);
+  if (seed) {
+    const cases = profileCases.map((test) => ({ test, nowMs: test.profile === 'Ramp427' ? crashTime : midnight }));
+    cases.push({ test: profileCases.find((test) => test.profile === 'Ramp427'), nowMs: midnight });
+    const fixtures = [];
+    const catalog = await connectDb(port);
+    for (const [index, { test, nowMs }] of cases.entries()) {
+      const databaseName = `mas_v4_sl2_test_rc11_seed_${index}`;
+      const label = `${test.profile}/${new Date(nowMs).toISOString()}`;
+      const result = await phase(`fixtures/${label}`, async () => {
+        const ctx = await bootstrapDatabase(port, databaseName, APPROVED_MIGRATION_MANIFEST);
+        try {
+          const fixture = await verifySeedInDatabase(ctx.migrator, databaseName, test, nowMs, seed);
+          return {
+            profile: test.profile, timestampUtc: fixture.seedWindowUtc, actors: test.counts,
+            rooms: fixture.rooms.length, proctorsAuthorized: fixture.assigned.length,
+            placements: test.counts.students, preExistingAttempts: 0,
+          };
+        } finally {
+          await closeDb(ctx.migrator);
+          await closeDb(ctx.boot);
+        }
+      });
+      // Only this unique name in the already verified ephemeral loopback cluster.
+      const removed = await phase(`fixture-cleanup/${label}`, async () => {
+        await catalog.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);
+        const exists = (await catalog.query('SELECT 1 FROM pg_database WHERE datname = $1', [databaseName])).rowCount;
+        assert.equal(exists, 0, 'Fixture database remains after cleanup');
+        return true;
+      });
+      if (result) fixtures.push({ ...result, cleanup: removed === true });
+    }
+    await closeDb(catalog);
+    evidence.checks.persistedRunnerFixtures = {
+      status: fixtures.length === cases.length && fixtures.every((fixture) => fixture.cleanup) ? 'PASS' : 'FAIL',
+      cases: fixtures,
+    };
+  } else {
+    evidence.checks.persistedRunnerFixtures = { status: 'BLOCKED', prerequisite: 'runner-seeder-contract' };
+  }
+
   const mig = mainCtx.migrator;
-  const periodId = (await mig.query('SELECT period_id FROM public.exam_periods WHERE is_current = TRUE LIMIT 1;')).rows[0].period_id;
-
-  const all11Profiles = [
-    'Ramp100', 'Ramp250', 'Operational12Room', 'Ramp427', 'Ramp500',
-    'Ramp750', 'Ramp850', 'Ramp1000', 'Mixed1000', 'StudentOnly1000', 'Endurance7200s',
-  ];
-  const midnightTimestamps = [
-    { label: '2055WIB', iso: '2026-12-08T13:55:00Z' },
-    { label: '2332WIB_Crash', iso: '2026-12-08T16:32:35Z' },
-    { label: '2355WIB', iso: '2026-12-08T16:55:00Z' },
-    { label: '235959WIB', iso: '2026-12-08T16:59:59Z' },
-    { label: '0000WIB', iso: '2026-12-08T17:00:00Z' },
-    { label: '000130WIB', iso: '2026-12-08T17:01:30Z' },
-    { label: '0730WIB', iso: '2026-12-09T00:30:00Z' },
-  ];
-
-  let profileCasesPassed = 0;
-  for (const prof of all11Profiles) {
-    const counts = resolveProfileStageCounts(prof);
-    const topo = resolveSyntheticRoomTopology({ students: counts.students, proctors: counts.proctors });
-    assert.ok(topo.physicalRoomCount >= 1 && topo.groupRooms.length >= 1, `Invalid topology for ${prof}`);
-    const durSec = prof === 'Endurance7200s' ? 7200 : 300;
-    for (const ts of midnightTimestamps) {
-      const w = computeSyntheticExamSessionWindow({ nowMs: Date.parse(ts.iso), workloadSec: durSec });
-      const sid = `SYN-${prof}-${ts.label}`;
-      await mig.query(
-        `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
-         VALUES ($1, $1, $2, $3::date, $4::time, $5::time, $6, 'SYN123', FALSE, 'AKTIF', $7);`,
-        [sid, `${prof} ${ts.label}`, w.tanggal, w.jamMulai, w.jamSelesai, w.durasiMenit, periodId]
+  const negative = await phase('exam-sessions-negative-window', async () => {
+    const period = (await mig.query("SELECT period_id FROM public.exam_periods WHERE is_current AND status = 'AKTIF'")).rows[0];
+    await mig.query('BEGIN');
+    try {
+      await assert.rejects(
+        mig.query(
+          `INSERT INTO public.exam_sessions
+           (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, status, period_id)
+           VALUES ('SYN-BAD-CHK', 'SYN-BAD-CHK', 'Bad Window', '2026-12-08', '23:30:35', '02:32:35', 180, 'BAD123', 'AKTIF', $1)`,
+          [period.period_id],
+        ),
+        { code: '23514', constraint: 'exam_sessions_check' },
       );
-      await mig.query('DELETE FROM public.exam_sessions WHERE sesi_id = $1;', [sid]);
-      profileCasesPassed += 1;
+    } finally {
+      await mig.query('ROLLBACK');
     }
-  }
+    return true;
+  });
+  evidence.checks.examSessionsCheck = { status: negative ? 'PASS' : 'FAIL' };
 
-  // Negative check: confirm exam_sessions_check actually rejects jam_selesai < jam_mulai
-  await assert.rejects(
-    mig.query(
-      `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
-       VALUES ('SYN-BAD-CHK', 'SYN-BAD-CHK', 'Bad Window', '2026-12-08', '23:30:35', '02:32:35', 180, 'BAD123', FALSE, 'AKTIF', $1);`,
-      [periodId]
-    ),
-    (err) => err && (err.constraint === 'exam_sessions_check' || err.code === '23514')
-  );
-
-  evidence.checks.fixtureProfilesAndMidnight = {
-    status: 'PASS',
-    profilesVerified: all11Profiles.length,
-    midnightMatrixCasesPassed: profileCasesPassed,
-    negativeConstraintConfirmed: 'exam_sessions_check',
+  const operational = profileCases.find((test) => test.profile === 'Operational12Room');
+  const liveFixture = seed && await phase('operational-fixture', () =>
+    verifySeedInDatabase(mig, mainDbName, operational, Date.now(), seed));
+  evidence.checks.operationalFixture = {
+    status: liveFixture ? 'PASS' : seed ? 'FAIL' : 'BLOCKED',
+    ...(liveFixture && { actors: operational.counts, rooms: liveFixture.rooms.length,
+      proctorsAuthorized: liveFixture.assigned.length }),
   };
+  if (liveFixture) {
+    const { SESI, TOK: SESI_TOK, PKG_MAIN: PKG, tag, runPassword: PASS_ALL, assigned } = liveFixture;
+    const room1 = liveFixture.rooms.find((room) => room.ruang_id === `${tag}-R1A`).ruang_id;
+    const room2 = liveFixture.rooms.find((room) => room.ruang_id === `${tag}-R2A`).ruang_id;
+    const staff = (await mig.query(
+      'SELECT user_id AS uid, linked_entity_id AS id FROM public.user_roles WHERE linked_entity_id = ANY($1::text[])',
+      [[`${tag}-ADM-1`, `${tag}-PRW-1`, `${tag}-PRW-2`]],
+    )).rows;
+    const [admin, proctor1, proctor2] = ['ADM-1', 'PRW-1', 'PRW-2'].map((suffix) =>
+      staff.find((actor) => actor.id === `${tag}-${suffix}`));
+    assert.ok(admin && proctor1 && proctor2, 'Operational staff identities missing');
+    assert.ok(assigned.some((actor) => actor.auth_user_id === proctor1.uid && actor.ruang_id === room1) &&
+      assigned.some((actor) => actor.auth_user_id === proctor2.uid && actor.ruang_id === room2), 'Operational proctor placement');
 
-  // ---------------------------------------------------------------------------
-  // 3. Seed 12 Physical Rooms (360 Synthetic Students) + Actors & Real Fastify App
-  // ---------------------------------------------------------------------------
-  const PASS_ALL = 'Rc11Pg16-' + randomBytes(8).toString('base64url');
-  const pwHash = await hashPasswordArgon2id(PASS_ALL);
-  const admUuid = randomUUID();
-  const pgw1Uuid = randomUUID();
-  const pgw2Uuid = randomUUID();
-  const stu1Uuid = randomUUID();
-  const SESI = 'RC11-SESI-01';
-  const SESI_TOK = 'RC1199';
-  const PKG = 'RC11-PKT-MTK';
-
-  await mig.query('BEGIN');
-  for (const [id, mail] of [
-    [admUuid, 'rc11-adm@example.invalid'],
-    [pgw1Uuid, 'rc11-pgw1@example.invalid'],
-    [pgw2Uuid, 'rc11-pgw2@example.invalid'],
-    [stu1Uuid, 'rc11-stu1@example.invalid'],
-  ]) {
-    await mig.query(
-      `INSERT INTO auth.users (id, email, email_verified, password_hash, password_algo, account_env)
-       VALUES ($1, $2, TRUE, $3, 'argon2id', 'OFFICIAL');`,
-      [id, mail, pwHash]
-    );
-  }
-  await mig.query(
-    `INSERT INTO public.user_roles (user_id, role, linked_entity_id, active, must_change_password) VALUES
-     ($1, 'ADMIN', 'RC11-ADM', TRUE, FALSE),
-     ($2, 'PENGAWAS', 'RC11-PGW1', TRUE, FALSE),
-     ($3, 'PENGAWAS', 'RC11-PGW2', TRUE, FALSE),
-     ($4, 'SISWA', 'RC11-S0001', TRUE, FALSE);`,
-    [admUuid, pgw1Uuid, pgw2Uuid, stu1Uuid]
-  );
-  await mig.query(
-    `INSERT INTO public.proctors (auth_user_id, id_pengawas, nama, username, status, credential_state, is_teacher, is_proctor, assigned_mapel) VALUES
-     ($1, 'RC11-PGW1', 'Pengawas R01', 'rc11_pgw1', 'AKTIF', 'ACTIVE', FALSE, TRUE, '{}'::text[]),
-     ($2, 'RC11-PGW2', 'Pengawas R02', 'rc11_pgw2', 'AKTIF', 'ACTIVE', FALSE, TRUE, '{}'::text[]);`,
-    [pgw1Uuid, pgw2Uuid]
-  );
-
-  const liveWin = computeSyntheticExamSessionWindow({ nowMs: Date.now(), workloadSec: 600 });
-  await mig.query(
-    `INSERT INTO public.question_packages (paket_id, nama_paket, mapel, durasi_menit, mode_default, status, period_id)
-     VALUES ($1, 'Paket Matematika RC11', 'Matematika', $2, 'OFFICIAL', 'AKTIF', $3);`,
-    [PKG, liveWin.durasiMenit, periodId]
-  );
-  await mig.query(
-    `INSERT INTO public.questions (paket_id, id_soal, urutan, jenis_soal, pertanyaan_html, opsi_a, opsi_b, opsi_c, opsi_d, kunci_jawaban, pembahasan, poin, status, option_shuffle_mode)
-     VALUES ($1, 'RC11-Q1', 1, 'PG', '<p>2 + 2 = ?</p>', '3', '4', '5', '6', 'B', 'Penjumlahan dasar', 100, 'AKTIF', 'AUTO');`,
-    [PKG]
-  );
-  await mig.query(
-    `INSERT INTO public.exam_sessions (sesi_id, kode_sesi, nama_sesi, tanggal, jam_mulai, jam_selesai, durasi_menit, token, show_score_after_submit, status, period_id)
-     VALUES ($1, $1, 'Sesi 12 Ruang RC11', $2::date, $3::time, $4::time, $5, $6, FALSE, 'AKTIF', $7);`,
-    [SESI, liveWin.tanggal, liveWin.jamMulai, liveWin.jamSelesai, liveWin.durasiMenit, SESI_TOK, periodId]
-  );
-
-  for (let r = 1; r <= 12; r++) {
-    const rid = `RC11-R${String(r).padStart(2, '0')}`;
-    const prId = `RC11-PR${String(r).padStart(2, '0')}`;
-    await mig.query(
-      `INSERT INTO public.physical_rooms (physical_room_id, period_id, room_number, kode_ruang_fisik, nama_ruang_fisik, kapasitas_fisik, status)
-       VALUES ($1, $2, $3, $1, $4, 30, 'AKTIF');`,
-      [prId, periodId, 9600 + r, `Ruang Fisik ${String(r).padStart(2, '0')}`]
-    );
-    await mig.query(
-      `INSERT INTO public.rooms (ruang_id, kode_ruang, nama_ruang, kapasitas, physical_room_id, nama_ruang_fisik, period_id, group_slot, status)
-       VALUES ($1, $1, $2, 30, $3, $4, $5, 'A', 'AKTIF');`,
-      [rid, `Kelompok ${r}A`, prId, `Ruang Fisik ${String(r).padStart(2, '0')}`, periodId]
-    );
-    await mig.query(
-      `UPDATE public.physical_rooms SET group_a_ruang_id = $1 WHERE physical_room_id = $2;`,
-      [rid, prId]
-    );
-    for (let s = 1; s <= 30; s++) {
-      const idx = (r - 1) * 30 + s;
-      const sid = `RC11-S${String(idx).padStart(4, '0')}`;
-      const authId = idx === 1 ? stu1Uuid : null;
-      await mig.query(
-        `INSERT INTO public.students (auth_user_id, id_siswa, nis, nama, kelas, username, status, credential_state, stable_ruang_id, stable_physical_room_id)
-         VALUES ($1, $2, $3, $4, $5, $6, 'AKTIF', 'ACTIVE', $7, $8);`,
-        [authId, sid, `2611${String(idx).padStart(4, '0')}`, `Peserta RC11 ${String(idx).padStart(4, '0')}`, `X-${r}`, `rc11_s${idx}`, rid, prId]
-      );
-      await mig.query(
-        `INSERT INTO public.exam_participants (peserta_id, sesi_id, id_siswa, paket_id, mapel, ruang_id, status, period_id)
-         VALUES ($1, $2, $3, $4, 'Matematika', $5, 'AKTIF', $6);`,
-        [`RC11-EP-${idx}`, SESI, sid, PKG, rid, periodId]
-      );
-    }
-  }
-  await mig.query(
-    `INSERT INTO public.proctor_session_assignments (id_penugasan, sesi_id, id_pengawas, ruang_id, status, period_id) VALUES
-     ('RC11-ASG-01', $1, 'RC11-PGW1', 'RC11-R01', 'AKTIF', $2),
-     ('RC11-ASG-02', $1, 'RC11-PGW2', 'RC11-R02', 'AKTIF', $2);`,
-    [SESI, periodId]
-  );
-  await mig.query('COMMIT');
-
-  // ---------------------------------------------------------------------------
-  // 4. Boot Real Fastify App + Test Student Lifecycle + Violation Pagination +
-  //    Monitoring RPCs + RBAC + Cache MISS/HIT/COALESCED/Invalidation + EXPLAIN
-  // ---------------------------------------------------------------------------
-  const serverConfig = validateEnv({
-    NODE_ENV: 'test',
-    MAS_SERVER_HOST: '127.0.0.1',
-    MAS_SERVER_PORT: '3111',
-    MAS_PUBLIC_ORIGIN: 'http://127.0.0.1:3111',
-    MAS_DB_HOST: '127.0.0.1',
-    MAS_DB_PORT: String(port),
-    MAS_DB_NAME: mainDbName,
-    MAS_DB_RUNTIME_USER: 'mas_app_runtime',
-    MAS_DB_RUNTIME_PASSWORD: rolePasswords.mas_app_runtime,
-    MAS_TRUST_PROXY_HOPS: '1',
-    MAS_MEDIA_ROOT: mediaRoot,
-    MAS_MEDIA_DELIVERY: 'node-stream',
-  });
-  runtimePool = createRuntimePool(serverConfig.db);
-  const mediaStore = new LocalMediaStore({ rootDir: mediaRoot });
-  await mediaStore.init();
-  app = buildApp({
-    config: serverConfig,
-    pool: runtimePool,
-    mediaStore,
-    logger: false,
-    realtime: { notifications: false },
-  });
-
-  const login = async (id, roleHint, devId) => {
-    const r = await app.inject({
-      method: 'POST',
-      url: '/api/auth/login',
-      payload: { identifier: id, password: PASS_ALL, role_hint: roleHint, client_type: 'WEB_BROWSER', device_id: devId },
+    const explain = await phase('explain-monitoring', async () => {
+      const rt = await connectDb(port, mainDbName, 'mas_app_runtime', rolePasswords.mas_app_runtime);
+      try {
+        await rt.query('BEGIN');
+        await rt.query('SET LOCAL ROLE authenticated');
+        await rt.query("SELECT set_config('request.jwt.claims', $1, true)", [
+          JSON.stringify({ sub: admin.uid, role: 'authenticated', app_role: 'ADMIN', env: 'OFFICIAL' }),
+        ]);
+        const expAdmin = await rt.query(
+          "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT public.rpc_get_admin_monitoring_snapshot($1, NULL, NULL, 'ALL', NULL, 50, 0)",
+          [SESI],
+        );
+        await rt.query("SELECT set_config('request.jwt.claims', $1, true)", [
+          JSON.stringify({ sub: proctor1.uid, role: 'authenticated', app_role: 'PENGAWAS', env: 'OFFICIAL' }),
+        ]);
+        const expProctor = await rt.query(
+          'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT public.rpc_get_proctor_room_snapshot($1, $2)',
+          [SESI, room1],
+        );
+        const times = {
+          adminMonitoringMs: expAdmin.rows[0]['QUERY PLAN'][0]['Execution Time'],
+          proctorSnapshotMs: expProctor.rows[0]['QUERY PLAN'][0]['Execution Time'],
+        };
+        assert.ok(Object.values(times).every((ms) => Number.isFinite(ms) && ms >= 0), 'EXPLAIN timing is missing');
+        return times;
+      } finally {
+        await closeDb(rt);
+      }
     });
-    assert.equal(r.statusCode, 200, `Login failed for ${id}: ${r.body}`);
-    return r.json().accessToken;
-  };
-  const rpc = (tok, fn, payload) =>
-    app.inject({
-      method: 'POST',
-      url: `/api/database/rpc/${fn}`,
-      headers: { authorization: `Bearer ${tok}` },
-      payload,
-    });
+    if (explain) evidence.explainPlans = explain;
 
-  const tokAdm = await login('RC11-ADM', 'ADMIN', 'rc11-adm-dev');
-  const tokPgw1 = await login('RC11-PGW1', 'PENGAWAS', 'rc11-p1-dev');
-  const tokPgw2 = await login('RC11-PGW2', 'PENGAWAS', 'rc11-p2-dev');
-  const tokStu1 = await login('RC11-S0001', 'SISWA', 'rc11-s1-dev');
-
-  // 4A. Student answer persistence & submission integrity
-  const startRes = await rpc(tokStu1, 'rpc_start_official_exam', {
-    p_sesi_id: SESI, p_paket_id: PKG, p_session_token: SESI_TOK,
-    p_continuity_nonce: randomBytes(24).toString('base64url'), p_identity_confirmed: true,
-  });
-  assert.equal(startRes.statusCode, 200, startRes.body);
-  const stuAttemptId = startRes.json().attempt_id;
-  const resetGeneration = startRes.json().reset_generation ?? 0;
-  assert.ok(stuAttemptId);
-
-  const saveRes = await rpc(tokStu1, 'rpc_save_answer_batch', {
-    p_attempt_id: stuAttemptId,
-    p_reset_generation: resetGeneration,
-    p_answers: [{ id_soal: 'RC11-Q1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' }],
-  });
-  assert.equal(saveRes.statusCode, 200, saveRes.body);
-  assert.equal(saveRes.json().saved, true);
-
-  // Seed 5 synthetic violation logs for incident-history pagination test
-  for (let i = 1; i <= 5; i++) {
-    await mig.query(
-      `INSERT INTO public.violation_logs (id_pelanggaran, attempt_id, sesi_id, paket_id, id_siswa, nama, kelas, mapel, ruang_id, jenis, tingkat, keterangan, tindakan, actor_role)
-       VALUES ($1, $2, $3, $4, 'RC11-S0001', 'Peserta RC11 0001', 'X-1', 'Matematika', 'RC11-R01', 'TAB_SWITCH', 'SEDANG', $5, 'PERINGATAN', 'SISWA');`,
-      [`RC11-VL-${i}`, stuAttemptId, SESI, PKG, `Simulasi kejadian ${i}`]
-    );
+    const monitoring = await phase('fastify-monitoring-rbac-and-integrity', () => verifyLiveApplication({
+      mainDbName, mig, mediaRoot, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 },
+    }));
+    evidence.checks.monitoringRbacCacheAndStudentIntegrity = monitoring ?? { status: 'FAIL' };
+  } else {
+    evidence.checks.monitoringRbacCacheAndStudentIntegrity = { status: 'BLOCKED', prerequisite: 'operational-fixture' };
   }
 
-  // 4B. Incident-history pagination (ADMIN + assigned PENGAWAS R01 PASS; unassigned PENGAWAS R02 403)
-  const vhAdmP1 = await rpc(tokAdm, 'rpc_get_attempt_violation_history', { p_attempt_id: stuAttemptId, p_limit: 2, p_offset: 0 });
-  assert.equal(vhAdmP1.statusCode, 200, vhAdmP1.body);
-  assert.equal(vhAdmP1.json().total, 5);
-  assert.equal(vhAdmP1.json().logs.length, 2);
-  assert.equal(vhAdmP1.json().has_more, true);
-
-  const vhPgw1 = await rpc(tokPgw1, 'rpc_get_attempt_violation_history', { p_attempt_id: stuAttemptId, p_limit: 2, p_offset: 2 });
-  assert.equal(vhPgw1.statusCode, 200, vhPgw1.body);
-  assert.equal(vhPgw1.json().logs.length, 2);
-
-  const vhPgw2Denied = await rpc(tokPgw2, 'rpc_get_attempt_violation_history', { p_attempt_id: stuAttemptId, p_limit: 2, p_offset: 0 });
-  assert.equal(vhPgw2Denied.statusCode, 403);
-
-  // 4C. Internal-only RPC denial + RBAC + cross-room denial
-  assert.equal((await rpc(tokAdm, 'rpc_verify_monitoring_scope', { p_sesi_id: SESI, p_ruang_id: 'RC11-R01' })).statusCode, 403);
-  assert.equal((await rpc(tokPgw1, 'rpc_get_admin_monitoring_snapshot', { p_sesi_id: SESI, p_limit: 50, p_offset: 0 })).statusCode, 403);
-  assert.equal((await rpc(tokStu1, 'rpc_get_proctor_room_snapshot', { p_sesi_id: SESI, p_ruang_id: 'RC11-R01' })).statusCode, 403);
-  assert.equal((await rpc(tokStu1, 'rpc_get_admin_monitoring_snapshot', { p_sesi_id: SESI, p_limit: 50, p_offset: 0 })).statusCode, 403);
-  assert.equal((await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', { p_sesi_id: SESI, p_ruang_id: 'RC11-R02' })).statusCode, 403);
-
-  // 4D. Proctor & Admin monitoring RPCs (exact frontend request contract) + Cache MISS -> HIT -> COALESCED -> Invalidation
-  const pgwMiss = await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', { p_sesi_id: SESI, p_ruang_id: 'RC11-R01' });
-  assert.equal(pgwMiss.statusCode, 200, pgwMiss.body);
-  assert.equal(pgwMiss.headers['x-mas-monitoring-cache'], 'MISS');
-  assert.equal(pgwMiss.json().participants.length, 30);
-
-  const pgwHit = await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', { p_sesi_id: SESI, p_ruang_id: 'RC11-R01' });
-  assert.equal(pgwHit.statusCode, 200);
-  assert.equal(pgwHit.headers['x-mas-monitoring-cache'], 'HIT');
-
-  const adminPayloadP1 = {
-    p_sesi_id: SESI, p_physical_room_id: null, p_ruang_id: null,
-    p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0,
-  };
-  const admMiss = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayloadP1);
-  assert.equal(admMiss.statusCode, 200, admMiss.body);
-  assert.equal(admMiss.headers['x-mas-monitoring-cache'], 'MISS');
-  assert.equal(admMiss.json().total_matching, 360);
-  assert.equal(admMiss.json().participants.length, 50);
-
-  const admHit = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayloadP1);
-  assert.equal(admHit.statusCode, 200);
-  assert.equal(admHit.headers['x-mas-monitoring-cache'], 'HIT');
-
-  // Single-flight coalescing burst on fresh page 2 (offset=50)
-  const adminPayloadP2 = { ...adminPayloadP1, p_offset: 50 };
-  const burstRes = await Promise.all(
-    Array.from({ length: 5 }, () => rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayloadP2))
-  );
-  const burstHeaders = burstRes.map((r) => {
-    assert.equal(r.statusCode, 200);
-    return r.headers['x-mas-monitoring-cache'];
-  });
-  assert.ok(burstHeaders.includes('COALESCED') || burstHeaders.includes('HIT'), `Expected coalescing/hit in burst: ${JSON.stringify(burstHeaders)}`);
-
-  // Student submit -> triggers monitoring cache invalidation + verifies DB persistence & post-submit fail-closed
-  const subRes = await rpc(tokStu1, 'rpc_submit_exam_attempt', { p_attempt_id: stuAttemptId });
-  assert.equal(subRes.statusCode, 200, subRes.body);
-  assert.equal(subRes.json().submitted, true);
-
-  const postSubmitSave = await rpc(tokStu1, 'rpc_save_answer_batch', {
-    p_attempt_id: stuAttemptId,
-    p_reset_generation: resetGeneration,
-    p_answers: [{ id_soal: 'RC11-Q1', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 2, source: 'CLIENT_AUTOSAVE' }],
-  });
-  assert.equal(postSubmitSave.statusCode, 200);
-  assert.equal(postSubmitSave.json().saved, false);
-
-  const dbAttemptRow = (await mig.query('SELECT status FROM public.exam_attempts WHERE id = $1;', [stuAttemptId])).rows[0];
-  const dbAnswerRow = (await mig.query('SELECT legacy_answer FROM public.exam_answers WHERE attempt_id = $1 AND id_soal = $2;', [stuAttemptId, 'RC11-Q1'])).rows[0];
-  assert.equal(dbAttemptRow.status, 'SUBMITTED');
-  assert.equal(dbAnswerRow.legacy_answer, 'B');
-
-  // Cache invalidation after submit: next Admin monitoring call must MISS and reflect completed=1
-  const admAfterSubmit = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayloadP1);
-  assert.equal(admAfterSubmit.statusCode, 200);
-  assert.equal(admAfterSubmit.headers['x-mas-monitoring-cache'], 'MISS');
-  assert.equal(admAfterSubmit.json().summary.completed, 1);
-
-  // Stale-in-flight race protection check on real compiled MonitoringProjectionCache
-  const raceCache = new MonitoringProjectionCache({ ttlMs: 3000 });
-  let releaseSlow;
-  const slowGate = new Promise((r) => { releaseSlow = r; });
-  const slowRead = raceCache.getOrLoad({
-    key: 'race-test',
-    tags: ['session:' + SESI],
-    loader: async () => { await slowGate; return { v: 'stale' }; },
-  });
-  raceCache.invalidateTag('session:' + SESI);
-  releaseSlow();
-  await slowRead;
-  const freshAfterRace = await raceCache.getOrLoad({
-    key: 'race-test',
-    tags: ['session:' + SESI],
-    loader: async () => ({ v: 'fresh' }),
-  });
-  assert.equal(freshAfterRace.cacheStatus, 'MISS');
-  assert.deepEqual(freshAfterRace.value, { v: 'fresh' });
-
-  // 4E. Representative EXPLAIN (ANALYZE, BUFFERS) on 12-room / 360-student dataset
-  await mig.query('BEGIN');
-  await mig.query(`SELECT set_config('request.jwt.claims', $1, true);`, [JSON.stringify({ sub: admUuid, role: 'ADMIN' })]);
-  const expAdmin = await mig.query(
-    `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT public.rpc_get_admin_monitoring_snapshot($1, NULL, NULL, 'ALL', NULL, 50, 0);`,
-    [SESI]
-  );
-  const expProctor = await mig.query(
-    `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT public.rpc_get_proctor_room_snapshot($1, 'RC11-R01');`,
-    [SESI]
-  );
-  await mig.query('COMMIT');
-  evidence.explainPlans.adminMonitoringMs = expAdmin.rows[0]['QUERY PLAN'][0]['Execution Time'];
-  evidence.explainPlans.proctorSnapshotMs = expProctor.rows[0]['QUERY PLAN'][0]['Execution Time'];
-
-  evidence.checks.monitoringRbacCacheAndStudentIntegrity = {
-    status: 'PASS',
-    internalScopeRpcDenied: 403,
-    proctorAdminRpcDenied: 403,
-    proctorCrossRoomDenied: 403,
-    studentMonitoringDenied: 403,
-    violationHistoryTotal: 5,
-    violationHistoryCrossRoomDenied: 403,
-    proctorCacheSequence: [pgwMiss.headers['x-mas-monitoring-cache'], pgwHit.headers['x-mas-monitoring-cache']],
-    adminCacheSequence: [admMiss.headers['x-mas-monitoring-cache'], admHit.headers['x-mas-monitoring-cache'], admAfterSubmit.headers['x-mas-monitoring-cache']],
-    singleFlightBurstHeaders: burstHeaders,
-    staleInFlightProtected: true,
-    studentAttemptSubmittedAndPersisted: true,
-    postSubmitWriteFailedClosed: true,
-  };
-
-  evidence.passed = true;
+  const race = await phase('cache-single-flight-and-invalidation-race', () => verifyCacheRace(MonitoringProjectionCache));
+  evidence.checks.cacheSingleFlightAndRace = { status: race ? 'PASS' : 'FAIL' };
+  evidence.passed = evidence.failures.length === 0;
 } catch (err) {
-  evidence.failureDetail = String(err?.stack || err?.message || err);
-  throw err;
+  recordFailure('required-setup', err);
 } finally {
-  if (app) await app.close().catch(() => undefined);
-  if (runtimePool) await runtimePool.end().catch(() => undefined);
+  if (app) await phase('close-fastify', () => app.close());
+  if (runtimePool) await phase('close-runtime-pool', () => runtimePool.end());
   for (const c of Array.from(openClients)) await closeDb(c);
   if (startIssuedProd && !stoppedProd) {
-    await cmd(pgExe('pg_ctl'), ['stop', '-D', dataDirProd, '-m', 'fast', '-w', '-t', '15']).catch(() => undefined);
+    stoppedProd = await phase('stop-production-manifest-test-cluster', async () => {
+      await cmd(pgExe('pg_ctl'), ['stop', '-D', dataDirProd, '-m', 'fast', '-w', '-t', '15']);
+      return true;
+    });
   }
   if (startIssuedStg && !stoppedStg) {
-    await cmd(pgExe('pg_ctl'), ['stop', '-D', dataDir, '-m', 'fast', '-w', '-t', '15']).catch(() => undefined);
+    stoppedStg = await phase('stop-staging-test-cluster', async () => {
+      await cmd(pgExe('pg_ctl'), ['stop', '-D', dataDir, '-m', 'fast', '-w', '-t', '15']);
+      return true;
+    });
   }
-  fs.rmSync(runDir, { recursive: true, force: true });
-  fs.rmSync(mediaRoot, { recursive: true, force: true });
+  if ((!startIssuedProd || stoppedProd) && (!startIssuedStg || stoppedStg)) {
+    await phase('remove-ci-run-directory', () => fs.rmSync(runDir, { recursive: true, force: true }));
+  }
+  evidence.passed = evidence.passed && evidence.failures.length === 0;
+  evidence.failureDetail = evidence.failures[0] ?? null;
   fs.writeFileSync(path.join(root, 'bukti-sl11-rc11-pg16.json'), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
 }
 
 console.log(JSON.stringify(evidence, null, 2));
+if (!evidence.passed) process.exitCode = 1;
