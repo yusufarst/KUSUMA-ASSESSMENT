@@ -23,6 +23,7 @@
  *  - Student answer persistence & submission integrity (start -> save batch -> submit -> fail-closed)
  *
  * Outputs sanitized bukti-sl11-rc11-pg16.json.
+ * Use --runtime-preflight-only to check the same app startup without starting PostgreSQL.
  */
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -59,6 +60,7 @@ const hosted =
   process.platform === 'linux';
 
 const pgBinArg = process.argv[2];
+const preflightOnly = pgBinArg === '--runtime-preflight-only';
 if (!pgBinArg && !hosted) {
   throw new Error('Berikan direktori bin PostgreSQL 16 di argumen CLI atau jalankan di GitHub Actions Ubuntu.');
 }
@@ -84,7 +86,7 @@ function resolveSafe(relativePath, mustExist = true) {
 }
 
 const { Client } = createRequire(resolveSafe('apps/server/package.json'))('pg');
-const pgBin = hosted ? '/usr/lib/postgresql/16/bin' : resolveSafe(pgBinArg);
+const pgBin = preflightOnly ? null : hosted ? '/usr/lib/postgresql/16/bin' : resolveSafe(pgBinArg);
 const pgExe = (name) => {
   const abs = path.join(pgBin, name + (process.platform === 'win32' ? '.exe' : ''));
   if (!hosted) return resolveSafe(abs);
@@ -202,6 +204,7 @@ const evidence = {
   releaseId: RC11_RELEASE_PIN.releaseId,
   revision,
   hosted,
+  mode: preflightOnly ? 'runtime-preflight-only' : 'postgres16',
   executedAt: new Date().toISOString(),
   pgVersion: null,
   checks: {},
@@ -217,12 +220,14 @@ let stoppedStg = false;
 let stoppedProd = false;
 let runtimePool = null;
 let app = null;
+let ownedRunDir = null;
 
 function recordFailure(phase, err) {
   // SQL errors can carry synthetic credentials in their detail fields. Record metadata only.
   const failure = { phase, type: err.name, code: err.code ?? null, constraint: err.constraint ?? null };
   if (err instanceof EnvValidationError) Object.assign(failure, safeEnvDiagnostic(err.message, appEnv));
   if (err.address === loopbackHost && [port, portProd].includes(err.port)) failure.port = err.port;
+  if (err instanceof CiLoginError) Object.assign(failure, err.diagnostic);
   if (err.code === 'ERR_ASSERTION') {
     // Only the explicit assertion label, never serialized actual/expected rows.
     failure.assertion = err.message.split('\n', 1)[0].slice(0, 180);
@@ -249,14 +254,17 @@ async function verifySeedInDatabase(db, databaseName, test, nowMs, seed) {
   }
 }
 
-async function verifyLiveApplication({ serverConfig, mig, fixture }) {
+class CiLoginError extends Error {
+  constructor(role, httpStatus, applicationCode) {
+    super('Synthetic actor login failed');
+    this.name = 'CiLoginError';
+    this.diagnostic = { role, httpStatus, applicationCode };
+  }
+}
+
+async function verifyLiveApplication({ mig, fixture }) {
   const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 } = fixture;
   const studentId = `${tag}-STU-0001`;
-  runtimePool = createRuntimePool(serverConfig.db);
-  const mediaStore = new LocalMediaStore({ rootDir: serverConfig.media.rootDir });
-  await mediaStore.init();
-  app = buildApp({ config: serverConfig, pool: runtimePool, mediaStore, logger: false,
-    realtime: { notifications: false } });
 
   async function login(id, roleHint, devId) {
     const res = await app.inject({
@@ -264,10 +272,22 @@ async function verifyLiveApplication({ serverConfig, mig, fixture }) {
       url: '/api/auth/login',
       payload: { identifier: id, password: PASS_ALL, role_hint: roleHint, client_type: 'WEB_BROWSER', device_id: devId },
     });
-    assert.equal(res.statusCode, 200, `HTTP login ${roleHint}`);
-    const token = res.json().accessToken;
-    assert.equal(typeof token, 'string', `Access token for ${roleHint}`);
-    return token;
+    let payload;
+    try {
+      payload = res.json();
+    } catch {
+      throw new CiLoginError(roleHint, res.statusCode, 'INVALID_LOGIN_RESPONSE');
+    }
+    if (res.statusCode !== 200) {
+      const code = payload?.error;
+      const applicationCode = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code)
+        ? code : 'UNCLASSIFIED_LOGIN_FAILURE';
+      throw new CiLoginError(roleHint, res.statusCode, applicationCode);
+    }
+    if (typeof payload?.accessToken !== 'string' || !payload.accessToken.trim()) {
+      throw new CiLoginError(roleHint, res.statusCode, 'MISSING_ACCESS_TOKEN');
+    }
+    return payload.accessToken;
   }
   const rpc = (tok, fn, payload) => app.inject({
     method: 'POST', url: `/api/database/rpc/${fn}`,
@@ -277,10 +297,13 @@ async function verifyLiveApplication({ serverConfig, mig, fixture }) {
     assert.equal(res.statusCode, status, `${label}: HTTP ${res.statusCode}, expected ${status}`);
     return res.json();
   };
-  const tokAdm = await login(admin.id, 'ADMIN', 'rc11-adm-dev');
-  const tokPgw1 = await login(proctor1.id, 'PENGAWAS', 'rc11-p1-dev');
-  const tokPgw2 = await login(proctor2.id, 'PENGAWAS', 'rc11-p2-dev');
-  const tokStu = await login(studentId, 'SISWA', 'rc11-s1-dev');
+  const tokAdm = await phase('http-login-admin', () => login(admin.id, 'ADMIN', 'rc11-adm-dev'));
+  const tokPgw1 = await phase('http-login-proctor-1', () => login(proctor1.id, 'PENGAWAS', 'rc11-p1-dev'));
+  const tokPgw2 = await phase('http-login-proctor-2', () => login(proctor2.id, 'PENGAWAS', 'rc11-p2-dev'));
+  const tokStu = await phase('http-login-student', () => login(studentId, 'SISWA', 'rc11-s1-dev'));
+  if (![tokAdm, tokPgw1, tokPgw2, tokStu].every(Boolean)) {
+    return { status: 'BLOCKED', prerequisite: 'authenticated-logins' };
+  }
 
   const proctorPayload = { p_sesi_id: SESI, p_ruang_id: room1 };
   const adminPayload = {
@@ -425,26 +448,123 @@ async function verifyLiveApplication({ serverConfig, mig, fixture }) {
 
 
 let setupPhase = 'fastify-config-preflight';
-try {
+
+function realDirectory(dir) {
+  const stat = fs.lstatSync(resolveSafe(dir), { bigint: true });
+  assert.ok(stat.isDirectory(), 'CI directory must be a real directory');
+  return stat;
+}
+
+function checkPrivateDirectory(stat) {
+  if (process.platform === 'win32') return;
+  assert.equal(stat.mode & 0o777n, 0o700n, 'CI directory must have mode 0700');
+  assert.equal(stat.uid, BigInt(process.getuid()), 'CI directory must be owned by the test process');
+}
+
+async function runRuntimePreflight() {
   const serverConfig = validateEnv(appEnv);
-  const { database: mainDbName } = serverConfig.db;
   evidence.checks.fastifyConfiguration = {
     status: 'PASS',
     nodeEnv: serverConfig.nodeEnv,
     dbHost: serverConfig.db.host,
     dbPort: serverConfig.db.port,
-    database: mainDbName,
+    database: serverConfig.db.database,
     runtimeRole: serverConfig.db.user,
     mediaDelivery: serverConfig.media.delivery,
     trustProxyHops: serverConfig.server.trustProxyHops,
   };
 
+  setupPhase = 'owned-run-directory-preflight';
+  fs.mkdirSync(runDir, { mode: 0o700 });
+  ownedRunDir = realDirectory(runDir);
+  checkPrivateDirectory(ownedRunDir);
+
+  setupPhase = 'fastify-media-preflight';
+  const media = serverConfig.media;
+  assert.equal(path.relative(runDir, media.rootDir), 'media', 'Configured media root must belong to this CI run');
+  const mediaStore = new LocalMediaStore({
+    rootDir: media.rootDir,
+    minFreeBytes: media.minFreeBytes,
+    maxConcurrentUploads: media.maxConcurrentUploads,
+    reconcileGraceMs: media.reconcileGraceMs,
+  });
+  const unavailable = { name: 'MediaStoreError', code: 'MEDIA_ROOT_UNAVAILABLE' };
+  const unsafe = { name: 'MediaStoreError', code: 'MEDIA_ROOT_UNSAFE' };
+  await assert.rejects(() => mediaStore.init(), unavailable, 'Missing configured media directory must be rejected');
+  const unsafeFile = path.join(runDir, 'unsafe-media-file');
+  fs.writeFileSync(unsafeFile, '', { flag: 'wx', mode: 0o600 });
+  await assert.rejects(() => new LocalMediaStore({ rootDir: unsafeFile }).init(), unsafe,
+    'A regular file must be rejected as a media root');
+  const posix = process.platform !== 'win32';
+  if (posix) {
+    const unsafeMode = path.join(runDir, 'unsafe-media-mode');
+    fs.mkdirSync(unsafeMode, { mode: 0o700 });
+    fs.chmodSync(resolveSafe(unsafeMode), 0o702);
+    await assert.rejects(() => new LocalMediaStore({ rootDir: unsafeMode }).init(), unsafe,
+      'A world-writable media root must be rejected');
+  }
+  fs.mkdirSync(media.rootDir, { mode: 0o700 });
+  checkPrivateDirectory(realDirectory(media.rootDir));
+  await mediaStore.init();
+  const mediaDirectories = ['objects/exam-media', 'staging', 'journal', 'quarantine', 'retired/exam-media'];
+  for (const child of mediaDirectories) realDirectory(path.join(media.rootDir, child));
+  evidence.checks.mediaInitialization = {
+    status: 'PASS', root: 'media', subdirectories: mediaDirectories.length,
+    missingRoot: unavailable.code, regularFileRoot: unsafe.code,
+    posixOwnerAndMode: posix ? 'PASS' : 'NOT_APPLICABLE',
+    posixWorldWritableRoot: posix ? unsafe.code : 'NOT_APPLICABLE',
+  };
+
+  setupPhase = 'fastify-runtime-preflight';
+  const db = serverConfig.db;
+  runtimePool = createRuntimePool(db);
+  const poolOptions = runtimePool.options;
+  assert.ok(
+    poolOptions.host === loopbackHost && poolOptions.port === port && poolOptions.database === db.database &&
+    poolOptions.user === 'mas_app_runtime' && poolOptions.max === db.poolMax && poolOptions.password === db.password &&
+    poolOptions.statement_timeout === db.statementTimeoutMs && poolOptions.idleTimeoutMillis === db.idleTimeoutMs &&
+    poolOptions.connectionTimeoutMillis === db.connectTimeoutMs,
+    'Fastify runtime pool disagrees with the isolated test configuration',
+  );
+  app = buildApp({ config: serverConfig, pool: runtimePool, mediaStore, logger: false,
+    realtime: { notifications: false } });
+  await app.ready();
+  const health = await app.inject({ method: 'GET', url: '/healthz' });
+  assert.equal(health.statusCode, 200, 'Fastify health preflight HTTP status');
+  assert.equal(health.json().status, 'ok', 'Fastify health preflight response');
+  assert.equal(runtimePool.totalCount, 0, 'Runtime preflight must not open a database connection');
+  evidence.checks.runtimeInitialization = { status: 'PASS', healthHttp: health.statusCode, dbConnections: 0, poolMax: db.poolMax };
+  return serverConfig;
+}
+
+async function verifyRuntimeDatabase(mainDbName) {
+  const { rows: [identity] } = await runtimePool.query(`
+    SELECT current_database() AS db_name, current_user AS db_role,
+      host(inet_server_addr()) AS db_host, inet_server_port() AS db_port,
+      has_schema_privilege('auth', 'USAGE')
+        AND has_function_privilege('auth.rpc_internal_login_prepare(text,text,text,text,text,int,int,int,int)', 'EXECUTE')
+        AND has_function_privilege('auth.rpc_internal_session_lifecycle(text,jsonb)', 'EXECUTE')
+        AND has_function_privilege('auth.rpc_internal_verify_session_and_credentials(text,jsonb)', 'EXECUTE')
+        AS auth_ready
+  `);
+  assert.deepEqual(identity, {
+    db_name: mainDbName, db_role: 'mas_app_runtime', db_host: loopbackHost, db_port: port, auth_ready: true,
+  }, 'Runtime PostgreSQL identity and authentication RPC privileges');
+  const ready = await app.inject({ method: 'GET', url: '/readyz' });
+  assert.equal(ready.statusCode, 200, `Database readiness HTTP ${ready.statusCode}`);
+  const payload = ready.json();
+  assert.equal(payload.readiness, 'ready', 'Fastify readiness state');
+  assert.equal(payload.database, 'ok', 'Fastify readiness database state');
+  return { status: 'PASS', readyHttp: ready.statusCode, runtimeRole: identity.db_role, authRpcPrivileges: true };
+}
+
+async function runPostgresSuite(serverConfig) {
+  const { database: mainDbName } = serverConfig.db;
   setupPhase = 'staging-port-preflight';
   await assertLoopbackPortAvailable(port);
   evidence.checks.stagingPortPreflight = { status: 'PASS', port };
 
   setupPhase = 'required-setup';
-  fs.mkdirSync(runDir, { recursive: true });
   cleanEnv.TEMP = runDir;
   cleanEnv.TMP = runDir;
 
@@ -488,6 +608,8 @@ try {
 
   const mainCtx = await bootstrapDatabase(port, mainDbName, APPROVED_MIGRATION_MANIFEST, 49);
   await closeDb(mainCtx.boot);
+  const runtimeReady = await phase('fastify-db-readiness', () => verifyRuntimeDatabase(mainDbName));
+  evidence.checks.runtimeDatabase = runtimeReady ?? { status: 'FAIL' };
 
   // Upgrade L42 -> 49 and L48 -> 49 preserving existing data
   for (const startStep of [42, 48]) {
@@ -684,16 +806,25 @@ try {
     });
     if (explain) evidence.explainPlans = explain;
 
-    const monitoring = await phase('fastify-monitoring-rbac-and-integrity', () => verifyLiveApplication({
-      serverConfig, mig, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 },
-    }));
-    evidence.checks.monitoringRbacCacheAndStudentIntegrity = monitoring ?? { status: 'FAIL' };
+    if (runtimeReady) {
+      const monitoring = await phase('fastify-monitoring-rbac-and-integrity', () => verifyLiveApplication({
+        mig, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 },
+      }));
+      evidence.checks.monitoringRbacCacheAndStudentIntegrity = monitoring ?? { status: 'FAIL' };
+    } else {
+      evidence.checks.monitoringRbacCacheAndStudentIntegrity = { status: 'BLOCKED', prerequisite: 'fastify-db-readiness' };
+    }
   } else {
     evidence.checks.monitoringRbacCacheAndStudentIntegrity = { status: 'BLOCKED', prerequisite: 'operational-fixture' };
   }
 
   const race = await phase('cache-single-flight-and-invalidation-race', () => verifyCacheRace(MonitoringProjectionCache));
   evidence.checks.cacheSingleFlightAndRace = { status: race ? 'PASS' : 'FAIL' };
+}
+
+try {
+  const serverConfig = await runRuntimePreflight();
+  if (!preflightOnly) await runPostgresSuite(serverConfig);
   evidence.passed = evidence.failures.length === 0;
 } catch (err) {
   recordFailure(setupPhase, err);
@@ -713,12 +844,21 @@ try {
       return true;
     });
   }
-  if ((!startIssuedProd || stoppedProd) && (!startIssuedStg || stoppedStg)) {
-    await phase('remove-ci-run-directory', () => fs.rmSync(runDir, { recursive: true, force: true }));
+  if (ownedRunDir && (!startIssuedProd || stoppedProd) && (!startIssuedStg || stoppedStg)) {
+    const removed = await phase('remove-ci-owned-run-directory', () => {
+      const actual = realDirectory(runDir);
+      assert.ok(actual.dev === ownedRunDir.dev && actual.ino === ownedRunDir.ino,
+        'CI run directory identity changed before cleanup');
+      fs.rmSync(runDir, { recursive: true });
+      return true;
+    });
+    evidence.checks.runDirectoryCleanup = { status: removed ? 'PASS' : 'FAIL' };
   }
   evidence.passed = evidence.passed && evidence.failures.length === 0;
   evidence.failureDetail = evidence.failures[0] ?? null;
-  fs.writeFileSync(path.join(root, 'bukti-sl11-rc11-pg16.json'), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
+  if (!preflightOnly) {
+    fs.writeFileSync(path.join(root, 'bukti-sl11-rc11-pg16.json'), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
+  }
 }
 
 console.log(JSON.stringify(evidence, null, 2));
