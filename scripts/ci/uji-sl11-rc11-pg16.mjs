@@ -19,7 +19,7 @@
  *  - Real RBAC & cross-room 403 denial + internal-only rpc_verify_monitoring_scope 403 denial
  *  - Cache MISS, HIT, single-flight COALESCED, invalidation, and stale-in-flight race protection
  *  - Actual authorized incident-history pagination (rpc_get_attempt_violation_history)
- *  - Representative EXPLAIN (ANALYZE, BUFFERS) on synthetic 12-room / 360-student dataset
+ *  - Representative EXPLAIN (ANALYZE, BUFFERS) on synthetic 12-room / 427-student dataset
  *  - Student answer persistence & submission integrity (start -> save batch -> submit -> fail-closed)
  *
  * Outputs sanitized bukti-sl11-rc11-pg16.json.
@@ -263,7 +263,7 @@ class CiLoginError extends Error {
 }
 
 async function verifyLiveApplication({ mig, fixture }) {
-  const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 } = fixture;
+  const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admins, proctors, studentCount } = fixture;
   const studentId = `${tag}-STU-0001`;
 
   async function login(id, roleHint, devId) {
@@ -297,11 +297,18 @@ async function verifyLiveApplication({ mig, fixture }) {
     assert.equal(res.statusCode, status, `${label}: HTTP ${res.statusCode}, expected ${status}`);
     return res.json();
   };
-  const tokAdm = await phase('http-login-admin', () => login(admin.id, 'ADMIN', 'rc11-adm-dev'));
-  const tokPgw1 = await phase('http-login-proctor-1', () => login(proctor1.id, 'PENGAWAS', 'rc11-p1-dev'));
-  const tokPgw2 = await phase('http-login-proctor-2', () => login(proctor2.id, 'PENGAWAS', 'rc11-p2-dev'));
+  const adminTokens = [];
+  for (const [index, admin] of admins.entries()) {
+    adminTokens.push(await phase(`http-login-admin-${index + 1}`, () => login(admin.id, 'ADMIN', `rc11-adm-${index + 1}`)));
+  }
+  const proctorTokens = [];
+  for (const [index, proctor] of proctors.entries()) {
+    proctorTokens.push(await phase(`http-login-proctor-${index + 1}`, () => login(proctor.id, 'PENGAWAS', `rc11-p${index + 1}-dev`)));
+  }
+  const tokAdm = adminTokens[0];
+  const [tokPgw1, tokPgw2] = proctorTokens;
   const tokStu = await phase('http-login-student', () => login(studentId, 'SISWA', 'rc11-s1-dev'));
-  if (![tokAdm, tokPgw1, tokPgw2, tokStu].every(Boolean)) {
+  if (![...adminTokens, ...proctorTokens, tokStu].every(Boolean)) {
     return { status: 'BLOCKED', prerequisite: 'authenticated-logins' };
   }
 
@@ -319,7 +326,7 @@ async function verifyLiveApplication({ mig, fixture }) {
 
     const pgwMiss = await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', proctorPayload);
     const seats = requireStatus(pgwMiss, 200, 'Assigned proctor snapshot').participants;
-    assert.equal(seats.length, 30, 'Operational seats per room');
+    assert.equal(seats.length, proctors[0].seats, 'Operational seats in the first room');
     assert.equal(headers(pgwMiss), 'MISS', 'Proctor cold cache');
     const pgwHit = await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', proctorPayload);
     requireStatus(pgwHit, 200, 'Assigned proctor cached snapshot');
@@ -329,17 +336,25 @@ async function verifyLiveApplication({ mig, fixture }) {
     requireStatus(await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', { ...proctorPayload, p_ruang_id: room2 }),
       403, 'Cross-room uncached snapshot');
 
+    const otherRooms = await Promise.all(proctors.slice(1).map((proctor, index) =>
+      rpc(proctorTokens[index + 1], 'rpc_get_proctor_room_snapshot', { ...proctorPayload, p_ruang_id: proctor.room })));
+    for (const [index, res] of otherRooms.entries()) {
+      const body = requireStatus(res, 200, 'Assigned proctor snapshot across the operational rooms');
+      assert.equal(body.participants.length, proctors[index + 1].seats, 'Operational seats in the assigned room');
+    }
+
     const admMiss = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload);
     const page1 = requireStatus(admMiss, 200, 'Admin first page');
     assert.equal(headers(admMiss), 'MISS', 'Admin cold cache');
-    assert.equal(page1.total_matching, 360, 'Admin complete match count');
+    assert.equal(page1.total_matching, studentCount, 'Admin complete match count');
     assert.equal(page1.participants.length, 50, 'Admin bounded page size');
     const admHit = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload);
     requireStatus(admHit, 200, 'Admin cached snapshot');
     assert.equal(headers(admHit), 'HIT', 'Admin warm cache');
 
-    const burst = await Promise.all(Array.from({ length: 5 }, () =>
-      rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', { ...adminPayload, p_offset: 50 })));
+    assert.equal(new Set(adminTokens).size, admins.length, 'Operational admin actors must have distinct sessions');
+    const burst = await Promise.all(adminTokens.map((token) =>
+      rpc(token, 'rpc_get_admin_monitoring_snapshot', { ...adminPayload, p_offset: 50 })));
     const firstIds = new Set(page1.participants.map((row) => row.id_siswa));
     assert.equal(firstIds.size, 50, 'Unique identities on admin page 1');
     for (const res of burst) {
@@ -351,7 +366,10 @@ async function verifyLiveApplication({ mig, fixture }) {
     const burstHeaders = burst.map(headers);
     assert.equal(burstHeaders.filter((status) => status === 'MISS').length, 1, 'One cold computation per burst');
     assert.ok(burstHeaders.every((status) => ['MISS', 'COALESCED', 'HIT'].includes(status)), 'Admin burst cache outcomes');
-    return { proctorCache: ['MISS', 'HIT'], adminCache: ['MISS', 'HIT'], burstHeaders, crossRoomDenied: 403 };
+    return {
+      proctorCache: ['MISS', 'HIT'], adminCache: ['MISS', 'HIT'], burstHeaders, crossRoomDenied: 403,
+      monitoredRooms: otherRooms.length + 1, concurrentAdminActors: adminTokens.length,
+    };
   });
 
   const admission = await phase('http-student-start-and-autosave', async () => {
@@ -766,12 +784,23 @@ async function runPostgresSuite(serverConfig) {
     const room1 = liveFixture.rooms.find((room) => room.ruang_id === `${tag}-R1A`).ruang_id;
     const room2 = liveFixture.rooms.find((room) => room.ruang_id === `${tag}-R2A`).ruang_id;
     const staff = (await mig.query(
-      'SELECT user_id AS uid, linked_entity_id AS id FROM public.user_roles WHERE linked_entity_id = ANY($1::text[])',
-      [[`${tag}-ADM-1`, `${tag}-PRW-1`, `${tag}-PRW-2`]],
+      `SELECT user_id AS uid, linked_entity_id AS id FROM public.user_roles
+       WHERE role IN ('ADMIN', 'PENGAWAS') AND active AND linked_entity_id LIKE $1`,
+      [`${tag}-%`],
     )).rows;
-    const [admin, proctor1, proctor2] = ['ADM-1', 'PRW-1', 'PRW-2'].map((suffix) =>
-      staff.find((actor) => actor.id === `${tag}-${suffix}`));
-    assert.ok(admin && proctor1 && proctor2, 'Operational staff identities missing');
+    const admins = Array.from({ length: operational.counts.admins }, (_, index) =>
+      staff.find((actor) => actor.id === `${tag}-ADM-${index + 1}`));
+    assert.ok(admins.every(Boolean), 'Operational admin identities missing');
+    const proctors = Array.from({ length: operational.counts.proctors }, (_, index) => {
+      const actor = staff.find((row) => row.id === `${tag}-PRW-${index + 1}`);
+      const assignment = assigned.find((row) => row.auth_user_id === actor?.uid);
+      const room = liveFixture.rooms.find((row) => row.ruang_id === assignment?.ruang_id);
+      assert.ok(actor && room, 'Operational proctor or assigned room missing');
+      return { ...actor, room: room.ruang_id, seats: room.seats };
+    });
+    assert.equal(new Set(proctors.map((actor) => actor.room)).size, operational.roomCount, 'Exactly one proctor per room');
+    const [admin] = admins;
+    const [proctor1, proctor2] = proctors;
     assert.ok(assigned.some((actor) => actor.auth_user_id === proctor1.uid && actor.ruang_id === room1) &&
       assigned.some((actor) => actor.auth_user_id === proctor2.uid && actor.ruang_id === room2), 'Operational proctor placement');
 
@@ -808,7 +837,7 @@ async function runPostgresSuite(serverConfig) {
 
     if (runtimeReady) {
       const monitoring = await phase('fastify-monitoring-rbac-and-integrity', () => verifyLiveApplication({
-        mig, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admin, proctor1, proctor2 },
+        mig, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admins, proctors, studentCount: operational.counts.students },
       }));
       evidence.checks.monitoringRbacCacheAndStudentIntegrity = monitoring ?? { status: 'FAIL' };
     } else {

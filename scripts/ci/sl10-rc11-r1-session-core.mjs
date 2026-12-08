@@ -173,7 +173,10 @@ export function resolveProfileStageCounts(profile, explicitCeiling = null) {
   const stage = RC11_ADAPTIVE_STAGES.find((s) => s.id === profile);
   const fullProf = RC11_PROFILES[profile];
   const baseTotal = explicitCeiling ?? stage?.totalUsers ?? fullProf?.total ?? RC11_RELEASE_PIN.maxConcurrentCeiling;
-  if (stage && explicitCeiling === null) {
+  if (profile === 'Operational12Room' && explicitCeiling !== null && explicitCeiling !== stage.totalUsers) {
+    throw new Error('Operational12Room requires the full 450-actor composition.');
+  }
+  if (stage && (explicitCeiling === null || profile === 'Operational12Room')) {
     return {
       students: stage.students,
       teachers: stage.teachers,

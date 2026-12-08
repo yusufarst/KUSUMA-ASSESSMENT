@@ -40,7 +40,7 @@ export const RC11_R1_RESOURCE_BUDGET = Object.freeze({
 export const RC11_ADAPTIVE_STAGES = Object.freeze([
   { id: 'Ramp100', students: 96, teachers: 2, proctors: 1, admins: 1, totalUsers: 100, defaultSec: 180 },
   { id: 'Ramp250', students: 240, teachers: 5, proctors: 3, admins: 2, totalUsers: 250, defaultSec: 240 },
-  { id: 'Operational12Room', students: 360, teachers: 6, proctors: 12, admins: 2, totalUsers: 380, defaultSec: 300 },
+  { id: 'Operational12Room', students: 427, teachers: 6, proctors: 12, admins: 5, totalUsers: 450, defaultSec: 300 },
   { id: 'Ramp427', students: 410, teachers: 8, proctors: 6, admins: 3, totalUsers: 427, defaultSec: 300 },
   { id: 'Ramp500', students: 480, teachers: 10, proctors: 7, admins: 3, totalUsers: 500, defaultSec: 300 },
   { id: 'Ramp750', students: 720, teachers: 15, proctors: 11, admins: 4, totalUsers: 750, defaultSec: 360 },

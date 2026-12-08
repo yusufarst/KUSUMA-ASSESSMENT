@@ -58,7 +58,7 @@ export const profileCases = [
   // profile, students, teachers, proctors, admins, total, rooms, capacity, workload seconds
   ['Ramp100',          96,  2,  1, 1,  100,  3, 40, 180],
   ['Ramp250',         240,  5,  3, 2,  250,  6, 44, 240],
-  ['Operational12Room', 360, 6, 12, 2, 380, 12, 40, 300],
+  ['Operational12Room', 427, 6, 12, 5, 450, 12, 40, 300],
   ['Ramp427',         410,  8,  6, 3,  427, 12, 40, 300],
   ['Ramp500',         480, 10,  7, 3,  500, 12, 44, 300],
   ['Ramp750',         720, 15, 11, 4,  750, 12, 64, 360],
