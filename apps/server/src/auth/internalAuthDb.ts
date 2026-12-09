@@ -227,6 +227,7 @@ export async function withVerifiedSessionDbContext<T>(
     requiredRoles?: readonly ApprovedAppRole[];
     allowMustChangePassword?: boolean;
     statementTimeoutMs?: number;
+    batchSetup?: boolean;
     idempotency?: VerifiedTxIdempotencySpec<T>;
     onSessionVerified?: (session: VerifiedAuthSession) => void;
   }
@@ -276,9 +277,16 @@ export async function withVerifiedSessionDbContext<T>(
   });
 
   try {
-    await client.query('BEGIN');
-    txStarted = true;
-    await client.query(`SET LOCAL statement_timeout = ${timeoutMs}; SET LOCAL jit = off;`);
+    const localSettings = `SET LOCAL statement_timeout = ${timeoutMs}; SET LOCAL jit = off;`;
+    if (options?.batchSetup && !claimContext.lockForMutation && !options.idempotency) {
+      // BEGIN may succeed before a later statement in the same message fails.
+      txStarted = true;
+      await client.query(`BEGIN; ${localSettings}`);
+    } else {
+      await client.query('BEGIN');
+      txStarted = true;
+      await client.query(localSettings);
+    }
 
     const valRes = await client.query<{ result: Record<string, unknown> }>(
       `SELECT auth.rpc_internal_verify_session_and_credentials('VALIDATE_SESSION', $1::jsonb) AS result;`,

@@ -373,6 +373,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
                   requiredRoles: spec.allowedRoles,
                   allowMustChangePassword: spec.allowMustChangePassword,
                   statementTimeoutMs: 4_000,
+                  batchSetup: true,
                 }
               );
               if (isPlainObject(scopeRes) && scopeRes.authorized === true) {
@@ -412,6 +413,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
                       requiredRoles: spec.allowedRoles,
                       allowMustChangePassword: spec.allowMustChangePassword,
                       statementTimeoutMs: spec.statementTimeoutMs,
+                      batchSetup: true,
                     }
                   ),
               });
@@ -432,6 +434,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
                   requiredRoles: spec.allowedRoles,
                   allowMustChangePassword: spec.allowMustChangePassword,
                   statementTimeoutMs: spec.statementTimeoutMs,
+                  batchSetup: true,
                 }
               );
             }

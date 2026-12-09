@@ -44,11 +44,20 @@ interface SessionBehavior {
 
 function createCountingMockPool(
   sessions: Map<string, SessionBehavior>,
-  monitor?: { scope: (room: unknown) => Promise<object>; snapshot: () => Promise<object> }
+  monitor?: {
+    scope: (room: unknown) => Promise<object>;
+    snapshot: () => Promise<object>;
+    batchSetup?: () => void;
+    save?: (answers: unknown) => object;
+    maxConnections?: number;
+  }
 ) {
   let connectCount = 0;
   let beginCount = 0;
   let commitCount = 0;
+  let active = 0;
+  const released: boolean[] = [];
+  const waiting: (() => void)[] = [];
   const queries: string[] = [];
 
   const pool: AuthDbPool = {
@@ -56,19 +65,30 @@ function createCountingMockPool(
     idleCount: 3,
     waitingCount: 0,
     async connect(): Promise<AuthPoolClient> {
+      if (active >= (monitor?.maxConnections ?? Infinity)) {
+        await new Promise<void>((resolve) => { waiting.push(resolve); });
+      } else {
+        active += 1;
+      }
       connectCount += 1;
       return {
         on: () => undefined,
         off: () => undefined,
-        release: () => undefined,
+        release: (discard) => {
+          released.push(Boolean(discard));
+          const next = waiting.shift();
+          if (next) next();
+          else active -= 1;
+        },
         async query<R extends QueryResultRow = QueryResultRow>(
           q: string | { text?: string },
           values?: unknown[]
         ): Promise<QueryResult<R>> {
           const sql = typeof q === 'string' ? q : String(q.text ?? '');
           queries.push(sql.trim());
-          if (sql.trim() === 'BEGIN') {
+          if (sql.trim() === 'BEGIN' || sql.startsWith('BEGIN; SET LOCAL statement_timeout = ')) {
             beginCount += 1;
+            if (sql !== 'BEGIN') monitor?.batchSetup?.();
             return { command: 'BEGIN', rowCount: 0, oid: 0, fields: [], rows: [] };
           }
           if (sql.trim() === 'COMMIT') {
@@ -150,6 +170,10 @@ function createCountingMockPool(
           }
           if (monitor && sql.includes('rpc_get_proctor_room_snapshot')) {
             const result = await monitor.snapshot();
+            return { command: 'SELECT', rowCount: 1, oid: 0, fields: [], rows: [{ result } as unknown as R] };
+          }
+          if (monitor?.save && sql.includes('public.rpc_save_answer_batch(')) {
+            const result = monitor.save(values?.[1]);
             return { command: 'SELECT', rowCount: 1, oid: 0, fields: [], rows: [{ result } as unknown as R] };
           }
           if (sql.includes('rpc_internal_list_active_sessions_filtered')) {
@@ -268,8 +292,10 @@ function createCountingMockPool(
       beginCount = 0;
       commitCount = 0;
       queries.length = 0;
+      released.length = 0;
     },
     counts: () => ({ connectCount, beginCount, commitCount, queries: [...queries] }),
+    lifecycle: () => ({ active, released: [...released], waiting: waiting.length }),
   };
 }
 
@@ -489,9 +515,23 @@ it('keeps verified monitoring POSTs alive after the request body closes, and iso
   let disconnected = 0;
   const monitoringErrors: string[] = [];
   let snapshots = 0;
+  let setupFailureCode: string | null = null;
+  const answers = [{ id_soal: 'Q1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', revision: 1 }];
   let heldSnapshot: Promise<void> | undefined;
   let releaseSnapshot = () => {};
   const mock = createCountingMockPool(sessions, {
+    maxConnections: 2,
+    batchSetup() {
+      if (setupFailureCode) {
+        const code = setupFailureCode;
+        setupFailureCode = null;
+        throw Object.assign(new Error('SET LOCAL failed after BEGIN'), { code });
+      }
+    },
+    save(payload) {
+      expect(typeof payload === 'string' ? JSON.parse(payload) : payload).toMatchObject(answers);
+      return { saved: true, upserted_count: 1 };
+    },
     async scope(room) {
       await new Promise<void>((resolve) => setImmediate(resolve));
       if (room === 'ROOM-DENIED') throw Object.assign(new Error('Scope denied'), { code: '42501' });
@@ -529,22 +569,43 @@ it('keeps verified monitoring POSTs alive after the request body closes, and iso
   try {
     await check(await monitor('ROOM-A'), 'MISS', 1);
     expect(incomingCloses).toBeGreaterThan(0);
+    expect(mock.counts()).toMatchObject({ connectCount: 2, beginCount: 2, commitCount: 2 });
+    const coldQueries = mock.counts().queries;
+    expect(coldQueries).toHaveLength(12);
+    expect(coldQueries[0]).toBe('BEGIN; SET LOCAL statement_timeout = 4000; SET LOCAL jit = off;');
+    expect(coldQueries[6]).toBe('BEGIN; SET LOCAL statement_timeout = 8000; SET LOCAL jit = off;');
+    expect(coldQueries.filter((query) => query.includes('VALIDATE_SESSION'))).toHaveLength(2);
+    expect(mock.lifecycle()).toEqual({ active: 0, waiting: 0, released: [false, false] });
+    mock.resetCounters();
     await check(await monitor('ROOM-A'), 'HIT', 1);
+    expect(mock.counts().queries).toEqual(coldQueries.slice(0, 6));
+    expect(mock.lifecycle()).toEqual({ active: 0, waiting: 0, released: [false] });
     const denied = await monitor('ROOM-DENIED');
     expect(denied.status).toBe(403);
     expect(denied.headers.get('x-mas-monitoring-cache')).toBeNull();
     await denied.text();
 
     heldSnapshot = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+    mock.resetCounters();
     const departing = expect(monitor('ROOM-B', controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     await expect.poll(() => snapshots).toBe(2);
     const follower = monitor('ROOM-B');
     await expect.poll(() => incomingCloses).toBe(5);
+    await expect.poll(() => mock.lifecycle()).toEqual({ active: 1, waiting: 0, released: [false, false] });
+    const write = await post('rpc_save_answer_batch', { p_attempt_id: UUID_3, p_answers: answers }, student);
+    expect(write.status).toBe(200);
+    expect(await write.json()).toMatchObject({ saved: true, upserted_count: 1 });
+    expect(mock.counts().queries).toContain('BEGIN');
+    expect(mock.lifecycle()).toEqual({ active: 1, waiting: 0, released: [false, false, false] });
     controller.abort();
     await departing;
     await expect.poll(() => disconnected).toBe(1);
+    expect(mock.lifecycle().active).toBe(1);
     releaseSnapshot();
     await check(await follower, 'COALESCED', 2);
+    // 12 producer calls + 6 follower calls + 7 unchanged student calls.
+    expect(mock.counts().queries).toHaveLength(25);
+    expect(mock.lifecycle()).toEqual({ active: 0, waiting: 0, released: [false, false, false, false] });
     await check(await monitor('ROOM-B'), 'HIT', 2);
 
     heldSnapshot = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
@@ -572,6 +633,21 @@ it('keeps verified monitoring POSTs alive after the request body closes, and iso
     await revoked.text();
     expect(snapshots).toBe(4);
     expect(monitoringErrors).not.toContain('AbortError');
+    session.revoked = false;
+    mock.resetCounters();
+    setupFailureCode = 'XX000';
+    const failed = await monitor('ROOM-C');
+    expect(failed.status).toBe(500);
+    expect(failed.headers.get('x-mas-monitoring-cache')).toBeNull();
+    await failed.text();
+    expect(mock.counts().queries).toEqual([coldQueries[0], 'ROLLBACK', coldQueries[5]]);
+    expect(mock.lifecycle()).toEqual({ active: 0, waiting: 0, released: [false] });
+    await check(await monitor('ROOM-C'), 'HIT', 4);
+    mock.resetCounters();
+    setupFailureCode = '08006';
+    await (await monitor('ROOM-C')).text();
+    expect(mock.counts().queries).toEqual([coldQueries[0], 'ROLLBACK']);
+    expect(mock.lifecycle()).toEqual({ active: 0, waiting: 0, released: [true] });
   } finally {
     controller.abort();
     releaseSnapshot();
