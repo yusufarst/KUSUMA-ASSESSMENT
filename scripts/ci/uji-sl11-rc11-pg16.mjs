@@ -61,6 +61,11 @@ const hosted =
 
 const pgBinArg = process.argv[2];
 const preflightOnly = pgBinArg === '--runtime-preflight-only';
+const s07Only = pgBinArg === '--studentonly1000-s07';
+if (s07Only && (!hosted || process.env.GITHUB_REPOSITORY !== 'yusufarst/KUSUMA-ASSESSMENT' ||
+    process.env.GITHUB_REF !== 'refs/heads/codex/studentonly1000-s07-pg16')) {
+  throw new Error('Gate S07 hanya diizinkan pada job GitHub-hosted dan cabang CI S07 yang dipatok.');
+}
 if (!pgBinArg && !hosted) {
   throw new Error('Berikan direktori bin PostgreSQL 16 di argumen CLI atau jalankan di GitHub Actions Ubuntu.');
 }
@@ -200,11 +205,11 @@ async function bootstrapDatabase(targetPort, dbName, manifest, limit = manifest.
 }
 
 const evidence = {
-  suite: 'SL11-RC11-PG16-CI',
-  releaseId: RC11_RELEASE_PIN.releaseId,
+  suite: s07Only ? 'STUDENTONLY1000-S07-PG16' : 'SL11-RC11-PG16-CI',
+  releaseId: s07Only ? 'MAS-V4-SL9-RELEASE-2026-12-09-L49P-KUSUMA-RC11-RAMP750-DB-PATH' : RC11_RELEASE_PIN.releaseId,
   revision,
   hosted,
-  mode: preflightOnly ? 'runtime-preflight-only' : 'postgres16',
+  mode: preflightOnly ? 'runtime-preflight-only' : s07Only ? 'studentonly1000-s07' : 'postgres16',
   executedAt: new Date().toISOString(),
   pgVersion: null,
   checks: {},
@@ -658,6 +663,49 @@ async function runPostgresSuite(serverConfig) {
   assert.equal(computeLedgerPrefixDigest(PRODUCTION_MIGRATION_MANIFEST), expectedProd49);
 
   const mainCtx = await bootstrapDatabase(port, mainDbName, APPROVED_MIGRATION_MANIFEST, 49);
+  if (s07Only) {
+    setupPhase = 'studentonly1000-s07';
+    await app.close();
+    app = null;
+    await runtimePool.end();
+    runtimePool = null;
+    const { runFocusedS07 } = await import('./uji-studentonly1000-s07-pg16.mjs');
+    const { rows: [cluster] } = await mainCtx.boot.query(
+      "SELECT current_setting('data_directory') AS directory, oid::text AS oid FROM pg_database WHERE datname = current_database();",
+    );
+    assert.equal(cluster.directory, dataDir, 'Owned isolated PostgreSQL data directory');
+    assert.match(mainDbName, /^mas_v4_sl2_test_rc11_main$/);
+    evidence.focusedS07 = {};
+    try {
+      await runFocusedS07({
+        root, runDir, appEnv, db: mainCtx.migrator, hashPassword: hashPasswordArgon2id,
+        evidence: evidence.focusedS07,
+      });
+    } finally {
+      await closeDb(mainCtx.migrator);
+      await closeDb(mainCtx.boot);
+      const sys = await connectDb(port);
+      try {
+        const ownership = await sys.query(
+          "SELECT current_setting('data_directory') AS directory, oid::text AS oid FROM pg_database WHERE datname = $1;",
+          [mainDbName],
+        );
+        assert.deepEqual(ownership.rows, [cluster], 'Owned S07 database identity before drop');
+        await sys.query('DROP DATABASE ' + sys.escapeIdentifier(mainDbName));
+        const absent = await sys.query('SELECT count(*)::int AS count FROM pg_database WHERE datname = $1;', [mainDbName]);
+        const system = await sys.query("SELECT count(*)::int AS count FROM pg_database WHERE datname = 'postgres';");
+        assert.equal(absent.rows[0].count, 0, 'Owned S07 database was removed');
+        assert.equal(system.rows[0].count, 1, 'System database remains present');
+        evidence.focusedS07.cases ??= {};
+        evidence.focusedS07.cases['18_OWNED_DATABASE_CLEANUP'] = {
+          result: 'PASS', databaseDropped: true, systemDatabasePresent: true,
+        };
+      } finally {
+        await closeDb(sys);
+      }
+    }
+    return;
+  }
   await closeDb(mainCtx.boot);
   const runtimeReady = await phase('fastify-db-readiness', () => verifyRuntimeDatabase(mainDbName));
   evidence.checks.runtimeDatabase = runtimeReady ?? { status: 'FAIL' };
@@ -922,7 +970,8 @@ try {
   evidence.passed = evidence.passed && evidence.failures.length === 0;
   evidence.failureDetail = evidence.failures[0] ?? null;
   if (!preflightOnly) {
-    fs.writeFileSync(path.join(root, 'bukti-sl11-rc11-pg16.json'), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
+    const evidenceFile = s07Only ? 'bukti-studentonly1000-s07-pg16.json' : 'bukti-sl11-rc11-pg16.json';
+    fs.writeFileSync(path.join(root, evidenceFile), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
   }
 }
 

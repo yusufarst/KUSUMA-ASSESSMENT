@@ -1,0 +1,53 @@
+name: Gate PostgreSQL 16 StudentOnly1000 S07
+
+on:
+  push:
+    branches: [codex/studentonly1000-s07-pg16]
+    paths:
+      - '.github/workflows/studentonly1000-s07-pg16.yml'
+      - 'scripts/ci/uji-sl11-rc11-pg16.mjs'
+      - 'scripts/ci/uji-studentonly1000-s07-pg16.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studentonly1000-s07-pg16
+  cancel-in-progress: false
+
+jobs:
+  studentonly1000-s07:
+    if: github.repository == 'yusufarst/KUSUMA-ASSESSMENT' && github.ref == 'refs/heads/codex/studentonly1000-s07-pg16'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout branch gate
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact application and runner baseline
+        run: |
+          baseline=af2db0906b693016905fe5f6c98c989bdb3ac60f
+          git merge-base --is-ancestor "$baseline" HEAD
+          git diff --exit-code "$baseline" HEAD -- apps/server migrations scripts/ci/sl10-rc11-r1-adapter.mjs scripts/ci/sl10-rc11-r1-session-core.mjs scripts/ci/sl10-rc11-r1-continuity-contract.mjs scripts/ci/uji-sl11-rc11-fixtures.mjs
+      - name: Set up Node.js 24
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Compile backend from verified source revision
+        working-directory: apps/server
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm run build
+      - name: Run focused S07 on PostgreSQL 16
+        run: node scripts/ci/uji-sl11-rc11-pg16.mjs --studentonly1000-s07
+      - name: Upload sanitized gate result
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hasil-studentonly1000-s07-pg16-${{ github.sha }}
+          path: bukti-studentonly1000-s07-pg16.json
+          if-no-files-found: warn
+          retention-days: 3
