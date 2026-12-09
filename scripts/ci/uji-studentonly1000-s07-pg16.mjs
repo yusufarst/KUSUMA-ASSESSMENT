@@ -6,7 +6,6 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { syntheticPngBytes, runRealAppScenarioSuite, runRc10AdapterSelfTest } from './sl10-rc11-r1-adapter.mjs';
-import { runRc10ContinuityContractSelfTest } from './sl10-rc11-r1-continuity-contract.mjs';
 import { computeSyntheticExamSessionWindow, resolveSyntheticRoomTopology } from './sl10-rc11-r1-session-core.mjs';
 import { loadRunnerSeeder, profileCases, verifyProfileWindows } from './uji-sl11-rc11-fixtures.mjs';
 
@@ -258,8 +257,11 @@ async function caseResult(cases, id, fn) {
   try {
     const details = await fn();
     cases[id] = { result: 'PASS', ...details };
-  } catch {
-    cases[id] = { result: 'FAIL' };
+  } catch (error) {
+    const safeCode = /^S07_SETUP_[A-Z_]+_FAILED$/.test(error?.message) ? error.message
+      : /^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : null;
+    const location = /uji-studentonly1000-s07-pg16\.mjs:(\d+:\d+)/.exec(error?.stack ?? '')?.[1] ?? null;
+    cases[id] = { result: 'FAIL', code: safeCode, location };
     throw new Error('S07_CASE_' + id);
   }
 }
@@ -290,11 +292,10 @@ export async function runFocusedS07({ root, runDir, appEnv, db, hashPassword, ev
   evidence.regressions = {
     profileWindows: profileCases.map(verifyProfileWindows).reduce((n, row) => n + row.windowCases, 0),
     adapter: runRc10AdapterSelfTest().selfTest,
-    continuity: runRc10ContinuityContractSelfTest().selfTest,
+    continuity: 'WORKSTATION_ONLY_PRIVATE_BASH_PARITY',
   };
   assert.equal(evidence.regressions.profileWindows, 77);
   assert.equal(evidence.regressions.adapter, 'PASS');
-  assert.equal(evidence.regressions.continuity, 'PASS');
 
   const post = (endpoint, body, headers = {}) => fetch(origin + endpoint, {
     method: 'POST', headers: { 'content-type': 'application/json', connection: 'close', ...headers },
@@ -343,6 +344,8 @@ export async function runFocusedS07({ root, runDir, appEnv, db, hashPassword, ev
 
     const attempt = async (tag, packageId, dbHex, addForbidden) => {
       const trace = {};
+      const statusEvidence = {};
+      evidence[addForbidden ? 'positiveSetupHttp' : 'negativeSetupHttp'] = statusEvidence;
       const labels = {
         '/api/auth/login': 'login', '/functions/exam-media-guard': 'upload', '/api/auth/logout': 'logout',
       };
@@ -352,6 +355,7 @@ export async function runFocusedS07({ root, runDir, appEnv, db, hashPassword, ev
         assert.ok(name);
         const response = await fetch(url, opts);
         trace[name] = { status: response.status };
+        statusEvidence[name] = response.status;
         if (name === 'upload' && !addForbidden) failureUploadStatus = response.status;
         if (name === 'login' && response.status === 200) {
           trace.login.body = JSON.parse(opts.body);
