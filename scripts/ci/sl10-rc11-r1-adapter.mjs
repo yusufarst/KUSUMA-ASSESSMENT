@@ -165,6 +165,22 @@ const EVIDENCE_CODES = new Set([
   'NOT_FOUND', 'RATE_LIMITED', 'TOO_MANY_REQUESTS', 'SERVICE_UNAVAILABLE', 'SESSION_FENCED_OR_REVOKED',
   'TRANSPORT_TIMEOUT', 'TRANSPORT_ABORTED', 'TRANSPORT_ERROR', 'UNCLASSIFIED',
 ]);
+const ADMISSION_CLASSES = new Set([
+  'AUTH_LOGIN', 'AUTH_REFRESH', 'ENTRY_TOKEN', 'ANSWER_SAVE', 'SUBMIT_RECOVERY', 'INTEGRITY_EVENT',
+  'READ_CHEAP', 'SNAPSHOT_EXPORT', 'ADMIN_MONITORING', 'PROCTOR_MONITORING', 'STAFF_CATALOG',
+  'MEDIA_STREAM', 'SSE_OPEN', 'UNKNOWN_RPC',
+]);
+const ADMISSION_REASONS = new Set(['CONCURRENCY_SATURATED', 'ACTOR_RATE_LIMITED', 'IP_RATE_LIMITED']);
+
+export function sanitizeRampAdmissionEvidence(status, details, retryAfter) {
+  if (status !== 429) return {};
+  const retry = typeof retryAfter === 'string' && /^[0-9]{1,5}$/.test(retryAfter) ? Number(retryAfter) : retryAfter;
+  return {
+    admissionClass: ADMISSION_CLASSES.has(details?.admissionClass) ? details.admissionClass : null,
+    admissionReason: ADMISSION_REASONS.has(details?.admissionReason) ? details.admissionReason : null,
+    retryAfterSeconds: Number.isInteger(retry) && retry >= 1 && retry <= 86_400 ? retry : null,
+  };
+}
 
 export function sanitizeRampHttpFailure(method, urlPath, status, ...codes) {
   const cleanPath = String(urlPath ?? '').split('?')[0];
@@ -191,7 +207,10 @@ export async function fetchRampResponse(url, options, timeoutMs, rawBytes) {
       const body = await response.text();
       try { json = JSON.parse(body); } catch { /* Non-JSON responses carry no parsed envelope. */ }
     }
-    return { status: response.status, json, bytes, cacheOutcome: response.headers.get('x-mas-monitoring-cache') };
+    return {
+      status: response.status, json, bytes, cacheOutcome: response.headers.get('x-mas-monitoring-cache'),
+      ...sanitizeRampAdmissionEvidence(response.status, json, response.headers.get('retry-after')),
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -1246,6 +1265,11 @@ export async function runRealAppScenarioSuite(cfg) {
     const scLatTracker = createBoundedLatencyTracker(2048);
     const scFailedLatTracker = createBoundedLatencyTracker(512);
     const scRejectionLatTracker = createBoundedLatencyTracker(128);
+    const mixedReads = meta.order === 13 ? {
+      adminMonitoring: createBoundedLatencyTracker(128),
+      proctorSnapshot: createBoundedLatencyTracker(128),
+      guruOps: createBoundedLatencyTracker(128),
+    } : null;
     let inFlight = 0;
     let peakConcurrency = 0;
     let totalOperations = 0;
@@ -1259,10 +1283,14 @@ export async function runRealAppScenarioSuite(cfg) {
     let timeouts = 0;
     let retries = 0;
     const badRequests = [];
-    const recordBadRequest = (method, urlPath, status, ...codes) => {
-      const sample = sanitizeRampHttpFailure(method, urlPath, status, ...codes);
+    const recordBadRequest = (method, urlPath, status, json, admission) => {
+      const sample = {
+        ...sanitizeRampHttpFailure(method, urlPath, status, json?.code, json?.error),
+        ...sanitizeRampAdmissionEvidence(status, admission, admission?.retryAfterSeconds),
+      };
       const existing = badRequests.find((item) =>
-        item.m === sample.m && item.p === sample.p && item.st === sample.st && item.code === sample.code);
+        item.m === sample.m && item.p === sample.p && item.st === sample.st && item.code === sample.code &&
+        item.admissionClass === sample.admissionClass && item.admissionReason === sample.admissionReason);
       if (existing) existing.count += 1;
       else if (badRequests.length < 6) badRequests.push({ ...sample, count: 1 });
     };
@@ -1281,7 +1309,7 @@ export async function runRealAppScenarioSuite(cfg) {
       const opT0 = performance.now();
       try {
         const payload = body !== undefined ? JSON.stringify(body) : undefined;
-        const { status, json, bytes, cacheOutcome } = await fetchRampResponse(`${baseOrigin}${urlPath}`, {
+        const response = await fetchRampResponse(`${baseOrigin}${urlPath}`, {
           method,
           headers: {
             ...(payload !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -1290,6 +1318,7 @@ export async function runRealAppScenarioSuite(cfg) {
           },
           body: payload,
         }, timeoutMs, rawBytes);
+        const { status, json, bytes, cacheOutcome } = response;
         const dt = performance.now() - opT0;
         const okExpected = Array.isArray(expectStatus)
           ? expectStatus.includes(status)
@@ -1312,6 +1341,7 @@ export async function runRealAppScenarioSuite(cfg) {
           else monitoringCacheStats.headerMissing += 1;
         }
         if (success && metricClass) {
+          mixedReads?.[metricClass.bucket]?.record(dt);
           if (metricClass.bucket === 'autosave') autosaveTracker.record(dt);
           else if (metricClass.bucket === 'submit') submitTracker.record(dt);
           else if (metricClass.bucket === 'media') mediaTracker.record(dt);
@@ -1344,13 +1374,13 @@ export async function runRealAppScenarioSuite(cfg) {
           } else if (!okExpected && status >= 400) {
             unexpected4xx += 1;
           }
-          recordBadRequest(method, urlPath, status, json?.code, json?.error);
+          recordBadRequest(method, urlPath, status, json, response);
         }
         return { status, ok: okExpected, json, bytes };
       } catch (err) {
         scFailedLatTracker.record(performance.now() - opT0);
         const code = err?.name === 'TimeoutError' ? 'TRANSPORT_TIMEOUT' : err?.name === 'AbortError' ? 'TRANSPORT_ABORTED' : 'TRANSPORT_ERROR';
-        recordBadRequest(method, urlPath, 0, code);
+        recordBadRequest(method, urlPath, 0, { code });
         if (meta.faultInjection) retries += 1;
         else {
           timeouts += 1;
@@ -1401,6 +1431,11 @@ export async function runRealAppScenarioSuite(cfg) {
       details.error = 'SCENARIO_EXECUTION_ERROR';
     }
     if (badRequests.length > 0) details.badRequests = badRequests;
+    if (mixedReads) {
+      details.successfulMixedReadLatencyMs = Object.fromEntries(
+        Object.entries(mixedReads).map(([kind, tracker]) => [kind, tracker.summarize()]),
+      );
+    }
 
     const durationMs = Number(Math.max(1, performance.now() - t0).toFixed(2));
     const elP99Ms = Number((elMon.percentile(99) / 1e6).toFixed(2));
@@ -2024,7 +2059,33 @@ export async function runRealAppScenarioSuite(cfg) {
       details.disruptiveMaintDuringActiveStatus = maint.status;
       if (!ms.ok || !rs.ok || !obs.ok || !maint.ok) markFail();
     })();
-    await Promise.all([stuTask, guruTask, procTask, admTask]);
+    const dbSamples = [];
+    let sampled = 0;
+    let dbSampleRunning = null;
+    const timer = cfg.pgClient ? setInterval(() => {
+      if (sampled >= 8 || dbSampleRunning) return;
+      sampled += 1;
+      const atMs = Math.round(performance.now() - monT0);
+      dbSampleRunning = cfg.pgClient.query({
+        text: `SELECT count(*)::int AS connections,
+          count(*) FILTER (WHERE state = 'active')::int AS active,
+          count(*) FILTER (WHERE state = 'active' AND wait_event_type = 'Lock')::int AS locks,
+          count(*) FILTER (WHERE state = 'active' AND wait_event_type = 'IO')::int AS io,
+          count(*) FILTER (WHERE state = 'active' AND wait_event_type IN ('LWLock','IPC','BufferPin'))::int AS internal
+          FROM pg_stat_activity
+          WHERE datname = current_database() AND usename = 'mas_app_runtime'`,
+        query_timeout: 400,
+      }).then(({ rows }) => {
+        if (rows[0]) dbSamples.push({ atMs, ...rows[0] });
+      }).catch(() => {}).finally(() => { dbSampleRunning = null; });
+    }, 100) : null;
+    try {
+      await Promise.all([stuTask, guruTask, procTask, admTask]);
+    } finally {
+      if (timer) clearInterval(timer);
+      await dbSampleRunning;
+      details.mixedPostgresWaitSamples = dbSamples;
+    }
     details.monitoringCohortDurationMs = Number((performance.now() - monT0).toFixed(2));
     details.activeMonitoringActors = {
       proctors: activeMonitoringActors.proctors.size,

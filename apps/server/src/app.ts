@@ -6,7 +6,7 @@ import { createRuntimePool, verifyDatabaseReadiness } from './db/pool.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { withInternalAuthRpc } from './auth/internalAuthDb.js';
 import { createAuthService, type AuthService } from './auth/service.js';
-import { AuthServiceError, type AuthDbPool } from './auth/types.js';
+import { AuthServiceError, type ApprovedAppRole, type AuthDbPool } from './auth/types.js';
 import { extractBearerToken } from './auth/middleware.js';
 import { extractTrustedClientIp } from './auth/rateLimiter.js';
 import { evaluateNetworkAllowlist } from './auth/trustedIp.js';
@@ -283,24 +283,24 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     }
 
     let actorKey: string | null = null;
-    let isStaff = false;
+    let verifiedRole: ApprovedAppRole | undefined;
     try {
       const bearer = extractBearerToken(request);
       if (bearer && typeof (authService as { verifyBearerClaimsOnly?: unknown }).verifyBearerClaimsOnly === 'function') {
         const verified = authService.verifyBearerClaimsOnly(bearer);
         actorKey = verified.claimContext.userId;
-        isStaff = staffRoles.has(verified.claims.app_role);
+        verifiedRole = verified.claims.app_role;
       }
     } catch {
       // Unauthenticated or expired bearer falls back to route-normalized per-IP quota cleanly
     }
 
-    const className = classifyApiRequest(request.method, request.url);
+    const className = classifyApiRequest(request.method, request.url, verifiedRole);
     const decision = admissionLimiter.admit({
       className,
       actorKey,
       ipKey: clientIp,
-      isStaff,
+      isStaff: verifiedRole !== undefined && staffRoles.has(verifiedRole),
     });
     if (!decision.allowed) {
       throw new GatewayError(
@@ -313,23 +313,23 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         }
       );
     }
-    activeAdmissionReleases.set(request, decision.release);
+    const release = () => {
+      if (!activeAdmissionReleases.delete(request)) return;
+      reply.raw.off('close', release);
+      decision.release();
+    };
+    activeAdmissionReleases.set(request, release);
+    // A disconnected or hijacked response can close without Fastify's finish/error hooks.
+    reply.raw.once('close', release);
+    if (reply.raw.destroyed) release();
   });
 
   app.addHook('onResponse', async (request) => {
-    const rel = activeAdmissionReleases.get(request);
-    if (rel) {
-      activeAdmissionReleases.delete(request);
-      rel();
-    }
+    activeAdmissionReleases.get(request)?.();
   });
 
   app.addHook('onError', async (request) => {
-    const rel = activeAdmissionReleases.get(request);
-    if (rel) {
-      activeAdmissionReleases.delete(request);
-      rel();
-    }
+    activeAdmissionReleases.get(request)?.();
   });
 
   registerAuthRoutes(app, {

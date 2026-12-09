@@ -1,4 +1,5 @@
 import { RPC_REGISTRY } from '../gateway/rpcRegistry.js';
+import type { ApprovedAppRole } from '../auth/types.js';
 
 export type ApiCostClass =
   | 'AUTH_LOGIN'
@@ -9,6 +10,9 @@ export type ApiCostClass =
   | 'INTEGRITY_EVENT'
   | 'READ_CHEAP'
   | 'SNAPSHOT_EXPORT'
+  | 'ADMIN_MONITORING'
+  | 'PROCTOR_MONITORING'
+  | 'STAFF_CATALOG'
   | 'MEDIA_STREAM'
   | 'SSE_OPEN'
   | 'UNKNOWN_RPC';
@@ -45,6 +49,9 @@ const DEFAULT_BUDGETS: Readonly<Record<ApiCostClass, ClassBudgetConfig>> = Objec
   INTEGRITY_EVENT: { actorMaxPerWindow: 60, windowMs: 60_000, ipMaxPerWindow: 3_000, maxInFlight: 90 },
   READ_CHEAP: { actorMaxPerWindow: 180, windowMs: 60_000, ipMaxPerWindow: 6_000, maxInFlight: 180 },
   SNAPSHOT_EXPORT: { actorMaxPerWindow: 60, windowMs: 60_000, ipMaxPerWindow: 2_000, maxInFlight: 14, reservedCriticalSlots: 4 },
+  ADMIN_MONITORING: { actorMaxPerWindow: 60, windowMs: 60_000, ipMaxPerWindow: 2_000, maxInFlight: 8 },
+  PROCTOR_MONITORING: { actorMaxPerWindow: 60, windowMs: 60_000, ipMaxPerWindow: 2_000, maxInFlight: 16 },
+  STAFF_CATALOG: { actorMaxPerWindow: 60, windowMs: 60_000, ipMaxPerWindow: 2_000, maxInFlight: 10 },
   MEDIA_STREAM: { actorMaxPerWindow: 120, windowMs: 60_000, ipMaxPerWindow: 5_000, maxInFlight: 96 },
   SSE_OPEN: { actorMaxPerWindow: 16, windowMs: 60_000, ipMaxPerWindow: 1_200, maxInFlight: 64, reservedCriticalSlots: 8 },
   UNKNOWN_RPC: { actorMaxPerWindow: 12, windowMs: 60_000, ipMaxPerWindow: 120, maxInFlight: 16 },
@@ -55,8 +62,22 @@ const NOOP_RELEASE = () => {};
 /**
  * Normalize request URL/method into a bounded `ApiCostClass` before heavy auth/DB work (F08/#064).
  */
-export function classifyApiRequest(method: string, url: string): ApiCostClass {
+export function classifyApiRequest(method: string, url: string, verifiedRole?: ApprovedAppRole): ApiCostClass {
   const pathOnly = url.split('?')[0] ?? '/';
+  const verb = method.toUpperCase();
+  if (verb === 'POST') {
+    if (pathOnly === '/api/database/rpc/rpc_get_proctor_room_snapshot') {
+      if (verifiedRole === 'PENGAWAS') return 'PROCTOR_MONITORING';
+      if (verifiedRole === 'ADMIN') return 'ADMIN_MONITORING';
+    }
+    if (pathOnly === '/api/database/rpc/rpc_get_admin_monitoring_snapshot' && verifiedRole === 'ADMIN') {
+      return 'ADMIN_MONITORING';
+    }
+  }
+  if (
+    verb === 'GET' && (verifiedRole === 'ADMIN' || verifiedRole === 'GURU') &&
+    (pathOnly === '/api/admin/catalog/packages' || pathOnly === '/api/admin/catalog/questions')
+  ) return 'STAFF_CATALOG';
   if (pathOnly.startsWith('/api/auth/login')) return 'AUTH_LOGIN';
   if (pathOnly.startsWith('/api/auth/refresh')) return 'AUTH_REFRESH';
   if (pathOnly.startsWith('/api/exam/continuity/reconcile-answers') || pathOnly.startsWith('/api/exam/proctor-token/redeem')) {
@@ -98,7 +119,7 @@ export function classifyApiRequest(method: string, url: string): ApiCostClass {
     return 'UNKNOWN_RPC';
   }
 
-  if (method.toUpperCase() === 'GET' && pathOnly.startsWith('/api/database/records/')) {
+  if (verb === 'GET' && pathOnly.startsWith('/api/database/records/')) {
     return 'READ_CHEAP';
   }
   if (pathOnly.startsWith('/api/scoring/') || pathOnly.startsWith('/api/admin/') || pathOnly.startsWith('/api/lcr/')) {
@@ -211,6 +232,13 @@ export class ApiAdmissionLimiter {
   }): AdmissionDecision {
     const nowMs = this.nowFn();
     const budget = this.budgets[args.className];
+    // Independent in-flight slots keep catalog and export work out of the monitoring budget.
+    // The original rate family still charges each actor and IP across all four classes.
+    const rateClass =
+      args.className === 'ADMIN_MONITORING' || args.className === 'PROCTOR_MONITORING' || args.className === 'STAFF_CATALOG'
+        ? 'SNAPSHOT_EXPORT'
+        : args.className;
+    const rateBudget = this.budgets[rateClass];
     const currentInFlight = this.inFlightByClass.get(args.className) ?? 0;
 
     const reserved = budget.reservedCriticalSlots ?? 0;
@@ -234,9 +262,9 @@ export class ApiAdmissionLimiter {
     if (cleanActor) {
       const actorRes = this.hitBucket(
         this.actorBuckets,
-        `${args.className}:a:${cleanActor}`,
-        args.isStaff ? budget.actorMaxPerWindow * 2 : budget.actorMaxPerWindow,
-        budget.windowMs,
+        `${rateClass}:a:${cleanActor}`,
+        args.isStaff ? rateBudget.actorMaxPerWindow * 2 : rateBudget.actorMaxPerWindow,
+        rateBudget.windowMs,
         nowMs
       );
       if (!actorRes.allowed) {
@@ -255,9 +283,9 @@ export class ApiAdmissionLimiter {
       : 'UNKNOWN';
     const ipRes = this.hitBucket(
       this.ipBuckets,
-      `${args.className}:ip:${cleanIp}`,
-      budget.ipMaxPerWindow,
-      budget.windowMs,
+      `${rateClass}:ip:${cleanIp}`,
+      rateBudget.ipMaxPerWindow,
+      rateBudget.windowMs,
       nowMs
     );
     if (!ipRes.allowed) {

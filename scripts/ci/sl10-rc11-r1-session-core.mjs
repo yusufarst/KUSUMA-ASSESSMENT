@@ -1,5 +1,5 @@
 // Sanitized SL10-RC11-R1 Shared Lifecycle Session Core (Node.js 24 + Sealed RC10 Dist + 48-Step Staging Bootstrap).
-// Strictly pinned to MAS-V4-SL9-RELEASE-2026-12-08-L49P-KUSUMA-RC11-RAMP100-FIX (zero RC8 fallback).
+// Strictly pinned to MAS-V4-SL9-RELEASE-2026-12-08-L49P-KUSUMA-RC11-RAMP427-ADMISSION-FIX (zero RC8 fallback).
 // Enforces pre-phase authoritative continuity rechecks (F02), bounded shutdown & 2-phase DB proof quarantine (F03),
 // and strict conjunctive verdict / nested stopEvaluation propagation.
 import assert from 'node:assert/strict';
@@ -20,6 +20,7 @@ import {
   computeRc11RunTimeoutBudget,
   reduceSuiteVerdict,
   runRealAppScenarioSuite,
+  sanitizeRampAdmissionEvidence,
   sanitizeRampHttpFailure,
   syntheticPngBytes,
 } from './sl10-rc11-r1-adapter.mjs';
@@ -624,9 +625,14 @@ export function buildBoundedEvidenceSummary({ suiteResult, workerLifecycle, clea
     p99Ms: sc.latencyMs?.p99 ?? 0,
     failedLatencyMs: sc.failedLatencyMs ?? null,
     expectedRejectionLatencyMs: sc.expectedRejectionLatencyMs ?? null,
+    ...(sc.order === 13 ? {
+      successfulMixedReadLatencyMs: sc.details?.successfulMixedReadLatencyMs ?? null,
+      mixedPostgresWaitSamples: sc.details?.mixedPostgresWaitSamples?.slice(0, 8) ?? [],
+    } : {}),
     badRequests: Array.isArray(sc.details?.badRequests)
       ? sc.details.badRequests.slice(0, 6).map((sample) => ({
           ...sanitizeRampHttpFailure(sample?.m, sample?.p, sample?.st, sample?.code),
+          ...sanitizeRampAdmissionEvidence(sample?.st, sample, sample?.retryAfterSeconds),
           count: Number.isSafeInteger(sample?.count) && sample.count > 0 ? sample.count : 1,
         }))
       : [],
@@ -1503,11 +1509,14 @@ export async function runRc10SessionCoreSelfTest(repoRoot) {
   assert.throws(() => assertRc10R1SessionConstraints({ workspaceDir: repoRoot, profile: 'Sustained500_90m' }), /OWNER WAIVED/);
   const unsafe = { m: 'POST', p: '/api/lcr/attempts/synthetic-answer/notices?credential=hidden', st: 500, code: 'ANSWER_CONTENT', count: 2 };
   const accepted = { m: 'POST', p: '/api/database/rpc/rpc_get_admin_monitoring_snapshot', st: 503, code: '57014', count: 8 };
+  const throttle = { m: 'POST', p: '/api/database/rpc/rpc_get_proctor_room_snapshot', st: 429, code: 'RATE_LIMITED',
+    admissionClass: 'PROCTOR_MONITORING', admissionReason: 'CONCURRENCY_SATURATED', retryAfterSeconds: 2, count: 3 };
+  const unsafeThrottle = { ...throttle, admissionClass: 'ANSWER_CONTENT', admissionReason: 'credential=hidden', retryAfterSeconds: 'credential=hidden' };
   const evidence = buildBoundedEvidenceSummary({
     suiteResult: {
       scenarios: [{
         latencyMs: { p95: 10 }, failedLatencyMs: { p95: 100, count: 2 },
-        details: { badRequests: [unsafe, ...Array(6).fill(accepted)] },
+        details: { badRequests: [unsafe, accepted, throttle, unsafeThrottle, ...Array(6).fill(accepted)] },
       }],
     },
     cleanupOutcome: { action: 'DROP', droppedDb: true },
@@ -1518,6 +1527,8 @@ export async function runRc10SessionCoreSelfTest(repoRoot) {
   assert.equal(scenario.badRequests.length, 6);
   assert.deepEqual(scenario.badRequests[0], { m: 'POST', p: '/api/lcr/attempts/:attemptId/notices', st: 500, code: 'UNCLASSIFIED', count: 2 });
   assert.deepEqual(scenario.badRequests[1], accepted);
+  assert.deepEqual(scenario.badRequests[2], throttle);
+  assert.deepEqual(scenario.badRequests[3], { ...throttle, admissionClass: null, admissionReason: null, retryAfterSeconds: null });
   assert.doesNotMatch(JSON.stringify(evidence), /synthetic-answer|credential|ANSWER_CONTENT/);
   return {
     selfTest: 'PASS',

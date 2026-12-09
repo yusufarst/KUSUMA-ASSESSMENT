@@ -9,6 +9,7 @@ import { signAccessToken } from '../src/auth/jwt.js';
 import type { ApprovedAppRole, AuthDbPool, AuthPoolClient } from '../src/auth/types.js';
 import { validateEnv, type ServerConfig } from '../src/config/env.js';
 import { LocalMediaStore } from '../src/media/localStore.js';
+import { ApiAdmissionLimiter } from '../src/security/apiAdmissionLimiter.js';
 
 const UNIT_CFG: ServerConfig = validateEnv({
   NODE_ENV: 'test',
@@ -577,3 +578,223 @@ it('keeps verified monitoring POSTs alive after the request body closes, and iso
     await app.close();
   }
 });
+
+const S13_STAFF_ENVELOPES = [
+  ['Ramp427', 410, 8, 6, 3],
+  ['Operational12Room', 427, 6, 12, 5],
+  ['Ramp500', 480, 10, 7, 3],
+  ['Ramp750', 720, 15, 11, 4],
+  ['Ramp850', 816, 17, 13, 4],
+  ['Ramp1000', 960, 20, 15, 5],
+  ['Mixed1000', 960, 20, 15, 5],
+  ['StudentOnly1000', 1000, 0, 0, 0],
+  ['Endurance7200s', 960, 20, 15, 5],
+] as const;
+
+function makeHttpActors(sessions: Map<string, SessionBehavior>, role: ApprovedAppRole, count: number) {
+  return Array.from({ length: count }, () => {
+    const session: SessionBehavior = { role, userId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
+    sessions.set(session.sessionId, session);
+    return { ...session, token: issueJwt(role, session.userId, session.sessionId) };
+  });
+}
+
+it.each(S13_STAFF_ENVELOPES)('admits the concurrent %s S13 mix behind one IP', async (_profile, studentCount, teachers, proctors, admins) => {
+  const sessions = new Map<string, SessionBehavior>();
+  const teacherActors = makeHttpActors(sessions, 'GURU', teachers);
+  const proctorActors = makeHttpActors(sessions, 'PENGAWAS', proctors);
+  const adminActors = makeHttpActors(sessions, 'ADMIN', admins);
+  const students = makeHttpActors(sessions, 'SISWA', studentCount);
+  const mock = createCountingMockPool(sessions, {
+    async scope(room) { return { authorized: true, scope_key: String(room ?? 'ADMIN') }; },
+    async snapshot() { return { participants: [] }; },
+  });
+  const app = buildApp({ config: UNIT_CFG, pool: mock.pool, mediaStore: null, logger: false, realtime: { notifications: false } });
+  let inspected = 0;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  app.addHook('preHandler', async (request) => {
+    if (request.headers['x-test-burst'] === 'yes') {
+      inspected += 1;
+      await held;
+    }
+  });
+  app.addHook('onError', async (request) => {
+    if (request.headers['x-test-burst'] === 'yes') inspected += 1;
+  });
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const request = async (token: string, path: string, body?: object) => {
+    const response = await fetch(origin + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-test-burst': 'yes' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: response.status, retry: response.headers.get('retry-after'), body: await response.json() };
+  };
+  const packages = (token: string) => request(token, '/api/admin/catalog/packages?page=1&pageSize=25');
+  const questions = (token: string) => request(token, '/api/admin/catalog/questions?paketId=PKG-SYNTH&page=1&pageSize=25');
+  const proctor = (token: string, i: number) =>
+    request(token, '/api/database/rpc/rpc_get_proctor_room_snapshot', { p_sesi_id: 'SYNTH', p_ruang_id: `ROOM-${i}` });
+  const admin = (token: string) => request(token, '/api/database/rpc/rpc_get_admin_monitoring_snapshot', { p_sesi_id: 'SYNTH' });
+  const save = (token: string) => request(token, '/api/database/rpc/rpc_save_answer_batch', { p_attempt_id: UUID_3, p_answers: [] });
+  const requests = [
+    ...teacherActors.slice(0, 10).map(({ token }) => packages(token)),
+    ...proctorActors.map(({ token }, i) => proctor(token, i)),
+    ...adminActors.map(({ token }) => admin(token)),
+    ...students.slice(0, 24).map(({ token }) => save(token)),
+  ];
+  try {
+    await expect.poll(() => inspected).toBe(requests.length);
+    release();
+    const results = await Promise.all(requests);
+    const failures = results.filter(({ status }) => status !== 200);
+    expect(failures).toEqual([]);
+    const checkStudentWaves = async () => {
+      for (let offset = 24; offset < studentCount; offset += 24) {
+        const wave = await Promise.all(students.slice(offset, offset + 24).map(({ token }) => save(token)));
+        expect(wave.every(({ status }) => status === 200)).toBe(true);
+      }
+    };
+    const checkStaffWaves = async () => {
+      const monitoring = await Promise.all([
+        ...proctorActors.map(({ token }, i) => proctor(token, i)),
+        ...adminActors.map(({ token }) => admin(token)),
+      ]);
+      expect(monitoring.every(({ status }) => status === 200)).toBe(true);
+      for (let offset = 0; offset < teachers; offset += 10) {
+        const checks = await Promise.all(teacherActors.slice(offset, offset + 10).map(async ({ token }, i) => {
+          if (offset + i >= 10) expect((await packages(token)).status).toBe(200);
+          return questions(token);
+        }));
+        expect(checks.every(({ status }) => status === 200)).toBe(true);
+      }
+    };
+    await Promise.all([checkStudentWaves(), checkStaffWaves()]);
+    expect(mock.counts().queries.filter((sql) => sql.includes('public.rpc_save_answer_batch('))).toHaveLength(studentCount);
+  } finally {
+    release();
+    await Promise.allSettled(requests);
+    await app.close();
+  }
+}, 20_000);
+
+it('keeps the original shared staff actor and IP rates across the separate classes', () => {
+  let now = 0;
+  const limiter = new ApiAdmissionLimiter({ nowFn: () => now });
+  for (let i = 0; i < 120; i += 1) {
+    const decision = limiter.admit({
+      className: i % 2 === 0 ? 'ADMIN_MONITORING' : 'STAFF_CATALOG',
+      actorKey: 'ACTOR-SYNTH', ipKey: 'IP-SYNTH', isStaff: true,
+    });
+    expect(decision.allowed).toBe(true);
+    decision.release();
+  }
+  expect(limiter.admit({ className: 'SNAPSHOT_EXPORT', actorKey: 'ACTOR-SYNTH', ipKey: 'IP-SYNTH', isStaff: true }))
+    .toMatchObject({ allowed: false, reason: 'ACTOR_RATE_LIMITED', retryAfterSeconds: 60 });
+  for (let i = 120; i < 2000; i += 1) {
+    const decision = limiter.admit({
+      className: i % 2 === 0 ? 'PROCTOR_MONITORING' : 'SNAPSHOT_EXPORT',
+      actorKey: `ACTOR-${i}`, ipKey: 'IP-SYNTH', isStaff: true,
+    });
+    expect(decision.allowed).toBe(true);
+    decision.release();
+  }
+  expect(limiter.admit({ className: 'STAFF_CATALOG', actorKey: 'ACTOR-OTHER', ipKey: 'IP-SYNTH', isStaff: true }))
+    .toMatchObject({ allowed: false, reason: 'IP_RATE_LIMITED', retryAfterSeconds: 60 });
+  expect(limiter.stats().totalInFlight).toBe(0);
+  now = 60_000;
+  const afterWindow = limiter.admit({ className: 'STAFF_CATALOG', actorKey: 'ACTOR-SYNTH', ipKey: 'IP-SYNTH', isStaff: true });
+  expect(afterWindow.allowed).toBe(true);
+  afterWindow.release();
+});
+
+it('caps export and proctor overload independently and reclaims a disconnected HTTP slot', async () => {
+  const sessions = new Map<string, SessionBehavior>();
+  const [admin] = makeHttpActors(sessions, 'ADMIN', 1);
+  const [student] = makeHttpActors(sessions, 'SISWA', 1);
+  const proctors = makeHttpActors(sessions, 'PENGAWAS', 17);
+  let exportsEntered = 0;
+  let snapshotsEntered = 0;
+  let disconnected = 0;
+  let releaseExports = () => {};
+  let releaseSnapshots = () => {};
+  const heldExports = new Promise<void>((resolve) => { releaseExports = resolve; });
+  const heldSnapshots = new Promise<void>((resolve) => { releaseSnapshots = resolve; });
+  const mock = createCountingMockPool(sessions, {
+    async scope(room) { return { authorized: true, scope_key: String(room ?? 'ADMIN') }; },
+    async snapshot() {
+      snapshotsEntered += 1;
+      await heldSnapshots;
+      return { participants: [] };
+    },
+  });
+  const app = buildApp({ config: UNIT_CFG, pool: mock.pool, mediaStore: null, logger: false, realtime: { notifications: false } });
+  app.addHook('preHandler', async (request, reply) => {
+    if (request.url.endsWith('/export-intent')) {
+      exportsEntered += 1;
+      await heldExports;
+    }
+    if (request.url.endsWith('/rpc_get_proctor_room_snapshot')) {
+      reply.raw.once('close', () => { if (!reply.raw.writableFinished) disconnected += 1; });
+    }
+  });
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const post = async (path: string, token: string, payload: object, signal?: AbortSignal) => {
+    const response = await fetch(origin + path, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return { status: response.status, retry: response.headers.get('retry-after'), payload: await response.json() };
+  };
+  const rpc = (name: string, token: string, payload: object, signal?: AbortSignal) =>
+    post('/api/database/rpc/' + name, token, payload, signal);
+  const exportIntent = () => post('/api/admin/catalog/packages/PKG-SYNTH/export-intent', admin!.token, {});
+  const snapshot = (token: string, room: number, signal?: AbortSignal) =>
+    rpc('rpc_get_proctor_room_snapshot', token, { p_sesi_id: 'SYNTH', p_ruang_id: `ROOM-${room}` }, signal);
+  const controller = new AbortController();
+  const outstanding: Promise<unknown>[] = [];
+  try {
+    const exports = Array.from({ length: 14 }, exportIntent);
+    outstanding.push(...exports);
+    await expect.poll(() => exportsEntered).toBe(14);
+    expect(await exportIntent()).toMatchObject({
+      status: 429, retry: '2', payload: { admissionClass: 'SNAPSHOT_EXPORT', admissionReason: 'CONCURRENCY_SATURATED' },
+    });
+
+    const departed = snapshot(proctors[0]!.token, 0, controller.signal);
+    const departing = expect(departed).rejects.toMatchObject({ name: 'AbortError' });
+    const continuing = proctors.slice(1, 16).map(({ token }, i) => snapshot(token, i + 1));
+    outstanding.push(departing, ...continuing);
+    await expect.poll(() => snapshotsEntered).toBe(16);
+    expect(await snapshot(proctors[16]!.token, 16)).toMatchObject({
+      status: 429, retry: '2', payload: { admissionClass: 'PROCTOR_MONITORING', admissionReason: 'CONCURRENCY_SATURATED' },
+    });
+    expect((await rpc('rpc_get_admin_monitoring_snapshot', admin!.token, { p_sesi_id: 'SYNTH' })).status).toBe(200);
+    expect((await rpc('rpc_save_answer_batch', student!.token, { p_attempt_id: UUID_3, p_answers: [] })).status).toBe(200);
+    expect((await rpc('rpc_submit_exam_attempt', student!.token, { p_attempt_id: UUID_3 })).status).toBe(200);
+
+    controller.abort();
+    await departing;
+    await expect.poll(() => disconnected).toBe(1);
+    const replacement = snapshot(proctors[16]!.token, 16);
+    outstanding.push(replacement);
+    await expect.poll(() => snapshotsEntered).toBe(17);
+    releaseSnapshots();
+    const surviving = await Promise.all([...continuing, replacement]);
+    expect(surviving.every(({ status }) => status === 200)).toBe(true);
+
+    releaseExports();
+    await Promise.all(exports);
+    const nextExport = await exportIntent();
+    expect(exportsEntered).toBe(15);
+    expect(nextExport.status).not.toBe(429);
+  } finally {
+    controller.abort();
+    releaseSnapshots();
+    releaseExports();
+    await Promise.allSettled(outstanding);
+    await app.close();
+  }
+}, 15_000);

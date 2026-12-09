@@ -263,7 +263,7 @@ class CiLoginError extends Error {
 }
 
 async function verifyLiveApplication({ mig, fixture }) {
-  const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admins, proctors, studentCount } = fixture;
+  const { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admins, proctors, teachers, studentCount } = fixture;
   const studentId = `${tag}-STU-0001`;
   const origin = await app.listen({ host: loopbackHost, port: 0 });
 
@@ -316,10 +316,14 @@ async function verifyLiveApplication({ mig, fixture }) {
   for (const [index, proctor] of proctors.entries()) {
     proctorTokens.push(await phase(`http-login-proctor-${index + 1}`, () => login(proctor.id, 'PENGAWAS', `rc11-p${index + 1}-dev`)));
   }
+  const teacherTokens = [];
+  for (const [index, teacher] of teachers.entries()) {
+    teacherTokens.push(await phase(`http-login-teacher-${index + 1}`, () => login(teacher.id, 'GURU', `rc11-t${index + 1}-dev`)));
+  }
   const tokAdm = adminTokens[0];
   const [tokPgw1, tokPgw2] = proctorTokens;
   const tokStu = await phase('http-login-student', () => login(studentId, 'SISWA', 'rc11-s1-dev'));
-  if (![...adminTokens, ...proctorTokens, tokStu].every(Boolean)) {
+  if (![...adminTokens, ...proctorTokens, ...teacherTokens, tokStu].every(Boolean)) {
     return { status: 'BLOCKED', prerequisite: 'authenticated-logins' };
   }
 
@@ -335,7 +339,23 @@ async function verifyLiveApplication({ mig, fixture }) {
     requireStatus(await rpc(tokStu, 'rpc_get_proctor_room_snapshot', proctorPayload), 403, 'Student proctor RPC');
     requireStatus(await rpc(tokStu, 'rpc_get_admin_monitoring_snapshot', adminPayload), 403, 'Student admin RPC');
 
-    const pgwMiss = await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', proctorPayload);
+    const [roomSnapshots, adminSnapshots, catalogs] = await Promise.all([
+      Promise.all(proctors.map(({ room }, index) =>
+        rpc(proctorTokens[index], 'rpc_get_proctor_room_snapshot', { ...proctorPayload, p_ruang_id: room }))),
+      Promise.all(adminTokens.map((token) => rpc(token, 'rpc_get_admin_monitoring_snapshot', adminPayload))),
+      Promise.all(teacherTokens.map(async (token) => {
+        const response = await fetch(`${origin}/api/admin/catalog/packages?page=1&pageSize=25`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        const body = await response.json();
+        return { statusCode: response.status, json: () => body };
+      })),
+    ]);
+    for (const catalog of catalogs) {
+      assert.ok(Array.isArray(requireStatus(catalog, 200, 'Teacher catalog in mixed burst').rows));
+    }
+    const [pgwMiss, ...otherRooms] = roomSnapshots;
     const seats = requireStatus(pgwMiss, 200, 'Assigned proctor snapshot').participants;
     assert.equal(seats.length, proctors[0].seats, 'Operational seats in the first room');
     assert.equal(headers(pgwMiss), 'MISS', 'Proctor cold cache');
@@ -347,14 +367,15 @@ async function verifyLiveApplication({ mig, fixture }) {
     requireStatus(await rpc(tokPgw1, 'rpc_get_proctor_room_snapshot', { ...proctorPayload, p_ruang_id: room2 }),
       403, 'Cross-room uncached snapshot');
 
-    const otherRooms = await Promise.all(proctors.slice(1).map((proctor, index) =>
-      rpc(proctorTokens[index + 1], 'rpc_get_proctor_room_snapshot', { ...proctorPayload, p_ruang_id: proctor.room })));
     for (const [index, res] of otherRooms.entries()) {
       const body = requireStatus(res, 200, 'Assigned proctor snapshot across the operational rooms');
       assert.equal(body.participants.length, proctors[index + 1].seats, 'Operational seats in the assigned room');
     }
 
-    const admMiss = await rpc(tokAdm, 'rpc_get_admin_monitoring_snapshot', adminPayload);
+    for (const result of adminSnapshots) requireStatus(result, 200, 'Authorized admin in mixed burst');
+    const adminMisses = adminSnapshots.filter((result) => headers(result) === 'MISS');
+    assert.equal(adminMisses.length, 1, 'One cold admin computation in the mixed burst');
+    const [admMiss] = adminMisses;
     const page1 = requireStatus(admMiss, 200, 'Admin first page');
     assert.equal(headers(admMiss), 'MISS', 'Admin cold cache');
     assert.equal(page1.total_matching, studentCount, 'Admin complete match count');
@@ -380,6 +401,7 @@ async function verifyLiveApplication({ mig, fixture }) {
     return {
       proctorCache: ['MISS', 'HIT'], adminCache: ['MISS', 'HIT'], burstHeaders, crossRoomDenied: 403,
       monitoredRooms: otherRooms.length + 1, concurrentAdminActors: adminTokens.length,
+      mixedAdmission: { catalogs: catalogs.length, proctors: roomSnapshots.length, admins: adminSnapshots.length },
     };
   });
 
@@ -796,12 +818,15 @@ async function runPostgresSuite(serverConfig) {
     const room2 = liveFixture.rooms.find((room) => room.ruang_id === `${tag}-R2A`).ruang_id;
     const staff = (await mig.query(
       `SELECT user_id AS uid, linked_entity_id AS id FROM public.user_roles
-       WHERE role IN ('ADMIN', 'PENGAWAS') AND active AND linked_entity_id LIKE $1`,
+       WHERE role IN ('ADMIN', 'PENGAWAS', 'GURU') AND active AND linked_entity_id LIKE $1`,
       [`${tag}-%`],
     )).rows;
     const admins = Array.from({ length: operational.counts.admins }, (_, index) =>
       staff.find((actor) => actor.id === `${tag}-ADM-${index + 1}`));
     assert.ok(admins.every(Boolean), 'Operational admin identities missing');
+    const teachers = Array.from({ length: operational.counts.teachers }, (_, index) =>
+      staff.find((actor) => actor.id === `${tag}-GUR-${index + 1}`));
+    assert.ok(teachers.every(Boolean), 'Operational teacher identities missing');
     const proctors = Array.from({ length: operational.counts.proctors }, (_, index) => {
       const actor = staff.find((row) => row.id === `${tag}-PRW-${index + 1}`);
       const assignment = assigned.find((row) => row.auth_user_id === actor?.uid);
@@ -848,7 +873,7 @@ async function runPostgresSuite(serverConfig) {
 
     if (runtimeReady) {
       const monitoring = await phase('fastify-monitoring-rbac-and-integrity', () => verifyLiveApplication({
-        mig, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admins, proctors, studentCount: operational.counts.students },
+        mig, fixture: { SESI, SESI_TOK, PKG, tag, PASS_ALL, room1, room2, admins, proctors, teachers, studentCount: operational.counts.students },
       }));
       evidence.checks.monitoringRbacCacheAndStudentIntegrity = monitoring ?? { status: 'FAIL' };
     } else {
