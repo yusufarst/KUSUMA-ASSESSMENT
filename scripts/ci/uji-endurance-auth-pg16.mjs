@@ -372,6 +372,7 @@ async function runPostgresSuite(serverConfig) {
   assert.equal(APPROVED_MIGRATION_MANIFEST.length, 49);
   assert.equal(computeLedgerPrefixDigest(APPROVED_MIGRATION_MANIFEST), RC11_RELEASE_PIN.stagingLedger49Sql);
   const mainCtx = await bootstrapDatabase(port, mainDbName, APPROVED_MIGRATION_MANIFEST);
+  evidence.checks.ledger = { status: 'PASS', steps: 49, digest: RC11_RELEASE_PIN.stagingLedger49Sql };
   await closeDb(mainCtx.boot);
   await verifyRuntimeDatabase(mainDbName);
   await app.close();
@@ -379,10 +380,11 @@ async function runPostgresSuite(serverConfig) {
   await runtimePool.end();
   runtimePool = null;
   const seed = await loadRunnerSeeder();
+  evidence.checks.authDiagnostics = {};
   evidence.checks.authLifecycle = await verifyEnduranceAuthentication({
     root, workerEnv: appEnv, mig: mainCtx.migrator, seed, continuity: { continuityState: 'INACTIVE' },
     topology: resolveSyntheticRoomTopology, window: computeSyntheticExamSessionWindow,
-    hashPassword: hashPasswordArgon2id, crypto, dbName: mainDbName,
+    hashPassword: hashPasswordArgon2id, crypto, dbName: mainDbName, evidence: evidence.checks.authDiagnostics,
   });
   await closeDb(mainCtx.migrator);
 }
@@ -460,6 +462,7 @@ try {
   if (startIssuedStg && !stoppedStg) {
     stoppedStg = await phase('stop-staging-test-cluster', async () => {
       await cmd(pgExe('pg_ctl'), ['stop', '-D', dataDir, '-m', 'fast', '-w', '-t', '15']);
+      evidence.checks.databaseCleanup = { status: 'PASS', disposableClusterStopped: true };
       return true;
     });
   }

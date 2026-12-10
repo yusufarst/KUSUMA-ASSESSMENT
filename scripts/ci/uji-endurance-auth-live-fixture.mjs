@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createEnduranceSessionLifecycle, runRealAppScenarioSuite } from './sl10-rc11-r1-adapter.mjs';
 
-export async function verifyEnduranceAuthentication({ root, workerEnv, mig, seed, continuity, topology, window, hashPassword, crypto, dbName }) {
+export async function verifyEnduranceAuthentication({ root, workerEnv, mig, seed, continuity, topology, window, hashPassword, crypto, dbName, evidence }) {
   const counts = { students: 5, teachers: 2, proctors: 2, admins: 3, total: 12 };
   const { SESI, TOK, PKG_MAIN, tag, runPassword } = await seed(
     mig, { dbName, stageCounts: counts, enduranceSec: 130, syntheticEmailSuffix: '.synthetic.local' },
@@ -115,7 +115,18 @@ export async function verifyEnduranceAuthentication({ root, workerEnv, mig, seed
         return { oldPid, newPid, downObserved, recoveredReadyz200: true };
       },
     });
-    const failed = [...result.scenarios, ...Object.values(result.faultEvidence)].filter((s) => s.status !== 'PASS_CI_SMOKE');
+    const completedScenarios = [...result.scenarios, ...Object.values(result.faultEvidence)];
+    evidence.scenarios = completedScenarios.map((scenario) => ({
+      id: scenario.id, status: scenario.status, operations: scenario.totalOperations,
+      successes: scenario.successfulOperations, expectedRejections: scenario.expectedRejections,
+      unexpected4xx: scenario.unexpected4xx, unexpected5xx: scenario.unexpected5xx, timeouts: scenario.timeouts,
+      durationMs: scenario.durationMs,
+      badRequests: scenario.details?.badRequests ?? [],
+    }));
+    evidence.authentication = result.authentication;
+    evidence.integrity = result.integrity;
+    evidence.abortReason = result.abortedReason;
+    const failed = completedScenarios.filter((s) => s.status !== 'PASS_CI_SMOKE');
     assert.equal(failed.length, 0, 'focused application scenarios');
     assert.equal(result.abortedReason, null, 'short measurement must complete');
     assert.equal(result.enduranceAccepted, false, 'short fixture is never acceptance');
@@ -193,5 +204,6 @@ export async function verifyEnduranceAuthentication({ root, workerEnv, mig, seed
     };
   } finally {
     await stop();
+    evidence.workerCleanup = 'PASS';
   }
 }
