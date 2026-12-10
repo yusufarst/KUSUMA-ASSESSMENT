@@ -1,0 +1,44 @@
+name: Penerimaan singkat autentikasi Endurance PG16
+
+on:
+  push:
+    branches: ['codex/endurance-auth-pg16']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kusuma-endurance-auth-pg16
+  cancel-in-progress: false
+
+jobs:
+  auth-lifecycle:
+    if: github.repository == 'yusufarst/KUSUMA-ASSESSMENT' && github.ref == 'refs/heads/codex/endurance-auth-pg16'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout kandidat yang diotorisasi
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Siapkan Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build sumber backend pada CI sesuai lockfile
+        working-directory: apps/server
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm run build
+      - name: Jalankan fixture autentikasi dan cleanup PG16 loopback
+        run: node scripts/ci/uji-endurance-auth-pg16.mjs
+      - name: Simpan hasil yang disanitasi
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: bukti-endurance-auth-pg16-${{ github.sha }}
+          path: bukti-endurance-auth-pg16.json
+          if-no-files-found: warn
+          retention-days: 3

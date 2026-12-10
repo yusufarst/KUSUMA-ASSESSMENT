@@ -1,5 +1,5 @@
 // Sanitized SL10-RC11-R1 Shared Lifecycle Session Core (Node.js 24 + Sealed RC10 Dist + 48-Step Staging Bootstrap).
-// Strictly pinned to MAS-V4-SL9-RELEASE-2026-12-08-L49P-KUSUMA-RC11-RAMP427-ADMISSION-FIX (zero RC8 fallback).
+// Strictly pinned to MAS-V4-SL9-RELEASE-2026-12-09-L49P-KUSUMA-RC11-RAMP750-DB-PATH (zero RC8 fallback).
 // Enforces pre-phase authoritative continuity rechecks (F02), bounded shutdown & 2-phase DB proof quarantine (F03),
 // and strict conjunctive verdict / nested stopEvaluation propagation.
 import assert from 'node:assert/strict';
@@ -22,6 +22,7 @@ import {
   runRealAppScenarioSuite,
   sanitizeRampAdmissionEvidence,
   sanitizeRampHttpFailure,
+  sanitizeS13WorkerSample,
   syntheticPngBytes,
 } from './sl10-rc11-r1-adapter.mjs';
 import {
@@ -383,7 +384,7 @@ export function assertRc10R1SessionConstraints(opts = {}) {
     mediaRoot,
     identifiers: ['SL10SYN-RC10R1-CANARY'],
     emails: [`sl10syn-rc11r1@siswa${syntheticEmailSuffix}`],
-    forbiddenOrigins: opts.forbiddenOrigins ?? ['production-origin.invalid', 'production-origin.invalid'],
+    forbiddenOrigins: opts.forbiddenOrigins ?? ['asesmen.sman1mlati.sch.id', 'sman1mlati.sch.id'],
   });
   const timeoutBudget = computeRc11RunTimeoutBudget({ profile, enduranceSec, smokeOnly });
   return {
@@ -628,6 +629,7 @@ export function buildBoundedEvidenceSummary({ suiteResult, workerLifecycle, clea
     ...(sc.order === 13 ? {
       successfulMixedReadLatencyMs: sc.details?.successfulMixedReadLatencyMs ?? null,
       mixedPostgresWaitSamples: sc.details?.mixedPostgresWaitSamples?.slice(0, 8) ?? [],
+      ...(sc.details?.s13Diagnostic ? { s13Diagnostic: sc.details.s13Diagnostic } : {}),
     } : {}),
     badRequests: Array.isArray(sc.details?.badRequests)
       ? sc.details.badRequests.slice(0, 6).map((sample) => ({
@@ -644,6 +646,7 @@ export function buildBoundedEvidenceSummary({ suiteResult, workerLifecycle, clea
   return {
     schemaVersion: 'sl10-rc11-r1-evidence-summary-v1',
     concurrency: suiteResult.concurrencyTelemetry ?? null,
+    ...(suiteResult.authentication ? { authentication: suiteResult.authentication } : {}),
     activeMonitoring: suiteResult.activeMonitoringSummary ?? null,
     actorCoverage: suiteResult.actorCoverage
       ? {
@@ -677,6 +680,159 @@ export function buildBoundedEvidenceSummary({ suiteResult, workerLifecycle, clea
 }
 
 // Exercises full lifecycle + pre-DB validation + per-phase continuity rechecks + 2-phase DB catalog proof; never discards primary or cleanup errors.
+// Called after database ownership and ledger verification, before the workload sees any actors.
+export async function prepareStudentOnlyMediaFixture({
+  migratorDb, origin, tag, dbHex, emailSuffix, packageId, hashPassword, http = fetch,
+}) {
+  const uid = crypto.randomUUID();
+  const id = `${tag}-GUR-MEDIA-SEED`;
+  const email = `${id.toLowerCase()}@staff${emailSuffix}`;
+  const password = 'SynRc11Media-' + crypto.randomBytes(24).toString('base64url');
+  const png = syntheticPngBytes('HOST_RC10');
+  try {
+    const passwordHash = await hashPassword(password);
+    await migratorDb.query('BEGIN');
+    await migratorDb.query(
+      "INSERT INTO auth.users (id, email, email_verified, password_hash, password_algo, account_env) VALUES ($1, $2, TRUE, $3, 'argon2id', 'OFFICIAL');",
+      [uid, email, passwordHash],
+    );
+    await migratorDb.query(
+      "INSERT INTO public.user_roles (user_id, role, linked_entity_id, active, must_change_password) VALUES ($1, 'GURU', $2, TRUE, FALSE);",
+      [uid, id],
+    );
+    await migratorDb.query(
+      "INSERT INTO public.proctors (auth_user_id, id_pengawas, nama, username, status, credential_state, is_teacher, is_proctor, assigned_mapel) VALUES ($1, $2, $2, $3, 'AKTIF', 'ACTIVE', TRUE, FALSE, ARRAY['MTK-SYN']::text[]);",
+      [uid, id, id.toLowerCase()],
+    );
+    await migratorDb.query('COMMIT');
+  } catch {
+    await migratorDb.query('ROLLBACK').catch(() => undefined);
+    throw new Error('S07_SETUP_ACCOUNT_SEED_FAILED');
+  }
+
+  const headers = { 'content-type': 'application/json', connection: 'close' };
+  let accessToken;
+  let refreshToken;
+  let sessionId;
+  let mediaKey;
+  let stage = 'LOGIN';
+  let failure;
+  let logoutVerified = false;
+  try {
+    const login = await http(`${origin}/api/auth/login`, {
+      method: 'POST',
+      headers: { ...headers, 'x-forwarded-for': '10.2.99.5' },
+      body: JSON.stringify({
+        identifier: id, password, role_hint: 'GURU', client_type: 'WEB_BROWSER',
+        device_id: `host-media-seed-rc10-${dbHex}`,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const auth = await login.json();
+    accessToken = auth?.accessToken;
+    refreshToken = auth?.refreshToken;
+    sessionId = auth?.session?.sessionId;
+    if (login.status !== 200 || auth?.authenticated !== true || auth.user?.id !== uid ||
+        auth.masProfile?.role !== 'GURU' || !Array.isArray(auth.masProfile.assigned_mapel) ||
+        !auth.masProfile.assigned_mapel.includes('MTK-SYN') ||
+        typeof accessToken !== 'string' || !accessToken || typeof refreshToken !== 'string' || !refreshToken ||
+        typeof sessionId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) {
+      throw new Error('MEDIA_SEED_LOGIN_INVALID');
+    }
+
+    stage = 'UPLOAD';
+    const upload = await http(`${origin}/functions/exam-media-guard`, {
+      method: 'POST',
+      headers: {
+        ...headers, authorization: `Bearer ${accessToken}`,
+        'x-action-confirmed': 'true', 'idempotency-key': `host-img-rc10-${dbHex}`,
+      },
+      body: JSON.stringify({
+        paket_id: packageId, id_soal: 'Q1', file_name: 'q1.png', mime_type: 'image/png',
+        base64: png.toString('base64'),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const asset = await upload.json();
+    if (upload.status !== 201 || asset?.ok !== true || typeof asset.key !== 'string' ||
+        !asset.key.startsWith(`packages/${packageId}/Q1/`) || asset.mime_type !== 'image/png' ||
+        asset.size_bytes !== png.length || asset.sha256_hex !== sha256(png)) {
+      throw new Error('MEDIA_SEED_UPLOAD_INVALID');
+    }
+
+    stage = 'REGISTRATION';
+    const attached = await migratorDb.query(
+      `UPDATE public.questions AS q SET media_keys = jsonb_build_array($1::text)
+       WHERE q.paket_id = $2 AND q.id_soal = 'Q1'
+         AND EXISTS (SELECT 1 FROM public.exam_media_assets
+                     WHERE bucket = 'exam-media' AND object_key = $1 AND paket_id = $2 AND id_soal = 'Q1'
+                       AND uploaded_by = $3 AND mime_type = 'image/png' AND sha256_hex = $4 AND size_bytes = $5);`,
+      [asset.key, packageId, uid, sha256(png), png.length],
+    );
+    if (attached.rowCount !== 1) throw new Error('MEDIA_SEED_REGISTRATION_INVALID');
+    mediaKey = asset.key;
+  } catch {
+    failure = `S07_SETUP_${stage}_FAILED`;
+  }
+
+  if (typeof accessToken === 'string' && accessToken) {
+    try {
+      const logout = await http(`${origin}/api/auth/logout`, {
+        method: 'POST',
+        headers: { ...headers, authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        signal: AbortSignal.timeout(10000),
+      });
+      logoutVerified = logout.status === 200 && (await logout.json())?.loggedOut === true;
+    } catch { /* The database isolation check still runs. */ }
+  }
+
+  // Keep the account and its references, but disable every login path for the new fixture.
+  try {
+    await migratorDb.query('BEGIN');
+    const disabled = await migratorDb.query(
+      `UPDATE auth.users SET disabled_at = now(), auth_version = auth_version + 1, updated_at = now()
+       WHERE id = $1 AND email = $2;`, [uid, email],
+    );
+    const role = await migratorDb.query(
+      "UPDATE public.user_roles SET active = FALSE, updated_at = now() WHERE user_id = $1 AND role = 'GURU';", [uid],
+    );
+    const staff = await migratorDb.query(
+      "UPDATE public.proctors SET status = 'NONAKTIF', credential_state = 'LOCKED', updated_at = now() WHERE auth_user_id = $1;", [uid],
+    );
+    const { rows: [proof] } = await migratorDb.query(
+      `SELECT (SELECT count(*)::int FROM auth.sessions WHERE user_id = $1 AND status = 'ACTIVE') AS active_sessions,
+         (SELECT count(*)::int FROM auth.refresh_tokens
+          WHERE user_id = $1 AND (status = 'ACTIVE' OR (status = 'ROTATED' AND revoked_at IS NULL))) AS usable_refresh_tokens,
+         EXISTS (SELECT 1 FROM auth.sessions WHERE user_id = $1 AND id::text = $2
+                 AND status = 'LOGGED_OUT' AND revoked_at IS NOT NULL) AS seed_session_closed,
+         EXISTS (SELECT 1 FROM auth.refresh_tokens WHERE user_id = $1 AND session_id::text = $2
+                 AND status = 'REVOKED' AND revoked_at IS NOT NULL) AS seed_refresh_revoked;`,
+      [uid, typeof sessionId === 'string' ? sessionId : null],
+    );
+    if ([disabled, role, staff].some(({ rowCount }) => rowCount !== 1) ||
+        proof?.active_sessions !== 0 || proof.usable_refresh_tokens !== 0) {
+      throw new Error('MEDIA_SEED_ISOLATION_INVALID');
+    }
+    await migratorDb.query('COMMIT');
+    if (!failure && (!logoutVerified || proof.seed_session_closed !== true || proof.seed_refresh_revoked !== true)) {
+      failure = 'S07_SETUP_LOGOUT_FAILED';
+    }
+  } catch {
+    await migratorDb.query('ROLLBACK').catch(() => undefined);
+    throw new Error('S07_SETUP_ACCOUNT_ISOLATION_FAILED');
+  }
+  if (failure) throw new Error(failure);
+  return {
+    mediaKey,
+    evidence: {
+      actor: 'GURU_MEDIA_SEED_SETUP_ONLY', subject: 'MTK-SYN', mediaRegistered: true,
+      accountDisabled: true, seedSessionClosed: true, seedRefreshRevoked: true,
+      activeSessions: 0, usableRefreshTokens: 0, workloadActorsAdded: 0,
+    },
+  };
+}
+
 export async function runSl10Rc10R1SessionCore(opts = {}) {
   const checked = assertRc10R1SessionConstraints(opts);
   const ws = checked.absWs;
@@ -1119,8 +1275,14 @@ export async function runSl10Rc10R1SessionCore(opts = {}) {
       const appPort = await pickAvailableLoopbackPort();
       const sessionJwtSecret = crypto.randomBytes(32).toString('base64url');
       const sessionCookieSecret = crypto.randomBytes(32).toString('base64url');
+      const s13Samples = new Map();
+      let s13ObserverOpen = opts.s13Diagnostics === true;
       const spawnAppWorker = async (port) => {
-        const child = spawn(process.execPath, [path.join(ws, 'apps/server/dist/server.js')], {
+        const entry = path.join(ws, 'apps/server/dist/server.js');
+        const workerArgs = s13ObserverOpen
+          ? ['--import', new URL('./sl10-rc11-r1-adapter.mjs', import.meta.url).href, entry]
+          : [entry];
+        const child = spawn(process.execPath, workerArgs, {
           cwd: ws,
           env: {
             ...process.env,
@@ -1143,9 +1305,16 @@ export async function runSl10Rc10R1SessionCore(opts = {}) {
             MAS_JWT_SECRET: sessionJwtSecret,
             MAS_COOKIE_SECRET: sessionCookieSecret,
             MAS_CLUSTER_ISOLATION_PROVIDER: 'NATIVE_PG16_STAGING',
+            ...(s13ObserverOpen ? { SL10_S13_BACKEND_OBSERVER: '1' } : {}),
           },
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: s13ObserverOpen ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
         });
+        if (s13ObserverOpen) {
+          child.on('message', (message) => {
+            const sample = sanitizeS13WorkerSample(message?.s13Diagnostic);
+            if (s13ObserverOpen && sample && !s13Samples.has(sample.id)) s13Samples.set(sample.id, sample);
+          });
+        }
         workerProc = child;
         workerStartTime = child.pid ? readProcStatInfo(child.pid)?.startTime ?? null : null;
         let workerStderr = '';
@@ -1195,7 +1364,18 @@ export async function runSl10Rc10R1SessionCore(opts = {}) {
       // Seed authorized synthetic exam media for S07_MEDIA_DELIVERY and immediately log out seed session
       let mediaKey = null;
       const mediaActor = teachers[0] || admins[0];
-      if (mediaActor) {
+      if (checked.profile === 'StudentOnly1000') {
+        if (teachers.length || admins.length || proctors.length ||
+            students.length !== stageCounts.total || (!checked.smokeOnly && students.length !== 1000)) {
+          throw new Error('S07_SETUP_STUDENT_ONLY_COMPOSITION_MISMATCH');
+        }
+        const fixture = await prepareStudentOnlyMediaFixture({
+          migratorDb, origin: currentWorker.origin, tag, dbHex, emailSuffix: suf,
+          packageId: PKG_MAIN, hashPassword: pwMod.hashPasswordArgon2id,
+        });
+        mediaKey = fixture.mediaKey;
+        bootstrapSteps.studentOnlyMediaFixture = fixture.evidence;
+      } else if (mediaActor) {
         const seedDevice = `host-media-seed-rc10-${dbHex}`;
         const gLogin = await fetch(`${currentWorker.origin}/api/auth/login`, {
           method: 'POST',
@@ -1294,6 +1474,17 @@ export async function runSl10Rc10R1SessionCore(opts = {}) {
         enduranceSec: checked.enduranceSec,
         concurrency: opts.concurrency ?? null,
         scenariosSubset: opts.scenariosSubset ?? null,
+        s13Diagnostics: opts.s13Diagnostics ? {
+          async finish(expected) {
+            const until = performance.now() + 150;
+            while (s13Samples.size < expected && performance.now() < until) {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            s13ObserverOpen = false;
+            if (workerProc?.connected) workerProc.send('S13_OBSERVATION_COMPLETE', () => {});
+            return s13Samples;
+          },
+        } : null,
         getAppWorkerPid: () => currentWorker?.pid ?? null,
         restartWorker,
         sesiId: SESI,
@@ -1501,7 +1692,7 @@ export async function runRc10SessionCoreSelfTest(repoRoot) {
     profile: 'Ramp100',
     smokeOnly: true,
     enduranceSec: 2,
-    runDir: path.join(repoRoot, '.ci-synthetic-selftest-tmp/temp/selftest-rc11-r1'),
+    runDir: path.join(repoRoot, 'data/private/kusuma-experience-overhaul-20261205/temp/selftest-rc11-r1'),
     databaseName: 'mas_v4_sl2_test_run_0000c9a1',
     syntheticEmailSuffix: '.synthetic.local',
   });
