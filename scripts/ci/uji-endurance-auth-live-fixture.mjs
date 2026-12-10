@@ -105,6 +105,12 @@ export async function verifyEnduranceAuthentication({ root, workerEnv, mig, seed
         'S18_CONTROLLED_WORKER_FAULT', 'S19_INTERRUPTION_RECOVERY', 'S20_ENDURANCE_7200S',
         'S11_SYNC_SUBMIT', 'S12_DUP_SUBMIT_IDEMPOTENCY',
       ],
+      // Four students revisit every wave. Pace this short fixture below the
+      // application limit of 90 saves/actor/minute without changing the adapter.
+      async recheckProdSafety() {
+        await delay(1000);
+        return continuity;
+      },
       async restartWorker() {
         const oldPid = child.pid;
         sessionsBeforeRestart = await liveSessions();
@@ -127,8 +133,11 @@ export async function verifyEnduranceAuthentication({ root, workerEnv, mig, seed
     evidence.integrity = result.integrity;
     evidence.abortReason = result.abortedReason;
     const failed = completedScenarios.filter((s) => s.status !== 'PASS_CI_SMOKE');
+    const measurement = result.scenarios.find((s) => s.order === 20);
+    evidence.measuredSeconds = measurement?.details.actualElapsedSec ?? null;
     assert.equal(failed.length, 0, 'focused application scenarios');
     assert.equal(result.abortedReason, null, 'short measurement must complete');
+    assert.ok(evidence.measuredSeconds >= 130, 'full short measurement duration');
     assert.equal(result.enduranceAccepted, false, 'short fixture is never acceptance');
     assert.equal(result.authentication.refresh.failed, 0, 'no failed rotation');
     assert.ok(result.authentication.health.succeeded >= 4 && result.authentication.health.failed === 0, 'authenticated health across cycles');
