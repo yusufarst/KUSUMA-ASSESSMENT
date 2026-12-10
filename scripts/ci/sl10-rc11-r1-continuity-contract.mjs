@@ -1,5 +1,5 @@
 // Sanitized Authoritative Multi-Ledger Continuity, Window Authority, DB Proof & Typed Preflight Contract
-// for KUSUMA ASSESSMENT SL10-RC11-R1 bound strictly to MAS-V4-SL9-RELEASE-2026-12-08-L49P-KUSUMA-RC11-RAMP427-ADMISSION-FIX (F02/F03/F04).
+// for KUSUMA ASSESSMENT SL10-RC11-R1 bound strictly to MAS-V4-SL9-RELEASE-2026-12-09-L49P-KUSUMA-RC11-RAMP750-DB-PATH (F02/F03/F04).
 // Self-contained: zero runtime imports outside installed runner layout and node:* builtins.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,14 +9,14 @@ import { fileURLToPath } from 'node:url';
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 
 export const SL10_RC11_R1_RUNNER_ID = 'MAS-V4-SL10-RC11-R1-1000U-7200S';
-export const RC11_RELEASE_ID_CONST = 'MAS-V4-SL9-RELEASE-2026-12-08-L49P-KUSUMA-RC11-RAMP427-ADMISSION-FIX';
-export const RC10_RELEASE_SHA256_CONST = '7ca6de331ddb1e8b1015784f53a6bad3257a12b4911ab0129b2c14f2d1b818a7';
-export const RC10_CANDIDATE_SHA256_CONST = 'b18c533af2f8e0736fcea991c70ceaedf5c292009554f1955ad905a92e6aae0e';
-export const RC10_MANIFEST_SHA256_CONST = 'f998209f55f47368e4502c00fae1267224280e3f35de2737a2ca5dc8c618de50';
+export const RC11_RELEASE_ID_CONST = 'MAS-V4-SL9-RELEASE-2026-12-09-L49P-KUSUMA-RC11-RAMP750-DB-PATH';
+export const RC10_RELEASE_SHA256_CONST = '520a85aff2f8f00dd4bb5f939563c9582cb0ff6357b96e7b997d77ed117d193d';
+export const RC10_CANDIDATE_SHA256_CONST = '25a7f89ee863a38d3204c6f60a67b508032b81523837f3213dedc970ae528d3b';
+export const RC10_MANIFEST_SHA256_CONST = 'adb3604b97a33f28df1f4ca166839b43435813c0d9af40744312b72ff4316f8a';
 export const RC10_WEB_TREE_SHA256_CONST = '88e7ef6951bc9d266e4b159e70e789c0d11d719ed1d2f6913630fb6b1b09fadb';
 export const RC10_WEB_ENTRY_BUNDLE_CONST = 'index-1GX15142.js';
 export const RC10_WEB_SW_VERSION_CONST = 'rc11-46cdfbed7512cff5';
-export const RC10_DIST_TREE_SHA256_CONST = '67537c1722bd80515ed36380151a370b6e600a438a666671fa7dd50890f75438';
+export const RC10_DIST_TREE_SHA256_CONST = '6ef2f461a41142a6809fa8d96f948d2e5837fcecc2623582543652c4f8acf245';
 
 export const MULTI_LEDGER_CONTINUITY_PIN = Object.freeze({
   L35_STAGING_LEGACY: Object.freeze({

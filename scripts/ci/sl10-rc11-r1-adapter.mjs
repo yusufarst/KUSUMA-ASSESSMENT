@@ -4,8 +4,11 @@
 // reservoir tracking, multi-scope memory telemetry (generator + app worker /proc + cgroup v2),
 // distinct actor coverage per time bucket, full-cohort endurance wave rotation, and conjunctive verdict reducer.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
+import { channel, tracingChannel } from 'node:diagnostics_channel';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
@@ -19,6 +22,193 @@ import {
 import { validateSaveAnswerBatchEnvelope } from './sl10-rc11-r1-ack-contract.mjs';
 
 export { SL10_RC11_R1_RUNNER_ID, computeRc11RunTimeoutBudget };
+
+const S13_SAMPLE_LIMIT = 96;
+const S13_HEADER = 'x-mas-s13-observation';
+const S13_PHASE_FIELDS = [
+  'serviceMs', 'beforeHandlerMs', 'handlerToFinishMs', 'poolAcquireMs', 'poolAcquireCount',
+  'poolWaitingOnAcquire', 'queryRoundTripMs', 'authQueryMs', 'scopeQueryMs', 'projectionQueryMs',
+  'queryCount', 'workerLoopMaxMs', 'workerLoopUtilization', 'workerUserCpuMs', 'workerSystemCpuMs',
+];
+const roundedMs = (n) => Number(n.toFixed(2));
+
+// Loaded only by the optional diagnostic worker. All measured pg operations use its promise API.
+export function installS13WorkerObserver(pg, emit) {
+  const records = new WeakMap();
+  const ids = new Set();
+  const context = new AsyncLocalStorage();
+  const handlerStart = tracingChannel('fastify.request.handler').start;
+  const requestStart = channel('http.server.request.start');
+  const responseFinish = channel('http.server.response.finish');
+  const loop = monitorEventLoopDelay({ resolution: 10 });
+  let workerBaseline = null;
+  const onStart = ({ request }) => {
+    const id = Number(request.headers[S13_HEADER]);
+    if (!Number.isInteger(id) || id < 1 || id > S13_SAMPLE_LIMIT || ids.has(id)) return;
+    if (!workerBaseline) {
+      workerBaseline = { loop: performance.eventLoopUtilization(), cpu: process.cpuUsage() };
+      loop.enable();
+    }
+    ids.add(id);
+    records.set(request, {
+      id, start: performance.now(), handlerAt: null, poolAcquireMs: 0, poolAcquireCount: 0,
+      poolWaitingOnAcquire: 0, queryRoundTripMs: 0, authQueryMs: 0, scopeQueryMs: 0,
+      projectionQueryMs: 0, queryCount: 0,
+    });
+  };
+  const onFinish = ({ request }) => {
+    const sample = records.get(request);
+    if (!sample) return;
+    records.delete(request);
+    const finish = performance.now();
+    const { start, handlerAt, ...values } = sample;
+    const cpu = process.cpuUsage(workerBaseline.cpu);
+    emit({
+      ...values,
+      serviceMs: finish - start,
+      beforeHandlerMs: handlerAt === null ? null : handlerAt - start,
+      handlerToFinishMs: handlerAt === null ? null : finish - handlerAt,
+      workerLoopMaxMs: loop.max / 1e6,
+      workerLoopUtilization: performance.eventLoopUtilization(workerBaseline.loop).utilization,
+      workerUserCpuMs: cpu.user / 1000,
+      workerSystemCpuMs: cpu.system / 1000,
+    });
+  };
+  requestStart.subscribe(onStart);
+  responseFinish.subscribe(onFinish);
+  handlerStart.bindStore(context, ({ request }) => {
+    const sample = records.get(request.raw);
+    if (sample) sample.handlerAt = performance.now();
+    return sample;
+  });
+
+  const connect = pg.Pool.prototype.connect;
+  const query = pg.Client.prototype.query;
+  pg.Pool.prototype.connect = function (...args) {
+    const sample = context.getStore();
+    const start = sample ? performance.now() : 0;
+    const waiting = this.waitingCount;
+    const result = Reflect.apply(connect, this, args);
+    if (sample && result instanceof Promise) {
+      sample.poolWaitingOnAcquire = Math.max(sample.poolWaitingOnAcquire, waiting);
+      sample.poolAcquireCount += 1;
+      const finish = () => { sample.poolAcquireMs += performance.now() - start; };
+      result.then(finish, finish);
+    }
+    return result;
+  };
+  pg.Client.prototype.query = function (...args) {
+    const sample = context.getStore();
+    const start = sample ? performance.now() : 0;
+    const result = Reflect.apply(query, this, args);
+    if (sample && result instanceof Promise) {
+      const sql = typeof args[0] === 'string' ? args[0] : args[0]?.text ?? '';
+      const phase = /rpc_internal_verify_session_and_credentials/.test(sql) ? 'authQueryMs'
+        : /rpc_verify_monitoring_scope/.test(sql) ? 'scopeQueryMs'
+          : /rpc_get_(?:proctor_room|admin_monitoring)_snapshot/.test(sql) ? 'projectionQueryMs' : null;
+      sample.queryCount += 1;
+      const finish = () => {
+        const duration = performance.now() - start;
+        sample.queryRoundTripMs += duration;
+        if (phase) sample[phase] += duration;
+      };
+      result.then(finish, finish);
+    }
+    return result;
+  };
+  return () => {
+    loop.disable();
+    handlerStart.unbindStore(context);
+    requestStart.unsubscribe(onStart);
+    responseFinish.unsubscribe(onFinish);
+    pg.Pool.prototype.connect = connect;
+    pg.Client.prototype.query = query;
+  };
+}
+
+export function sanitizeS13WorkerSample(sample) {
+  if (!Number.isInteger(sample?.id) || sample.id < 1 || sample.id > S13_SAMPLE_LIMIT) return null;
+  if (!Number.isFinite(sample.serviceMs) || sample.serviceMs < 0) return null;
+  return {
+    id: sample.id,
+    ...Object.fromEntries(S13_PHASE_FIELDS.map((key) =>
+      [key, Number.isFinite(sample[key]) && sample[key] >= 0 ? roundedMs(sample[key]) : null])),
+  };
+}
+
+export function createS13ClientObserver() {
+  const context = new AsyncLocalStorage();
+  const requests = new WeakMap();
+  const rows = [];
+  const create = channel('undici:request:create');
+  const send = channel('undici:client:sendHeaders');
+  const headers = channel('undici:request:headers');
+  const onCreate = ({ request }) => {
+    const row = context.getStore();
+    if (row) requests.set(request, row);
+  };
+  const onSend = ({ request }) => {
+    const row = requests.get(request);
+    if (row && row.sentAt === null) row.sentAt = performance.now();
+  };
+  const onHeaders = ({ request }) => {
+    const row = requests.get(request);
+    if (row) row.headersAt = performance.now();
+  };
+  create.subscribe(onCreate);
+  send.subscribe(onSend);
+  headers.subscribe(onHeaders);
+  return {
+    begin(kind, start) {
+      if (rows.length >= S13_SAMPLE_LIMIT) return null;
+      const row = { id: rows.length + 1, kind, start, sentAt: null, headersAt: null, end: null, status: 0, cache: null };
+      rows.push(row);
+      return row;
+    },
+    fetch(row, work) { return context.run(row, work); },
+    finish() {
+      create.unsubscribe(onCreate);
+      send.unsubscribe(onSend);
+      headers.unsubscribe(onHeaders);
+      return rows.map(({ start, sentAt, headersAt, end, ...row }) => ({
+        ...row,
+        httpMs: end === null ? null : roundedMs(end - start),
+        beforeSendMs: sentAt === null ? null : roundedMs(sentAt - start),
+        sendToHeadersMs: sentAt === null || headersAt === null ? null : roundedMs(headersAt - sentAt),
+        afterHeadersMs: end === null || headersAt === null ? null : roundedMs(end - headersAt),
+      }));
+    },
+  };
+}
+
+function readS13CpuStats() {
+  try {
+    const cgroup = /^0::(\/[a-zA-Z0-9_.\/-]+)$/m.exec(fs.readFileSync('/proc/self/cgroup', 'utf8'))?.[1];
+    if (!cgroup || cgroup.split('/').includes('..')) return null;
+    const findStats = (relative) => {
+      try {
+        const raw = fs.readFileSync('/sys/fs/cgroup' + relative + '/cpu.stat', 'utf8');
+        return Object.fromEntries([...raw.matchAll(/^(usage_usec|nr_periods|nr_throttled|throttled_usec) (\d+)$/gm)]
+          .map(([, key, value]) => [key, Number(value)]));
+      } catch { return null; }
+    };
+    const slice = /^(.+\/mas-v4-staging-runner\.slice)(?:\/|$)/.exec(cgroup)?.[1];
+    return { unit: findStats(cgroup), runnerSlice: slice ? findStats(slice) : null };
+  } catch { return null; }
+}
+
+if (process.env.SL10_S13_BACKEND_OBSERVER === '1' && typeof process.send === 'function' &&
+    process.env.NODE_ENV === 'test' && process.env.MAS_SERVER_HOST === '127.0.0.1' &&
+    process.env.MAS_DB_HOST === '127.0.0.1' && process.env.MAS_DB_PORT === '55432' &&
+    /^mas_v4_sl2_test_run_[a-f0-9]{12}$/.test(process.env.MAS_DB_NAME ?? '')) {
+  const loadBackendModule = createRequire(path.join(process.cwd(), 'apps/server/package.json'));
+  const detach = installS13WorkerObserver(loadBackendModule('pg'), (sample) => {
+    if (process.connected) process.send({ s13Diagnostic: sanitizeS13WorkerSample(sample) }, () => {});
+  });
+  process.once('message', (message) => {
+    if (message === 'S13_OBSERVATION_COMPLETE') detach();
+  });
+}
 
 export const RC11_R1_RESOURCE_BUDGET = Object.freeze({
   runnerSliceName: 'mas-v4-staging-runner.slice',
@@ -146,7 +336,7 @@ export function classifyObservedHttpLatency(
 
 const EVIDENCE_ENDPOINTS = new Set([
   '/api/auth/login', '/api/auth/me', '/api/auth/refresh',
-  '/api/admin/catalog/packages', '/api/admin/catalog/questions', '/api/admin/observability',
+  '/api/admin/catalog/packages', '/api/admin/catalog/questions', '/api/admin/observability', '/api/admin/server-health',
   '/api/announcements/active', '/api/exam/continuity/status', '/functions/exam-media-guard',
   '/api/lcr/questions/revise', '/api/lcr/questions/state',
   '/api/lcr/attempts/:attemptId/notices', '/api/lcr/attempts/:attemptId/notices/resolve',
@@ -164,6 +354,8 @@ const EVIDENCE_CODES = new Set([
   'DB_COMMIT_AMBIGUOUS', 'DB_TRANSACTION_ROLLED_BACK', 'BAD_REQUEST', 'FORBIDDEN', 'UNAUTHORIZED',
   'NOT_FOUND', 'RATE_LIMITED', 'TOO_MANY_REQUESTS', 'SERVICE_UNAVAILABLE', 'SESSION_FENCED_OR_REVOKED',
   'TRANSPORT_TIMEOUT', 'TRANSPORT_ABORTED', 'TRANSPORT_ERROR', 'UNCLASSIFIED',
+  'INVALID_ACCESS_TOKEN', 'ACCESS_TOKEN_EXPIRED', 'INVALID_REFRESH_TOKEN', 'REFRESH_TOKEN_EXPIRED',
+  'REFRESH_TOKEN_REPLAY_DETECTED', 'SESSION_EXPIRED', 'SESSION_NOT_ACTIVE',
 ]);
 const ADMISSION_CLASSES = new Set([
   'AUTH_LOGIN', 'AUTH_REFRESH', 'ENTRY_TOKEN', 'ANSWER_SAVE', 'SUBMIT_RECOVERY', 'INTEGRITY_EVENT',
@@ -791,6 +983,7 @@ export function reduceSuiteVerdict(ctx = {}) {
   if ((integrity.duplicateAcceptedSubmissions ?? 0) > 0) reasons.push(`STOP_DUPLICATE_SUBMISSION:${integrity.duplicateAcceptedSubmissions}`);
   if ((integrity.falseSavedOrSubmittedIndicators ?? 0) > 0) reasons.push(`STOP_FALSE_INDICATORS:${integrity.falseSavedOrSubmittedIndicators}`);
   if ((integrity.unauthorizedOperations ?? 0) > 0) reasons.push(`STOP_UNAUTHORIZED_OPS:${integrity.unauthorizedOperations}`);
+  if ((integrity.unverifiedIntegrityChecks ?? 0) > 0) reasons.push(`STOP_UNVERIFIED_INTEGRITY:${integrity.unverifiedIntegrityChecks}`);
   if ((ctx.rejectedDomainWrites ?? 0) > 0) reasons.push(`STOP_REJECTED_DOMAIN_WRITES:${ctx.rejectedDomainWrites}`);
   if (!ctx.faultScenarioOnly && (integrity.unplannedRestarts ?? 0) > 0) {
     reasons.push(`STOP_UNPLANNED_RESTART:${integrity.unplannedRestarts}`);
@@ -990,12 +1183,12 @@ function ipForActor(idx) {
   return `10.2.${Math.floor(n / 250) + 1}.${(n % 250) + 1}`;
 }
 
-async function runPooled(items, concurrency, fn) {
+async function runPooled(items, concurrency, fn, shouldStop = () => false) {
   let cursor = 0;
   const n = Math.max(1, Math.min(concurrency, Math.max(1, items.length)));
   await Promise.all(
     Array.from({ length: n }, async () => {
-      while (true) {
+      while (!shouldStop()) {
         const idx = cursor++;
         if (idx >= items.length) break;
         await fn(items[idx], idx);
@@ -1118,6 +1311,138 @@ export async function startFaultInjectionTcpProxy(targetHost, targetPort) {
   };
 }
 
+// JWT claims only schedule refresh; the application still verifies signatures and sessions.
+export function createEnduranceSessionLifecycle({ refresh, onFailure, shouldStop, now = Date.now }) {
+  const sessions = new WeakMap();
+  const waiters = [];
+  const capacity = 4;
+  let running = 0;
+  let registered = 0;
+  const stats = { started: 0, succeeded: 0, failed: 0, peakInFlight: 0, peakQueued: 0 };
+  const queueWait = createBoundedLatencyTracker(512);
+  const rotationLatency = createBoundedLatencyTracker(512);
+  const ttl = { minAccessSeconds: null, maxAccessSeconds: null, minLoginSessionSeconds: null, maxLoginSessionSeconds: null };
+  const observe = (min, max, n) => {
+    ttl[min] = ttl[min] === null ? n : Math.min(ttl[min], n);
+    ttl[max] = ttl[max] === null ? n : Math.max(ttl[max], n);
+  };
+  const parse = (actor, response, prior) => {
+    try {
+      const access = response.accessToken;
+      const refreshToken = response.refreshToken;
+      if (typeof access !== 'string' || access.length > 4096 || typeof refreshToken !== 'string' ||
+          !refreshToken || refreshToken.length > 2048 || refreshToken === prior?.refreshToken) return null;
+      const claim = JSON.parse(Buffer.from(access.split('.')[1], 'base64url').toString('utf8'));
+      const seconds = claim.exp - claim.iat;
+      const expiresAt = claim.exp * 1000;
+      if (!Number.isSafeInteger(claim.exp) || !Number.isSafeInteger(claim.iat) || seconds < 60 || seconds > 3600 ||
+          expiresAt <= now() || typeof claim.sid !== 'string' || typeof claim.sub !== 'string' ||
+          claim.sid !== response.session?.sessionId || claim.sub !== response.user?.id ||
+          claim.app_role !== actor.role || response.masProfile?.role !== actor.role ||
+          typeof claim.env !== 'string' || response.masProfile?.account_env !== claim.env) return null;
+      if (prior && (claim.sid !== prior.sid || claim.sub !== prior.sub || claim.env !== prior.env)) return null;
+      const device = response.session?.deviceId;
+      if ((!prior || device != null) && device !== actor.deviceId) return null;
+      const sessionUntil = prior?.sessionUntil ?? Date.parse(response.session?.expiresAt);
+      if (!Number.isFinite(sessionUntil) || sessionUntil <= now()) return null;
+      const ordinal = prior?.ordinal ?? registered++;
+      const spread = ((ordinal * 619) % 997) / 997;
+      const renewAt = Math.min(expiresAt, sessionUntil) - seconds * (100 + 200 * spread);
+      observe('minAccessSeconds', 'maxAccessSeconds', seconds);
+      if (!prior) observe('minLoginSessionSeconds', 'maxLoginSessionSeconds', Math.round((sessionUntil - claim.iat * 1000) / 1000));
+      return { access, refreshToken, sid: claim.sid, sub: claim.sub, env: claim.env, expiresAt, sessionUntil, ordinal, renewAt, flight: null };
+    } catch {
+      return null;
+    }
+  };
+  const install = (actor, state) => {
+    sessions.set(actor, state);
+    actor.token = state.access;
+    actor.refreshToken = state.refreshToken;
+  };
+  const drain = () => {
+    while (running < capacity && waiters.length) {
+      const work = waiters.shift();
+      if (shouldStop()) {
+        work.resolve(null);
+        continue;
+      }
+      running += 1;
+      void work.run().then(work.resolve).finally(() => {
+        running -= 1;
+        drain();
+      });
+    }
+  };
+  const due = (actor) => {
+    const state = sessions.get(actor);
+    return state && now() >= state.renewAt;
+  };
+  const current = (actor, { force = false } = {}) => {
+    if (shouldStop()) return null;
+    const state = sessions.get(actor);
+    if (!state || now() >= Math.min(state.expiresAt, state.sessionUntil)) {
+      onFailure(state ? 'AUTH_REFRESH_DEADLINE' : 'AUTH_SESSION_MISSING', 0);
+      return null;
+    }
+    if (state.flight) return state.flight;
+    if (!force && !due(actor)) return state.access;
+    const queuedAt = now();
+    state.flight = new Promise((resolve) => {
+      waiters.push({ resolve, async run() {
+        const startedAt = now();
+        queueWait.record(startedAt - queuedAt);
+        if (sessions.get(actor) !== state || startedAt >= Math.min(state.expiresAt, state.sessionUntil)) {
+          onFailure('AUTH_REFRESH_DEADLINE', 0);
+          return null;
+        }
+        stats.started += 1;
+        stats.peakInFlight = Math.max(stats.peakInFlight, running);
+        let response;
+        try {
+          response = await refresh(actor, {
+            refresh_token: state.refreshToken,
+            device_id: actor.deviceId,
+            refresh_request_id: crypto.randomUUID(),
+          });
+        } catch { /* An ambiguous rotation must never be replayed automatically. */ }
+        const finishedAt = now();
+        rotationLatency.record(finishedAt - startedAt);
+        if (finishedAt >= Math.min(state.expiresAt, state.sessionUntil)) {
+          stats.failed += 1;
+          onFailure('AUTH_REFRESH_DEADLINE', response?.status ?? 0);
+          return null;
+        }
+        const next = response?.status === 200 ? parse(actor, response.json, state) : null;
+        if (!next || sessions.get(actor) !== state) {
+          stats.failed += 1;
+          onFailure(next ? 'AUTH_REFRESH_STATE_CHANGED' : 'AUTH_REFRESH_FAILED', response?.status ?? 0, response?.json);
+          return null;
+        }
+        install(actor, next);
+        stats.succeeded += 1;
+        return next.access;
+      } });
+    });
+    drain();
+    stats.peakQueued = Math.max(stats.peakQueued, waiters.length);
+    return state.flight;
+  };
+  return {
+    register(actor, response) {
+      const state = parse(actor, response, null);
+      if (state) install(actor, state);
+      else onFailure('AUTH_LOGIN_CONTRACT', 200);
+      return Boolean(state);
+    },
+    current,
+    async refreshDue(actors) {
+      await Promise.all(actors.filter(due).slice(0, capacity).map((actor) => current(actor)));
+    },
+    summary: () => ({ ...stats, ttl: { ...ttl }, queueWaitMs: queueWait.summarize(), rotationLatencyMs: rotationLatency.summarize() }),
+  };
+}
+
 export async function runRealAppScenarioSuite(cfg) {
   const smokeOnly = cfg.smokeOnly !== false;
   const hostExecutionOccurred = cfg.hostExecutionOccurred === true && !smokeOnly;
@@ -1131,17 +1456,26 @@ export async function runRealAppScenarioSuite(cfg) {
   const resolveWorkerPid = () =>
     typeof cfg.getAppWorkerPid === 'function' ? cfg.getAppWorkerPid() : cfg.appWorkerPid ?? null;
   const fetchBackendHealth = async () => {
-    const adTok = adminTokens[0]?.token;
+    if (authLifecycle && abortedReason) return null;
+    const admin = adminTokens[0];
+    const adTok = admin ? await currentToken(admin) : null;
     if (!adTok || !cfg.origin) return null;
+    if (authLifecycle && abortedReason) return null;
+    if (authLifecycle) healthOps.started += 1;
     try {
       const res = await fetch(`${cfg.origin}/api/admin/server-health?refresh=1`, {
         method: 'GET',
-        headers: { authorization: `Bearer ${adTok}`, connection: 'close' },
+        headers: { authorization: `Bearer ${adTok}`, connection: 'close', ...(authLifecycle ? admin.ipHdr : {}) },
         signal: AbortSignal.timeout(2000),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        await res.body?.cancel();
+        if (authLifecycle && res.status === 401) stopForAuth('HEALTH_UNEXPECTED_401', res.status, 'GET', '/api/admin/server-health');
+        return null;
+      }
       const j = await res.json().catch(() => null);
       if (!j || typeof j !== 'object') return null;
+      if (authLifecycle) healthOps.succeeded += 1;
       return {
         available: true,
         rssBytes: typeof j.runtime?.processRssBytes === 'number' ? j.runtime.processRssBytes : null,
@@ -1169,6 +1503,7 @@ export async function runRealAppScenarioSuite(cfg) {
   const stuList = (cfg.students || []).map((s, idx) => ({
     ...s,
     idx,
+    role: 'SISWA',
     ipHdr: { 'x-forwarded-for': ipForActor(idx + 10) },
     deviceId: `sl10rc11r1-dev-${s.id}`,
     token: null,
@@ -1204,9 +1539,34 @@ export async function runRealAppScenarioSuite(cfg) {
     falseSavedOrSubmittedIndicators: 0,
     unauthorizedOperations: 0,
     unplannedRestarts: 0,
+    unverifiedIntegrityChecks: 0,
   };
   let rejectedDomainWrites = 0;
   let abortedReason = null;
+  let firstAuthFailure = null;
+  const healthOps = { started: 0, succeeded: 0 };
+  const realtimeOps = { started: 0, succeeded: 0 };
+  const stopForAuth = (reason, status, method, endpoint, json = null) => {
+    firstAuthFailure ??= { reason, ...sanitizeRampHttpFailure(method, endpoint, status, json?.code, json?.error) };
+    abortedReason ??= reason;
+  };
+  const authLifecycle = cfg.profile === 'Endurance7200s' ? createEnduranceSessionLifecycle({
+    shouldStop: () => abortedReason !== null,
+    onFailure: (reason, status, json) => stopForAuth(reason, status, 'POST',
+      reason === 'AUTH_LOGIN_CONTRACT' ? '/api/auth/login' : '/api/auth/refresh', json),
+    refresh: (actor, body) => fetchRampResponse(`${cfg.origin}/api/auth/refresh`, {
+      method: 'POST', headers: { ...actor.ipHdr, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }, 5000, false),
+  }) : null;
+  const currentToken = (actor) => authLifecycle ? authLifecycle.current(actor) : actor?.token;
+  const registerSession = (actor, result) => {
+    if (authLifecycle) return authLifecycle.register(actor, result);
+    actor.token = result.accessToken;
+    actor.refreshToken = result.refreshToken || null;
+    return true;
+  };
+  const runScenarioPool = (items, concurrency, work) =>
+    runPooled(items, concurrency, work, () => Boolean(authLifecycle && abortedReason));
   let globalInFlight = 0;
   let globalPeakInFlight = 0;
   let maxElP99Ms = 0;
@@ -1257,7 +1617,7 @@ export async function runRealAppScenarioSuite(cfg) {
   const enduranceMemSamples = [];
 
   const execScenario = async (id, concSpec, runner) => {
-    if (!hasSc(id)) return null;
+    if (!hasSc(id) || (authLifecycle && abortedReason)) return null;
     const meta = scenarioMeta.get(id);
     const offeredCohortActors = typeof concSpec === 'object' && concSpec !== null ? Number(concSpec.offeredActors ?? 1) : Number(concSpec ?? 1);
     const targetInFlightConcurrency = typeof concSpec === 'object' && concSpec !== null ? Number(concSpec.targetInFlight ?? offeredCohortActors) : offeredCohortActors;
@@ -1270,6 +1630,12 @@ export async function runRealAppScenarioSuite(cfg) {
       proctorSnapshot: createBoundedLatencyTracker(128),
       guruOps: createBoundedLatencyTracker(128),
     } : null;
+    const clientObserver = mixedReads && cfg.s13Diagnostics ? createS13ClientObserver() : null;
+    const cpuBefore = clientObserver ? readS13CpuStats() : null;
+    const loopBefore = clientObserver ? performance.eventLoopUtilization() : null;
+    const userCpuBefore = clientObserver ? process.cpuUsage() : null;
+    const s13GeneratorDelay = clientObserver ? monitorEventLoopDelay({ resolution: 10 }) : null;
+    s13GeneratorDelay?.enable();
     let inFlight = 0;
     let peakConcurrency = 0;
     let totalOperations = 0;
@@ -1298,8 +1664,14 @@ export async function runRealAppScenarioSuite(cfg) {
     const http = async (
       method,
       urlPath,
-      { baseOrigin = cfg.origin, token, body, headers = {}, timeoutMs = 15000, expectStatus = null, rawBytes = false, metricRole = null } = {}
+      { baseOrigin = cfg.origin, token, actor, body, headers = {}, timeoutMs = 15000, expectStatus = null, rawBytes = false, metricRole = null } = {}
     ) => {
+      if (authLifecycle && abortedReason) return { status: 0, ok: false, json: null, skipped: true };
+      if (actor) {
+        const candidate = currentToken(actor);
+        token = typeof candidate === 'string' ? candidate : await candidate;
+        if (authLifecycle && (!token || abortedReason)) return { status: 0, ok: false, json: null, skipped: true };
+      }
       inFlight += 1;
       globalInFlight += 1;
       if (inFlight > peakConcurrency) peakConcurrency = inFlight;
@@ -1307,19 +1679,32 @@ export async function runRealAppScenarioSuite(cfg) {
       totalOperations += 1;
       totalOpsAll += 1;
       const opT0 = performance.now();
+      const kind = clientObserver ? classifyObservedHttpLatency(method, urlPath, { actorRole: metricRole })?.bucket : null;
+      const observation = kind === 'adminMonitoring' || kind === 'proctorSnapshot' || kind === 'guruOps'
+        ? clientObserver.begin(kind, opT0) : null;
       try {
         const payload = body !== undefined ? JSON.stringify(body) : undefined;
-        const response = await fetchRampResponse(`${baseOrigin}${urlPath}`, {
+        const url = `${baseOrigin}${urlPath}`;
+        const requestOptions = {
           method,
           headers: {
             ...(payload !== undefined ? { 'content-type': 'application/json' } : {}),
             ...(token ? { authorization: `Bearer ${token}` } : {}),
             ...headers,
+            ...(observation ? { [S13_HEADER]: String(observation.id) } : {}),
           },
           body: payload,
-        }, timeoutMs, rawBytes);
+        };
+        const response = observation
+          ? await clientObserver.fetch(observation, () => fetchRampResponse(url, requestOptions, timeoutMs, rawBytes))
+          : await fetchRampResponse(url, requestOptions, timeoutMs, rawBytes);
         const { status, json, bytes, cacheOutcome } = response;
         const dt = performance.now() - opT0;
+        if (observation) {
+          observation.end = opT0 + dt;
+          observation.status = status;
+          observation.cache = ['HIT', 'MISS', 'COALESCED', 'BYPASS'].includes(cacheOutcome) ? cacheOutcome : null;
+        }
         const okExpected = Array.isArray(expectStatus)
           ? expectStatus.includes(status)
           : expectStatus !== null
@@ -1375,9 +1760,12 @@ export async function runRealAppScenarioSuite(cfg) {
             unexpected4xx += 1;
           }
           recordBadRequest(method, urlPath, status, json, response);
+          if (authLifecycle && status === 401) stopForAuth('UNEXPECTED_HTTP_401', status, method, urlPath, json);
+          if (authLifecycle && meta.order === 20 && status >= 400) abortedReason ??= 'S20_UNEXPECTED_HTTP_STATUS';
         }
         return { status, ok: okExpected, json, bytes };
       } catch (err) {
+        if (observation) observation.end = performance.now();
         scFailedLatTracker.record(performance.now() - opT0);
         const code = err?.name === 'TimeoutError' ? 'TRANSPORT_TIMEOUT' : err?.name === 'AbortError' ? 'TRANSPORT_ABORTED' : 'TRANSPORT_ERROR';
         recordBadRequest(method, urlPath, 0, { code });
@@ -1399,16 +1787,30 @@ export async function runRealAppScenarioSuite(cfg) {
       await runner({
         http,
         details,
-        markFail: () => { passed = false; },
+        workloadCounts: () => ({
+          total: totalOperations,
+          successful: successfulOperations,
+          failed: totalOperations - successfulOperations - expectedRejections,
+        }),
+        markFail: () => {
+          passed = false;
+          if (authLifecycle && meta.order === 20) abortedReason ??= 'S20_CHECK_FAILED';
+        },
+        markVerificationFailed: () => {
+          integrity.unverifiedIntegrityChecks += 1;
+          passed = false;
+        },
         bumpRetry: () => { retries += 1; },
         recordSaveOutcome: (actorId, res, items, { expectStaleRejection = false } = {}) => {
           const sem = verifySaveBatchSemanticOutcome(res, items);
+          if (res.skipped) return sem;
           staleItemRejections += sem.staleCount ?? 0;
           if (expectStaleRejection) {
             if (sem.transportOk && !sem.semanticOk && (sem.staleCount ?? 0) >= items.length) {
               coverage.recordActorActivity('SISWA', actorId);
             } else {
-              integrity.falseSavedOrSubmittedIndicators += 1;
+              if (res.ok && res.json?.saved === true) integrity.falseSavedOrSubmittedIndicators += 1;
+              else integrity.unverifiedIntegrityChecks += 1;
               passed = false;
             }
             return sem;
@@ -1417,11 +1819,16 @@ export async function runRealAppScenarioSuite(cfg) {
             semanticWritesConfirmed += 1;
             coverage.recordActorActivity('SISWA', actorId, { semanticWriteOk: true });
           } else {
-            semanticWritesRejected += 1;
-            rejectedDomainWrites += 1;
-            integrity.falseSavedOrSubmittedIndicators += 1;
-            coverage.recordActorActivity('SISWA', actorId, { semanticWriteOk: false });
+            const rejected = sem.kind === 'DOMAIN_REJECTED' || sem.kind === 'PARTIAL_CONFLICT';
+            if (rejected) {
+              semanticWritesRejected += 1;
+              rejectedDomainWrites += 1;
+              coverage.recordActorActivity('SISWA', actorId, { semanticWriteOk: false });
+            }
+            if (res.ok && res.json?.saved === true) integrity.falseSavedOrSubmittedIndicators += 1;
+            else if (!rejected) integrity.unverifiedIntegrityChecks += 1;
             passed = false;
+            if (authLifecycle && meta.order === 20) abortedReason ??= 'S20_AUTOSAVE_NOT_CONFIRMED';
           }
           return sem;
         },
@@ -1440,6 +1847,34 @@ export async function runRealAppScenarioSuite(cfg) {
     const durationMs = Number(Math.max(1, performance.now() - t0).toFixed(2));
     const elP99Ms = Number((elMon.percentile(99) / 1e6).toFixed(2));
     if (elP99Ms > maxElP99Ms) maxElP99Ms = elP99Ms;
+    if (clientObserver) {
+      s13GeneratorDelay.disable();
+      const clients = clientObserver.finish();
+      const cpuAfter = readS13CpuStats();
+      const userCpu = process.cpuUsage(userCpuBefore);
+      const generator = {
+        loopUtilization: roundedMs(performance.eventLoopUtilization(loopBefore).utilization),
+        loopP99Ms: roundedMs(s13GeneratorDelay.percentile(99) / 1e6),
+        loopMaxMs: roundedMs(s13GeneratorDelay.max / 1e6),
+        userCpuMs: roundedMs(userCpu.user / 1000),
+        systemCpuMs: roundedMs(userCpu.system / 1000),
+      };
+      const deltas = Object.fromEntries(['unit', 'runnerSlice'].map((key) => {
+        const start = cpuBefore?.[key];
+        const end = cpuAfter?.[key];
+        return [key, start && end
+          ? Object.fromEntries(Object.entries(start).filter(([name, value]) => end[name] >= value)
+            .map(([name, value]) => [name, end[name] - value]))
+          : null];
+      }));
+      const workers = await cfg.s13Diagnostics.finish(clients.length);
+      details.s13Diagnostic = {
+        generator,
+        cpuStatDelta: deltas,
+        rows: clients.map((row) => ({ ...row, server: workers.get(row.id) ?? null })),
+        paired: clients.filter((row) => workers.has(row.id)).length,
+      };
+    }
     const entry = {
       id: meta.id,
       order: meta.order,
@@ -1469,6 +1904,7 @@ export async function runRealAppScenarioSuite(cfg) {
     };
     if (meta.separateFaultEvidenceRequired) faultEvidence[meta.id] = entry;
     else recorded.push(entry);
+    if (authLifecycle && entry.status === 'FAIL') abortedReason ??= `REQUIRED_SCENARIO_FAILED:${id}`;
     return entry;
   };
 
@@ -1495,7 +1931,7 @@ export async function runRealAppScenarioSuite(cfg) {
     };
     const res = await http('POST', '/api/database/rpc/rpc_save_answer_batch', {
       baseOrigin,
-      token: st.token,
+      actor: st,
       headers: st.ipHdr,
       body,
       timeoutMs,
@@ -1517,7 +1953,7 @@ export async function runRealAppScenarioSuite(cfg) {
 
   const submitExamRpc = async (http, st, operationId = null) =>
     http('POST', '/api/database/rpc/rpc_submit_exam_attempt', {
-      token: st.token,
+      actor: st,
       headers: st.ipHdr,
       metricRole: 'SISWA',
       body: {
@@ -1542,7 +1978,7 @@ export async function runRealAppScenarioSuite(cfg) {
       ['GURU', cfg.teachers || [], teacherTokens],
       ['PENGAWAS', cfg.proctors || [], proctorTokens],
     ]) {
-      await runPooled(arr, Math.min(8, Math.max(1, arr.length)), async (acc, i) => {
+      await runScenarioPool(arr, Math.min(8, Math.max(1, arr.length)), async (acc, i) => {
         const ipHdr = { 'x-forwarded-for': ipForActor(50000 + out.length + i) };
         const deviceId = `sl10rc11r1-staff-${acc.id}`;
         const r = await http('POST', '/api/auth/login', {
@@ -1550,23 +1986,22 @@ export async function runRealAppScenarioSuite(cfg) {
           body: { identifier: acc.id, password: acc.password, role_hint: role, client_type: 'WEB_BROWSER', device_id: deviceId },
           expectStatus: 200,
         });
-        if (!r.ok || !r.json?.accessToken) markFail();
+        const actor = { ...acc, role, ipHdr, deviceId };
+        if (!r.ok || !r.json?.accessToken || !registerSession(actor, r.json)) markFail();
         else {
-          out.push({ ...acc, role, ipHdr, deviceId, token: r.json.accessToken, refreshToken: r.json.refreshToken || null });
+          out.push(actor);
           coverage.recordActorActivity(role, acc.id);
         }
       });
     }
-    await runPooled(stuList, authConc, async (st) => {
+    await runScenarioPool(stuList, authConc, async (st) => {
       const r = await http('POST', '/api/auth/login', {
         headers: st.ipHdr,
         body: { identifier: st.id, password: st.password, role_hint: 'SISWA', client_type: 'WEB_BROWSER', device_id: st.deviceId },
         expectStatus: 200,
       });
-      if (!r.ok || !r.json?.accessToken) markFail();
+      if (!r.ok || !r.json?.accessToken || !registerSession(st, r.json)) markFail();
       else {
-        st.token = r.json.accessToken;
-        st.refreshToken = r.json.refreshToken || null;
         coverage.recordActorActivity('SISWA', st.id);
       }
     });
@@ -1591,7 +2026,7 @@ export async function runRealAppScenarioSuite(cfg) {
   await execScenario('S02_SYNC_ADMISSION', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail }) => {
     if (stuList[0]?.token) {
       const badTok = await http('POST', '/api/database/rpc/rpc_start_official_exam', {
-        token: stuList[0].token,
+        actor: stuList[0],
         headers: stuList[0].ipHdr,
         body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_session_token: 'WRONG_TOK', p_continuity_nonce: 'bad-nonce' },
         expectStatus: [400, 403],
@@ -1599,10 +2034,10 @@ export async function runRealAppScenarioSuite(cfg) {
       details.badTokenStatus = badTok.status;
       if (!badTok.ok) { integrity.unauthorizedOperations += 1; markFail(); }
     }
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       st.continuityNonce = `nonce-${st.id}-${crypto.randomBytes(8).toString('hex')}`;
       const r = await http('POST', '/api/database/rpc/rpc_start_official_exam', {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_session_token: cfg.sessionToken, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
@@ -1629,9 +2064,9 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S03: Concurrent question delivery without answer-key / pembahasan leakage
   await execScenario('S03_QUESTION_DELIVERY', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       const r = await http('POST', '/api/database/rpc/rpc_get_attempt_questions', {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         body: { p_attempt_id: st.attemptId },
         expectStatus: 200,
@@ -1649,7 +2084,7 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S04: Intensive navigation & ragu-ragu toggle with strict SQL 0025 ACK validation
   await execScenario('S04_INTENSIVE_NAV', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, recordSaveOutcome }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       for (const isDoubt of [true, false]) {
         st.revision += 1;
         const items = [
@@ -1665,7 +2100,7 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S05: Answer churn & stale revision rejection guard
   await execScenario('S05_ANSWER_CHURN', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, recordSaveOutcome, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       for (const val of ['C', 'B']) {
         st.revision += 1;
         st.expectedAnswers.Q1 = val;
@@ -1692,7 +2127,7 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S06: Synchronized autosave & full DB reconciliation
   await execScenario('S06_SYNC_AUTOSAVE', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, recordSaveOutcome, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       st.revision += 1;
       st.expectedAnswers = { Q1: 'B', Q2: 'C', Q3: 'D' };
       const items = [
@@ -1730,9 +2165,9 @@ export async function runRealAppScenarioSuite(cfg) {
       return;
     }
     let false403 = 0;
-    await runPooled(stuList, mediaConc, async (st) => {
+    await runScenarioPool(stuList, mediaConc, async (st) => {
       const m = await http('GET', `/functions/exam-media-guard?key=${encodeURIComponent(cfg.mediaKey)}`, {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         rawBytes: true,
         expectStatus: 200,
@@ -1744,7 +2179,7 @@ export async function runRealAppScenarioSuite(cfg) {
     });
     if (stuList[0]?.token) {
       const forged = await http('GET', `/functions/exam-media-guard?key=${encodeURIComponent('packages/OTHER-FORBID/Q1/00000000-0000-4000-8000-000000000000-x.png')}`, {
-        token: stuList[0].token,
+        actor: stuList[0],
         headers: stuList[0].ipHdr,
         expectStatus: 403,
       });
@@ -1757,9 +2192,9 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S08: Concurrent page refresh & resume with saved_answers recovery
   await execScenario('S08_PAGE_REFRESH', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       const res = await http('POST', '/api/database/rpc/rpc_resume_official_exam', {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
@@ -1771,7 +2206,7 @@ export async function runRealAppScenarioSuite(cfg) {
         st.writerLeaseEpoch = Number(res.json.attempt.active_writer_lease_epoch ?? st.writerLeaseEpoch);
       }
       const q = await http('POST', '/api/database/rpc/rpc_get_attempt_questions', {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         body: { p_attempt_id: st.attemptId },
         expectStatus: 200,
@@ -1784,9 +2219,9 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S09: Controlled offline reconnect + delta queue flush
   await execScenario('S09_RECONNECT_SYNC', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, recordSaveOutcome, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       const res = await http('POST', '/api/database/rpc/rpc_resume_official_exam', {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
@@ -1801,8 +2236,18 @@ export async function runRealAppScenarioSuite(cfg) {
   });
 
   // S10: Concurrent token refresh rotation & old token replay rejection (students + staff)
-  await execScenario('S10_TOKEN_REFRESH', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail }) => {
+  await execScenario('S10_TOKEN_REFRESH', {
+    offeredActors: Math.max(1, stuList.length + (authLifecycle ? adminTokens.length + teacherTokens.length + proctorTokens.length : 0)),
+    targetInFlight: conc,
+  }, async ({ http, details, markFail }) => {
     for (const staffArr of [adminTokens, teacherTokens, proctorTokens]) {
+      if (authLifecycle) {
+        await runScenarioPool(staffArr, Math.min(4, conc), async (acc) => {
+          if (await authLifecycle.current(acc, { force: true })) coverage.recordActorActivity(acc.role, acc.id);
+          else markFail();
+        });
+        continue;
+      }
       for (const acc of staffArr.slice(0, 1)) {
         if (!acc.refreshToken) continue;
         const oldRt = acc.refreshToken;
@@ -1820,21 +2265,25 @@ export async function runRealAppScenarioSuite(cfg) {
         }
       }
     }
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       if (!st.refreshToken) { markFail(); return; }
       const oldRt = st.refreshToken;
-      const rf = await http('POST', '/api/auth/refresh', {
-        headers: st.ipHdr,
-        body: { refresh_token: oldRt, device_id: st.deviceId },
-        expectStatus: 200,
-      });
-      if (!rf.ok || !rf.json?.accessToken || !rf.json?.refreshToken || rf.json.refreshToken === oldRt) {
-        markFail();
-        return;
+      if (authLifecycle) {
+        if (!await authLifecycle.current(st, { force: true })) { markFail(); return; }
+      } else {
+        const rf = await http('POST', '/api/auth/refresh', {
+          headers: st.ipHdr,
+          body: { refresh_token: oldRt, device_id: st.deviceId },
+          expectStatus: 200,
+        });
+        if (!rf.ok || !rf.json?.accessToken || !rf.json?.refreshToken || rf.json.refreshToken === oldRt) {
+          markFail();
+          return;
+        }
+        st.token = rf.json.accessToken;
+        st.refreshToken = rf.json.refreshToken;
       }
-      st.token = rf.json.accessToken;
-      st.refreshToken = rf.json.refreshToken;
-      const me = await http('GET', '/api/auth/me', { token: st.token, headers: st.ipHdr, expectStatus: 200 });
+      const me = await http('GET', '/api/auth/me', { actor: st, headers: st.ipHdr, expectStatus: 200 });
       if (!me.ok) markFail();
       else coverage.recordActorActivity('SISWA', st.id);
       if (st.idx === 0) {
@@ -1860,10 +2309,8 @@ export async function runRealAppScenarioSuite(cfg) {
               body: { identifier: st.id, password: st.password, role_hint: 'SISWA', client_type: 'WEB_BROWSER', device_id: st.deviceId },
               expectStatus: 200,
             });
-            if (!reLogin.ok || !reLogin.json?.accessToken) markFail();
+            if (!reLogin.ok || !reLogin.json?.accessToken || !registerSession(st, reLogin.json)) markFail();
             else {
-              st.token = reLogin.json.accessToken;
-              st.refreshToken = reLogin.json.refreshToken || null;
               details.postReplayReLoginStatus = reLogin.status;
             }
           }
@@ -1876,7 +2323,7 @@ export async function runRealAppScenarioSuite(cfg) {
   await execScenario('S13_MIXED_4_ROLES_960_20_15_5', { offeredActors: Math.max(1, stuList.length + teacherTokens.length + proctorTokens.length + adminTokens.length), targetInFlight: conc }, async ({ http, details, recordSaveOutcome, markFail }) => {
     const monT0 = performance.now();
     const validRooms = distinctRooms.length > 0 ? distinctRooms : [stuList[0]?.ruangId].filter(Boolean);
-    const stuTask = runPooled(stuList, conc, async (st) => {
+    const stuTask = runScenarioPool(stuList, conc, async (st) => {
       st.revision += 1;
       const items = [{ id_soal: 'Q3', answer_json: { type: 'PG', value: 'D' }, legacy_answer: 'D', is_doubt: false, revision: st.revision, source: 'CLIENT_AUTOSAVE' }];
       const r = await saveAnswerRpc(http, st, items);
@@ -1886,18 +2333,18 @@ export async function runRealAppScenarioSuite(cfg) {
       if (teacherTokens.length === 0) {
         if ((cfg.teachers?.length ?? 0) > 0) markFail();
         if (stuList[0]?.token) {
-          const sCat = await http('GET', '/api/admin/catalog/packages?page=1&pageSize=25', { token: stuList[0].token, headers: stuList[0].ipHdr, expectStatus: 403 });
-          const sCont = await http('GET', '/api/exam/continuity/status', { token: stuList[0].token, headers: stuList[0].ipHdr, expectStatus: 403 });
+          const sCat = await http('GET', '/api/admin/catalog/packages?page=1&pageSize=25', { actor: stuList[0], headers: stuList[0].ipHdr, expectStatus: 403 });
+          const sCont = await http('GET', '/api/exam/continuity/status', { actor: stuList[0], headers: stuList[0].ipHdr, expectStatus: 403 });
           if (!sCat.ok || !sCont.ok) { integrity.unauthorizedOperations += 1; markFail(); }
         }
         const aCont = await http('GET', '/api/exam/continuity/status', { expectStatus: 401 });
         if (!aCont.ok) { integrity.unauthorizedOperations += 1; markFail(); }
         return;
       }
-      await runPooled(teacherTokens, Math.min(teacherTokens.length, 10), async (t) => {
-        const pRes = await http('GET', '/api/admin/catalog/packages?page=1&pageSize=25&periodScope=ACTIVE_ONLY', { token: t.token, headers: t.ipHdr, expectStatus: 200, metricRole: 'GURU' });
-        const qRes = await http('GET', `/api/admin/catalog/questions?paketId=${encodeURIComponent(cfg.paketId)}&page=1&pageSize=25`, { token: t.token, headers: t.ipHdr, expectStatus: 200, metricRole: 'GURU' });
-        const tCont = await http('GET', '/api/exam/continuity/status', { token: t.token, headers: t.ipHdr, expectStatus: 200, metricRole: 'GURU' });
+      await runScenarioPool(teacherTokens, Math.min(teacherTokens.length, 10), async (t) => {
+        const pRes = await http('GET', '/api/admin/catalog/packages?page=1&pageSize=25&periodScope=ACTIVE_ONLY', { actor: t, headers: t.ipHdr, expectStatus: 200, metricRole: 'GURU' });
+        const qRes = await http('GET', `/api/admin/catalog/questions?paketId=${encodeURIComponent(cfg.paketId)}&page=1&pageSize=25`, { actor: t, headers: t.ipHdr, expectStatus: 200, metricRole: 'GURU' });
+        const tCont = await http('GET', '/api/exam/continuity/status', { actor: t, headers: t.ipHdr, expectStatus: 200, metricRole: 'GURU' });
         if (t.id === teacherTokens[0].id) details.teacherContinuityStatus = tCont.status;
         if (!pRes.ok || !qRes.ok || !tCont.ok || tCont.json?.continuityState !== 'ACTIVE' || tCont.json?.disruptiveOpsBlocked !== true) {
           markFail();
@@ -1911,13 +2358,13 @@ export async function runRealAppScenarioSuite(cfg) {
         }
       });
       if (cfg.forbiddenPaketId && teacherTokens[0]) {
-        const fRes = await http('GET', `/api/admin/catalog/questions?paketId=${encodeURIComponent(cfg.forbiddenPaketId)}&page=1&pageSize=25`, { token: teacherTokens[0].token, headers: teacherTokens[0].ipHdr, expectStatus: 403, metricRole: 'GURU' });
+        const fRes = await http('GET', `/api/admin/catalog/questions?paketId=${encodeURIComponent(cfg.forbiddenPaketId)}&page=1&pageSize=25`, { actor: teacherTokens[0], headers: teacherTokens[0].ipHdr, expectStatus: 403, metricRole: 'GURU' });
         details.teacherCrossPackageStatus = fRes.status;
         if (!fRes.ok) { integrity.unauthorizedOperations += 1; markFail(); }
       }
       if (stuList[0]?.token) {
-        const sCat = await http('GET', '/api/admin/catalog/packages?page=1&pageSize=25', { token: stuList[0].token, headers: stuList[0].ipHdr, expectStatus: 403 });
-        const sCont = await http('GET', '/api/exam/continuity/status', { token: stuList[0].token, headers: stuList[0].ipHdr, expectStatus: 403 });
+        const sCat = await http('GET', '/api/admin/catalog/packages?page=1&pageSize=25', { actor: stuList[0], headers: stuList[0].ipHdr, expectStatus: 403 });
+        const sCont = await http('GET', '/api/exam/continuity/status', { actor: stuList[0], headers: stuList[0].ipHdr, expectStatus: 403 });
         details.studentContinuityDeniedStatus = sCont.status;
         if (!sCat.ok || !sCont.ok) { integrity.unauthorizedOperations += 1; markFail(); }
       }
@@ -1929,9 +2376,9 @@ export async function runRealAppScenarioSuite(cfg) {
       if (proctorTokens.length > 0) {
         const procConc = Math.min(proctorTokens.length, 16);
         // Wave 1 (cold-cache concurrent assigned-room snapshot across ALL proctors)
-        await runPooled(proctorTokens, procConc, async (pr) => {
+        await runScenarioPool(proctorTokens, procConc, async (pr) => {
           const snap = await http('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', {
-            token: pr.token,
+            actor: pr,
             headers: pr.ipHdr,
             body: { p_sesi_id: cfg.sesiId, p_ruang_id: pr.ruangId },
             expectStatus: 200,
@@ -1944,9 +2391,9 @@ export async function runRealAppScenarioSuite(cfg) {
           }
         });
         // Wave 2 (warm-cache / repeat refresh concurrent burst across ALL proctors)
-        await runPooled(proctorTokens, procConc, async (pr) => {
+        await runScenarioPool(proctorTokens, procConc, async (pr) => {
           const snap = await http('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', {
-            token: pr.token,
+            actor: pr,
             headers: pr.ipHdr,
             body: { p_sesi_id: cfg.sesiId, p_ruang_id: pr.ruangId },
             expectStatus: 200,
@@ -1959,7 +2406,7 @@ export async function runRealAppScenarioSuite(cfg) {
           const otherRoom = validRooms.find((r) => r !== pr0.ruangId);
           if (otherRoom) {
             const crossRes = await http('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', {
-              token: pr0.token,
+              actor: pr0,
               headers: pr0.ipHdr,
               body: { p_sesi_id: cfg.sesiId, p_ruang_id: otherRoom },
               expectStatus: 403,
@@ -1972,12 +2419,12 @@ export async function runRealAppScenarioSuite(cfg) {
             }
           }
         }
-        const pCont = await http('GET', '/api/exam/continuity/status', { token: proctorTokens[0].token, headers: proctorTokens[0].ipHdr, expectStatus: 200, metricRole: 'PENGAWAS' });
+        const pCont = await http('GET', '/api/exam/continuity/status', { actor: proctorTokens[0], headers: proctorTokens[0].ipHdr, expectStatus: 200, metricRole: 'PENGAWAS' });
         details.proctorContinuityStatus = pCont.status;
         if (!pCont.ok || pCont.json?.continuityState !== 'ACTIVE' || pCont.json?.disruptiveOpsBlocked !== true) markFail();
         // RC11 RBAC guard: PENGAWAS denied ADMIN monitoring RPC and internal scope RPC
         const pDeniedAdm = await http('POST', '/api/database/rpc/rpc_get_admin_monitoring_snapshot', {
-          token: proctorTokens[0].token,
+          actor: proctorTokens[0],
           headers: proctorTokens[0].ipHdr,
           body: { p_sesi_id: cfg.sesiId, p_limit: 50, p_offset: 0 },
           expectStatus: 403,
@@ -1986,7 +2433,7 @@ export async function runRealAppScenarioSuite(cfg) {
         if (!pDeniedAdm.ok) { integrity.unauthorizedOperations += 1; markFail(); }
       }
       if (stuList[0]?.token) {
-        const sProc = await http('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', { token: stuList[0].token, headers: stuList[0].ipHdr, body: { p_sesi_id: cfg.sesiId, p_ruang_id: stuList[0].ruangId }, expectStatus: 403, metricRole: 'SISWA' });
+        const sProc = await http('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', { actor: stuList[0], headers: stuList[0].ipHdr, body: { p_sesi_id: cfg.sesiId, p_ruang_id: stuList[0].ruangId }, expectStatus: 403, metricRole: 'SISWA' });
         if (!sProc.ok) { integrity.unauthorizedOperations += 1; markFail(); }
       }
     })();
@@ -1997,16 +2444,16 @@ export async function runRealAppScenarioSuite(cfg) {
       }
       const admConc = Math.min(adminTokens.length, 8);
       // RC11 Wave 1: actual frontend Admin paginated monitoring RPC (cold-cache)
-      await runPooled(adminTokens, admConc, async (ad, idx) => {
+      await runScenarioPool(adminTokens, admConc, async (ad, idx) => {
         const snap = await http('POST', '/api/database/rpc/rpc_get_admin_monitoring_snapshot', {
-          token: ad.token,
+          actor: ad,
           headers: ad.ipHdr,
           body: { p_sesi_id: cfg.sesiId, p_physical_room_id: null, p_ruang_id: null, p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0 },
           expectStatus: 200,
           metricRole: 'ADMIN',
         });
-        const routeCont = await http('GET', '/api/exam/continuity/status', { token: ad.token, headers: ad.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
-        const rpcCont = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { token: ad.token, headers: ad.ipHdr, body: {}, expectStatus: 200, metricRole: 'ADMIN' });
+        const routeCont = await http('GET', '/api/exam/continuity/status', { actor: ad, headers: ad.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
+        const rpcCont = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { actor: ad, headers: ad.ipHdr, body: {}, expectStatus: 200, metricRole: 'ADMIN' });
         if (idx === 0) {
           details.directRouteContinuityHttp = routeCont.status;
           details.directRouteContinuityState = routeCont.json?.continuityState ?? null;
@@ -2027,9 +2474,9 @@ export async function runRealAppScenarioSuite(cfg) {
         }
       });
       // RC11 Wave 2: warm-cache / coalesced concurrent Admin monitoring burst + internal-only RPC denial
-      await runPooled(adminTokens, admConc, async (ad) => {
+      await runScenarioPool(adminTokens, admConc, async (ad) => {
         const snap = await http('POST', '/api/database/rpc/rpc_get_admin_monitoring_snapshot', {
-          token: ad.token,
+          actor: ad,
           headers: ad.ipHdr,
           body: { p_sesi_id: cfg.sesiId, p_physical_room_id: null, p_ruang_id: null, p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0 },
           expectStatus: 200,
@@ -2038,7 +2485,7 @@ export async function runRealAppScenarioSuite(cfg) {
         if (!snap.ok) markFail();
       });
       const admInternalDeny = await http('POST', '/api/database/rpc/rpc_verify_monitoring_scope', {
-        token: adminTokens[0].token,
+        actor: adminTokens[0],
         headers: adminTokens[0].ipHdr,
         body: { p_sesi_id: cfg.sesiId, p_ruang_id: validRooms[0] ?? null },
         expectStatus: 403,
@@ -2046,11 +2493,11 @@ export async function runRealAppScenarioSuite(cfg) {
       });
       if (!admInternalDeny.ok) { integrity.unauthorizedOperations += 1; markFail(); }
       const ad0 = adminTokens[0];
-      const ms = await http('GET', '/api/media/status', { token: ad0.token, headers: ad0.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
-      const rs = await http('GET', '/api/realtime/status', { token: ad0.token, headers: ad0.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
-      const obs = await http('GET', '/api/admin/observability', { token: ad0.token, headers: ad0.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
+      const ms = await http('GET', '/api/media/status', { actor: ad0, headers: ad0.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
+      const rs = await http('GET', '/api/realtime/status', { actor: ad0, headers: ad0.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
+      const obs = await http('GET', '/api/admin/observability', { actor: ad0, headers: ad0.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
       const maint = await http('POST', '/api/media/reconcile', {
-        token: ad0.token,
+        actor: ad0,
         headers: { ...ad0.ipHdr, 'x-action-confirmed': 'true', 'idempotency-key': `sl10rc11r1-maint-${crypto.randomBytes(6).toString('hex')}`, 'x-reauth-password': ad0.password },
         body: {},
         expectStatus: [409, 423, 503],
@@ -2068,6 +2515,7 @@ export async function runRealAppScenarioSuite(cfg) {
       const atMs = Math.round(performance.now() - monT0);
       dbSampleRunning = cfg.pgClient.query({
         text: `SELECT count(*)::int AS connections,
+          ${cfg.s13Diagnostics ? 'count(state)::int AS visible,' : ''}
           count(*) FILTER (WHERE state = 'active')::int AS active,
           count(*) FILTER (WHERE state = 'active' AND wait_event_type = 'Lock')::int AS locks,
           count(*) FILTER (WHERE state = 'active' AND wait_event_type = 'IO')::int AS io,
@@ -2076,7 +2524,10 @@ export async function runRealAppScenarioSuite(cfg) {
           WHERE datname = current_database() AND usename = 'mas_app_runtime'`,
         query_timeout: 400,
       }).then(({ rows }) => {
-        if (rows[0]) dbSamples.push({ atMs, ...rows[0] });
+        if (rows[0]) {
+          const { visible, ...data } = rows[0];
+          dbSamples.push(cfg.s13Diagnostics ? { atMs, ...data, visible } : { atMs, ...data });
+        }
       }).catch(() => {}).finally(() => { dbSampleRunning = null; });
     }, 100) : null;
     try {
@@ -2099,7 +2550,7 @@ export async function runRealAppScenarioSuite(cfg) {
   await execScenario('S14_LIVE_CORRECTIONS', 2, async ({ http, details, markFail }) => {
     if (stuList[0]?.token) {
       const stuState = await http('GET', `/api/lcr/questions/state?paket_id=${encodeURIComponent(cfg.paketId)}&id_soal=Q1`, {
-        token: stuList[0].token,
+        actor: stuList[0],
         headers: stuList[0].ipHdr,
         expectStatus: 403,
       });
@@ -2112,11 +2563,11 @@ export async function runRealAppScenarioSuite(cfg) {
       else details.studentOnlyProfileNoStaffLcr = true;
       return;
     }
-    const stRes = await http('GET', `/api/lcr/questions/state?paket_id=${encodeURIComponent(cfg.paketId)}&id_soal=Q1`, { token: actor.token, expectStatus: 200 });
+    const stRes = await http('GET', `/api/lcr/questions/state?paket_id=${encodeURIComponent(cfg.paketId)}&id_soal=Q1`, { actor, expectStatus: 200 });
     const shaBefore = stRes.json?.content_sha256;
     if (!stRes.ok || !shaBefore) { markFail(); return; }
     const revRes = await http('POST', '/api/lcr/questions/revise', {
-      token: actor.token,
+      actor,
       headers: {
         'x-action-confirmed': 'true',
         'idempotency-key': `sl10rc11r1-lcr-${crypto.randomBytes(6).toString('hex')}`,
@@ -2142,20 +2593,25 @@ export async function runRealAppScenarioSuite(cfg) {
     const sample = stuList.slice(0, Math.min(6, stuList.length));
     let sseReadyCount = 0;
     let noticesResolvedCount = 0;
-    await runPooled(sample, 4, async (st) => {
-      const sse = await readSseReady(cfg.origin, st.token, `attempt_control:${st.attemptId}`, 4000);
+    await runScenarioPool(sample, 4, async (st) => {
+      const access = await currentToken(st);
+      if (authLifecycle && (!access || abortedReason)) return;
+      if (authLifecycle) realtimeOps.started += 1;
+      const sse = await readSseReady(cfg.origin, access, `attempt_control:${st.attemptId}`, 4000);
+      if (authLifecycle && sse.status === 401) stopForAuth('SSE_UNEXPECTED_401', sse.status, 'GET', '/api/realtime/stream');
+      if (authLifecycle && sse.ok) realtimeOps.succeeded += 1;
       if (sse.ok) {
         sseReadyCount += 1;
         realtimeTracker.record(sse.readyLatencyMs);
       }
-      const nt = await http('GET', `/api/lcr/attempts/${st.attemptId}/notices`, { token: st.token, headers: st.ipHdr, expectStatus: 200 });
-      const ann = await http('GET', '/api/announcements/active', { token: st.token, headers: st.ipHdr, expectStatus: 200 });
+      const nt = await http('GET', `/api/lcr/attempts/${st.attemptId}/notices`, { actor: st, headers: st.ipHdr, expectStatus: 200 });
+      const ann = await http('GET', '/api/announcements/active', { actor: st, headers: st.ipHdr, expectStatus: 200 });
       if (!nt.ok || !ann.ok) markFail();
       else coverage.recordActorActivity('SISWA', st.id);
       const items = Array.isArray(nt.json?.notices) ? nt.json.notices : [];
       if (items.length > 0) {
         const res = await http('POST', `/api/lcr/attempts/${st.attemptId}/notices/resolve`, {
-          token: st.token,
+          actor: st,
           headers: st.ipHdr,
           body: { items: [{ notice_id: items[0].notice_id, resolution: 'ACKNOWLEDGED', channel: 'ONLINE' }] },
           expectStatus: 200,
@@ -2171,7 +2627,7 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S16: PG transaction & pool pressure + pg_stat_* inspection
   await execScenario('S16_PG_TX_PRESSURE', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, recordSaveOutcome, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       st.revision += 1;
       const items = [{ id_soal: 'Q1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: st.revision, source: 'CLIENT_AUTOSAVE' }];
       const sv = await saveAnswerRpc(http, st, items);
@@ -2243,9 +2699,9 @@ export async function runRealAppScenarioSuite(cfg) {
 
   // S19: Full session resume & answer sync post worker restart
   await execScenario('S19_INTERRUPTION_RECOVERY', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, recordSaveOutcome, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       const res = await http('POST', '/api/database/rpc/rpc_resume_official_exam', {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         body: { p_sesi_id: cfg.sesiId, p_paket_id: cfg.paketId, p_continuity_nonce: st.continuityNonce },
         expectStatus: 200,
@@ -2256,7 +2712,7 @@ export async function runRealAppScenarioSuite(cfg) {
       const sv = await saveAnswerRpc(http, st, items);
       recordSaveOutcome(st.id, sv, items);
     });
-    if (cfg.pgClient && stuList.length > 0) {
+    if (!abortedReason && cfg.pgClient && stuList.length > 0) {
       const dbCheck = await cfg.pgClient.query(
         "SELECT count(*)::int AS cnt FROM public.exam_answers WHERE attempt_id = ANY($1::uuid[]) AND id_soal IN ('Q1','Q2','Q3');",
         [stuList.map((s) => s.attemptId).filter(Boolean)]
@@ -2273,7 +2729,7 @@ export async function runRealAppScenarioSuite(cfg) {
   let enduranceElapsedSec = 0;
   let enduranceMeasuredStudentOps = 0;
   let enduranceMeasuredTotalOps = 0;
-  await execScenario('S20_ENDURANCE_7200S', { offeredActors: Math.max(1, stuList.length), targetInFlight: steadyWaveConc }, async ({ http, details, recordSaveOutcome, markFail }) => {
+  await execScenario('S20_ENDURANCE_7200S', { offeredActors: Math.max(1, stuList.length), targetInFlight: steadyWaveConc }, async ({ http, details, recordSaveOutcome, markFail, workloadCounts }) => {
     const configuredEnduranceSec = Math.max(1, Number(cfg.enduranceSec ?? (smokeOnly ? 2 : 7200)));
     const targetDurMs = configuredEnduranceSec * 1000;
     const configuredWarmupSec = resolvePostRestartWarmupSec({
@@ -2286,6 +2742,16 @@ export async function runRealAppScenarioSuite(cfg) {
     let offset = 0;
     let directContinuityChecks = 0;
     let abortedMidS20 = false;
+    const activeActors = authLifecycle ? [...stuList, ...teacherTokens, ...proctorTokens, ...adminTokens] : [];
+    const sampleEnduranceMemory = async (phase) => {
+      const snapshot = await sampleMemWithHealth(phase);
+      // A previously observed cgroup peak cannot recover below the existing absolute limit.
+      if (authLifecycle && hostExecutionOccurred && snapshot.cgroup?.peakBytes > RC11_R1_RESOURCE_BUDGET.memoryMaxBytes) {
+        abortedReason ??= 'S20_ABSOLUTE_MEMORY_PEAK';
+        markFail();
+      }
+      return snapshot;
+    };
 
     const runEnduranceWave = async (waveIndex, countMeasured) => {
       if (typeof cfg.recheckProdSafety === 'function') {
@@ -2297,22 +2763,28 @@ export async function runRealAppScenarioSuite(cfg) {
           return { studentOps: 0, staffOps: 0, aborted: true };
         }
       }
+      if (authLifecycle) {
+        await authLifecycle.refreshDue(activeActors);
+        if (abortedReason) return { studentOps: 0, staffOps: 0, aborted: true };
+      }
+      const initialRequests = workloadCounts().total;
       const waveSize = Math.min(steadyWaveConc, stuList.length);
       const waveStudents = [];
       for (let k = 0; k < waveSize; k += 1) waveStudents.push(stuList[(offset + k) % stuList.length]);
       offset = (offset + waveSize) % stuList.length;
 
       let studentOps = 0;
-      await runPooled(waveStudents, waveSize, async (st) => {
+      await runScenarioPool(waveStudents, waveSize, async (st) => {
         if (!st?.token || !st?.attemptId) return;
         st.revision += 1;
         const items = [{ id_soal: 'Q1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: st.revision, source: 'CLIENT_AUTOSAVE' }];
         const sv = await saveAnswerRpc(http, st, items);
         recordSaveOutcome(st.id, sv, items);
-        studentOps += 1;
+        if (!sv.skipped) studentOps += 1;
       });
 
       let staffOps = 0;
+      if (authLifecycle && abortedReason) return { studentOps, staffOps, aborted: true };
       if (waveIndex % 10 === 1) {
         const staffRoundIdx = Math.floor((waveIndex - 1) / 10);
         const validRooms = distinctRooms.length > 0 ? distinctRooms : [stuList[0]?.ruangId].filter(Boolean);
@@ -2321,14 +2793,14 @@ export async function runRealAppScenarioSuite(cfg) {
           const ad = adminTokens[staffRoundIdx % adminTokens.length];
           staffWork.push((async () => {
             const adSnap = await http('POST', '/api/database/rpc/rpc_get_admin_monitoring_snapshot', {
-              token: ad.token,
+              actor: ad,
               headers: ad.ipHdr,
               body: { p_sesi_id: cfg.sesiId, p_physical_room_id: null, p_ruang_id: null, p_status_filter: 'ALL', p_search: null, p_limit: 50, p_offset: 0 },
               expectStatus: 200,
               metricRole: 'ADMIN',
             });
-            const routeCont = await http('GET', '/api/exam/continuity/status', { token: ad.token, headers: ad.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
-            const rpcCont = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { token: ad.token, headers: ad.ipHdr, body: {}, expectStatus: 200, metricRole: 'ADMIN' });
+            const routeCont = await http('GET', '/api/exam/continuity/status', { actor: ad, headers: ad.ipHdr, expectStatus: 200, metricRole: 'ADMIN' });
+            const rpcCont = await http('POST', '/api/database/rpc/rpc_get_exam_continuity_status', { actor: ad, headers: ad.ipHdr, body: {}, expectStatus: 200, metricRole: 'ADMIN' });
             staffOps += 3;
             if (!adSnap.ok || !routeCont.ok || !rpcCont.ok || routeCont.json?.continuityState !== rpcCont.json?.continuity_state) {
               markFail();
@@ -2345,7 +2817,7 @@ export async function runRealAppScenarioSuite(cfg) {
             const pr = proctorTokens[(staffRoundIdx * procBatchSize + k) % proctorTokens.length];
             staffWork.push((async () => {
               const snap = await http('POST', '/api/database/rpc/rpc_get_proctor_room_snapshot', {
-                token: pr.token,
+                actor: pr,
                 headers: pr.ipHdr,
                 body: { p_sesi_id: cfg.sesiId, p_ruang_id: pr.ruangId },
                 expectStatus: 200,
@@ -2363,7 +2835,7 @@ export async function runRealAppScenarioSuite(cfg) {
           const t = teacherTokens[staffRoundIdx % teacherTokens.length];
           staffWork.push((async () => {
             const cat = await http('GET', '/api/admin/catalog/packages?page=1&pageSize=25&periodScope=ACTIVE_ONLY', {
-              token: t.token,
+              actor: t,
               headers: t.ipHdr,
               expectStatus: 200,
               metricRole: 'GURU',
@@ -2377,7 +2849,8 @@ export async function runRealAppScenarioSuite(cfg) {
         }
         await Promise.all(staffWork);
       }
-      return { studentOps, staffOps, aborted: false };
+      if (authLifecycle) staffOps = workloadCounts().total - initialRequests - studentOps;
+      return { studentOps, staffOps, aborted: Boolean(authLifecycle && abortedReason) };
     };
 
     // Phase A: Predefined, fixed, bounded, reproducible post-restart warm-up BEFORE endurance_baseline & BEFORE the measured clock.
@@ -2387,14 +2860,14 @@ export async function runRealAppScenarioSuite(cfg) {
     let warmupStaffChecks = 0;
     let actualWarmupSec = 0;
     if (warmupDurMs > 0 && stuList.length > 0) {
-      memWarmupStart = await sampleMemWithHealth('post_s19_warmup_start');
+      memWarmupStart = await sampleEnduranceMemory('post_s19_warmup_start');
       const warmStartMs = Date.now();
-      while (Date.now() - warmStartMs < warmupDurMs && !abortedMidS20) {
+      while (Date.now() - warmStartMs < warmupDurMs && !abortedMidS20 && !(authLifecycle && abortedReason)) {
         warmupWaves += 1;
         const wRes = await runEnduranceWave(warmupWaves, false);
         warmupOps += wRes.studentOps + wRes.staffOps;
         if (wRes.staffOps > 0) warmupStaffChecks += 1;
-        if (wRes.aborted) break;
+        if (wRes.aborted) { abortedMidS20 = true; break; }
         const remW = warmupDurMs - (Date.now() - warmStartMs);
         if (remW > 100) await new Promise((r) => setTimeout(r, Math.min(250, remW)));
       }
@@ -2413,7 +2886,7 @@ export async function runRealAppScenarioSuite(cfg) {
 
     // Capture deterministic endurance baseline strictly at end of fixed warm-up (before measured clock starts)
     if (!abortedMidS20 && configuredWarmupSec > 0) {
-      memEnduranceStart = await sampleMemWithHealth('endurance_baseline');
+      memEnduranceStart = await sampleEnduranceMemory('endurance_baseline');
       enduranceMemSamples.push(memEnduranceStart);
     }
 
@@ -2422,33 +2895,48 @@ export async function runRealAppScenarioSuite(cfg) {
     let iterations = 0;
     const sampleIntervalMs = Math.max(2000, Math.floor(targetDurMs / 12));
     let lastSampleMs = measuredStartMs;
+    let nextProgressAt = measuredStartMs;
+    const measuredBaseline = workloadCounts();
+    const progress = (state) => {
+      if (!authLifecycle) return;
+      const counts = workloadCounts();
+      const auth = authLifecycle.summary();
+      const line = `ENDURANCE_PROGRESS|state=${state}|elapsedSec=${Math.floor((Date.now() - measuredStartMs) / 1000)}|ok=${counts.successful - measuredBaseline.successful}|failed=${counts.failed - measuredBaseline.failed}|refreshOk=${auth.succeeded}|refreshFailed=${auth.failed}|healthOk=${healthOps.succeeded}|healthFailed=${healthOps.started - healthOps.succeeded}`;
+      if (hostExecutionOccurred) console.log(line);
+    };
+    if (!abortedReason) progress('START');
 
-    while (!abortedMidS20 && Date.now() - measuredStartMs < targetDurMs && stuList.length > 0) {
+    while (!abortedMidS20 && !(authLifecycle && abortedReason) && Date.now() - measuredStartMs < targetDurMs && stuList.length > 0) {
       iterations += 1;
       const mRes = await runEnduranceWave(iterations, true);
       enduranceMeasuredStudentOps += mRes.studentOps;
       enduranceMeasuredTotalOps += mRes.studentOps + mRes.staffOps;
-      if (mRes.aborted) break;
+      if (mRes.aborted) { abortedMidS20 = true; break; }
 
       if (!memEnduranceStart) {
-        memEnduranceStart = await sampleMemWithHealth('endurance_baseline');
+        memEnduranceStart = await sampleEnduranceMemory('endurance_baseline');
         enduranceMemSamples.push(memEnduranceStart);
         lastSampleMs = Date.now();
       }
 
       const nowMs = Date.now();
+      if (nowMs >= nextProgressAt + 60_000) {
+        progress('RUNNING');
+        nextProgressAt = nowMs;
+      }
       if (nowMs - lastSampleMs >= sampleIntervalMs && enduranceMemSamples.length < 24) {
-        enduranceMemSamples.push(await sampleMemWithHealth(`endurance_sample_${enduranceMemSamples.length}`));
+        enduranceMemSamples.push(await sampleEnduranceMemory(`endurance_sample_${enduranceMemSamples.length}`));
         lastSampleMs = nowMs;
       }
 
       const rem = targetDurMs - (Date.now() - measuredStartMs);
       if (rem > 100) await new Promise((r) => setTimeout(r, Math.min(250, rem)));
     }
-    enduranceElapsedSec = Number(((Date.now() - measuredStartMs) / 1000).toFixed(2));
+    enduranceElapsedSec = abortedMidS20 && iterations === 0 ? 0 : Number(((Date.now() - measuredStartMs) / 1000).toFixed(2));
     if (!memEnduranceStart) memEnduranceStart = await sampleMemWithHealth('endurance_baseline');
     memEnduranceEnd = await sampleMemWithHealth('endurance_end');
     enduranceMemSamples.push(memEnduranceEnd);
+    progress(abortedReason ? 'STOPPED' : 'COMPLETE');
     details.warmup = warmupSummary;
     details.configuredSec = configuredEnduranceSec;
     details.actualElapsedSec = enduranceElapsedSec;
@@ -2459,58 +2947,71 @@ export async function runRealAppScenarioSuite(cfg) {
     details.enduranceAccepted = !smokeOnly && hostExecutionOccurred && enduranceElapsedSec >= RC11_SAFETY_THRESHOLDS.requiredEnduranceDurationSec && !abortedReason;
   });
 
+  const checkFinalResultRows = async (details, key, markVerificationFailed, markFail) => {
+    if (abortedReason || !cfg.pgClient || stuList.length === 0) return;
+    const resDb = await cfg.pgClient.query(
+      `SELECT coalesce(sum(n),0)::int AS total,
+              count(*)::int AS distinct_attempts,
+              coalesce(sum(n - 1),0)::int AS extra_results
+         FROM (SELECT count(*)::int AS n FROM public.exam_results
+                WHERE attempt_id = ANY($1::uuid[]) GROUP BY attempt_id) AS results;`,
+      [stuList.map((s) => s.attemptId).filter(Boolean)],
+    );
+    const row = resDb.rows[0];
+    details[key] = row?.total ?? null;
+    if (row?.extra_results > 0) {
+      integrity.duplicateAcceptedSubmissions += row.extra_results;
+      markFail();
+    }
+    if (row?.distinct_attempts !== stuList.length) markVerificationFailed();
+  };
+
   // S11: Synchronized submit + post-submit fail-closed checks (403 questions & ALREADY_FINALIZED save)
-  await execScenario('S11_SYNC_SUBMIT', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+  await execScenario('S11_SYNC_SUBMIT', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail, markVerificationFailed }) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       const sub = await submitExamRpc(http, st);
+      if (sub.skipped) return;
       if (!sub.ok || sub.json?.submitted !== true) {
-        integrity.falseSavedOrSubmittedIndicators += 1;
-        markFail();
+        if (sub.ok && sub.json?.submitted === false) {
+          rejectedDomainWrites += 1;
+          markFail();
+        } else markVerificationFailed();
+        if (authLifecycle) return;
       } else {
         coverage.recordActorActivity('SISWA', st.id);
       }
       const qAfter = await http('POST', '/api/database/rpc/rpc_get_attempt_questions', {
-        token: st.token,
+        actor: st,
         headers: st.ipHdr,
         body: { p_attempt_id: st.attemptId },
         expectStatus: 403,
       });
-      if (!qAfter.ok) { integrity.crossUserExposure += 1; markFail(); }
+      if (!qAfter.ok && !qAfter.skipped) {
+        if (qAfter.status >= 200 && qAfter.status < 300 && qAfter.json?.questions?.length > 0 && Array.isArray(qAfter.json.questions)) {
+          integrity.crossUserExposure += 1;
+          markFail();
+        } else markVerificationFailed();
+      }
       const svAfter = await saveAnswerRpc(http, st, [
         { id_soal: 'Q1', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: st.revision + 5, source: 'CLIENT_AUTOSAVE' },
       ]);
-      if (!svAfter.ok || svAfter.json?.saved !== false || svAfter.json?.reason !== 'ALREADY_FINALIZED') markFail();
+      if (!svAfter.skipped && (!svAfter.ok || svAfter.json?.saved !== false || svAfter.json?.reason !== 'ALREADY_FINALIZED')) {
+        if (svAfter.ok && svAfter.json?.saved === true) {
+          integrity.falseSavedOrSubmittedIndicators += 1;
+          markFail();
+        } else markVerificationFailed();
+      }
     });
-    if (cfg.pgClient && stuList.length > 0) {
-      const resDb = await cfg.pgClient.query(
-        'SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = ANY($1::uuid[]);',
-        [stuList.map((s) => s.attemptId).filter(Boolean)]
-      );
-      details.examResultsCount = resDb.rows[0]?.cnt ?? 0;
-      if (details.examResultsCount !== stuList.length) markFail();
-    }
+    await checkFinalResultRows(details, 'examResultsCount', markVerificationFailed, markFail);
   });
 
   // S12: Bounded duplicate submit idempotency (duplicate=true, 1 exam_results row per student)
-  await execScenario('S12_DUP_SUBMIT_IDEMPOTENCY', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail }) => {
-    await runPooled(stuList, conc, async (st) => {
+  await execScenario('S12_DUP_SUBMIT_IDEMPOTENCY', { offeredActors: Math.max(1, stuList.length), targetInFlight: conc }, async ({ http, details, markFail, markVerificationFailed }) => {
+    await runScenarioPool(stuList, conc, async (st) => {
       const dup = await submitExamRpc(http, st);
-      if (!dup.ok || dup.json?.duplicate !== true) {
-        integrity.duplicateAcceptedSubmissions += 1;
-        markFail();
-      }
+      if (!dup.skipped && (!dup.ok || dup.json?.duplicate !== true)) markVerificationFailed();
     });
-    if (cfg.pgClient && stuList.length > 0) {
-      const resDb = await cfg.pgClient.query(
-        'SELECT count(*)::int AS cnt FROM public.exam_results WHERE attempt_id = ANY($1::uuid[]);',
-        [stuList.map((s) => s.attemptId).filter(Boolean)]
-      );
-      details.examResultsCountAfterDup = resDb.rows[0]?.cnt ?? 0;
-      if (details.examResultsCountAfterDup !== stuList.length) {
-        integrity.duplicateAcceptedSubmissions += 1;
-        markFail();
-      }
-    }
+    await checkFinalResultRows(details, 'examResultsCountAfterDup', markVerificationFailed, markFail);
   });
 
   elMon.disable();
@@ -2614,6 +3115,16 @@ export async function runRealAppScenarioSuite(cfg) {
     enduranceAccepted: verdict.enduranceAccepted,
     verdict,
     stopEvaluation: verdict.stopEvaluation,
+    ...(authLifecycle ? {
+      authentication: {
+        refresh: authLifecycle.summary(),
+        health: { ...healthOps, failed: healthOps.started - healthOps.succeeded },
+        realtime: { ...realtimeOps, failed: realtimeOps.started - realtimeOps.succeeded },
+        firstFailure: firstAuthFailure,
+        workloadHttpOperations: totalOpsAll,
+        allSuiteHttpOperations: totalOpsAll + authLifecycle.summary().started + healthOps.started + realtimeOps.started,
+      },
+    } : {}),
     actorCoverage: covSummary,
     concurrencyTelemetry: {
       semanticsModel: 'COHORT_USERS_MULTIPLEXED_OVER_BOUNDED_POOL',
