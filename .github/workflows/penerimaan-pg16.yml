@@ -105,7 +105,7 @@ jobs:
         working-directory: apps/web
         run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
       - name: Uji ledger, pemulihan, publikasi, ekspor serta beban SQL dan HTTP skala sekolah
-        run: node scripts/ci/uji-sesi-multiperangkat-pg16.mjs --api --release-gate --school-load --school-http
+        run: node scripts/ci/uji-sesi-multiperangkat-pg16.mjs --api --release-gate --school-load --school-http --catalog-audit
       - name: Bangun web sintetis dan siapkan Chromium lokal
         if: ${{ !cancelled() }}
         working-directory: apps/web

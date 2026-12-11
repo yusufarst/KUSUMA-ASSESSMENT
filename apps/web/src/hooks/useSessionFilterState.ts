@@ -54,16 +54,17 @@ export function useSessionFilterState<T extends Record<string, string>>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 
-  const [state, setState] = useState<T>(() => readValidated());
+  const [scopedState, setState] = useState(() => ({ key: storageKey, filters: readValidated() }));
+  const state = scopedState.key === storageKey ? scopedState.filters : readValidated();
 
   useEffect(() => {
-    setState(readValidated());
-  }, [readValidated]);
+    setState((previous) => previous.key === storageKey ? previous : { key: storageKey, filters: readValidated() });
+  }, [readValidated, storageKey]);
 
   const updateFilters = useCallback(
     (patch: Partial<T>) => {
       setState((prev) => {
-        const merged: Record<string, string> = { ...prev };
+        const merged: Record<string, string> = { ...(prev.key === storageKey ? prev.filters : readValidated()) };
         for (const [k, v] of Object.entries(patch)) {
           if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(defaults, k)) {
             merged[k] = v.slice(0, 200);
@@ -76,7 +77,7 @@ export function useSessionFilterState<T extends Record<string, string>>(
             // ignore storage errors
           }
         }
-        return merged as T;
+        return { key: storageKey, filters: merged as T };
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,7 +86,7 @@ export function useSessionFilterState<T extends Record<string, string>>(
 
   const resetFilters = useCallback(() => {
     const clean = { ...defaults };
-    setState(clean);
+    setState({ key: storageKey, filters: clean });
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage?.removeItem(storageKey);

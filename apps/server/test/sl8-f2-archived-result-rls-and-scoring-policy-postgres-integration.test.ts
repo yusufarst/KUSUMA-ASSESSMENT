@@ -156,20 +156,32 @@ describe('SL8 F2 PostgreSQL 16 native suite — archived-result RLS (D1) and own
   async function takeExam(s: SKey, stu: StuKey, answers: Record<string, string | null>): Promise<string> {
     const rs = await rpc(stu, 'rpc_resolve_student_session_token', { p_session_token: SESI_TOKEN(s) });
     expect(rs.statusCode, `resolve ${s}/${stu}`).toBe(200);
-    const st = await rpc(stu, 'rpc_start_official_exam', { p_sesi_id: SESI(s), p_paket_id: PKG(s), p_session_token: SESI_TOKEN(s), p_continuity_nonce: nonce() });
+    const continuity = nonce();
+    const st = await rpc(stu, 'rpc_start_official_exam', {
+      p_sesi_id: SESI(s), p_paket_id: PKG(s), p_session_token: SESI_TOKEN(s),
+      p_continuity_nonce: continuity, p_identity_confirmed: true,
+    });
     expect(st.statusCode, `start ${s}/${stu}`).toBe(200);
     expect(st.json().allowed).toBe(true);
     const id = String(st.json().attempt_id);
     const q = await rpc(stu, 'rpc_get_attempt_questions', { p_attempt_id: id });
     expect(q.statusCode).toBe(200);
     expect(((q.json().questions as Row[]) ?? []).map((x) => x.id_soal).sort()).toEqual(QUESTIONS[s].map(([soal]) => soal).sort());
+    const device = ['sl8f2', stu.toLowerCase(), RUN_HEX.toLowerCase()].join('-');
+    const writer = await rpc(stu, 'rpc_claim_exam_writer_lease', {
+      p_attempt_id: id, p_tab_id: 'sl8f2-fixture', p_continuity_nonce: continuity, p_expected_reset_count: 0, p_device_id: device,
+    });
+    expect(writer.statusCode).toBe(200);
+    expect(writer.json().claimed).toBe(true);
+    const ownership = { p_continuity_nonce: continuity, p_expected_reset_count: 0, p_writer_lease_epoch: writer.json().writer_lease_epoch };
     for (const [soal, value] of Object.entries(answers)) {
       if (value === null) continue;
-      const sv = await rpc(stu, 'rpc_save_answer_batch', { p_attempt_id: id, p_answers: [answer(soal, value, 1)] });
+      const sv = await rpc(stu, 'rpc_save_answer_batch', { p_attempt_id: id, p_answers: [answer(soal, value, 1)], ...ownership, p_operation_id: crypto.randomUUID() });
       expect(sv.statusCode).toBe(200);
       expect(sv.json().saved).toBe(true);
     }
-    for (let i = 0; i < 2; i += 1) expect((await rpc(stu, 'rpc_submit_exam_attempt', { p_attempt_id: id, p_final_answers: [], p_status: 'SELESAI' })).statusCode).toBe(200);
+    const submission = { p_attempt_id: id, p_final_answers: [], p_status: 'SELESAI', ...ownership, p_operation_id: crypto.randomUUID() };
+    for (let i = 0; i < 2; i += 1) expect((await rpc(stu, 'rpc_submit_exam_attempt', submission)).statusCode).toBe(200);
     expect(await result(id)).toHaveLength(1);
     att[attKey(s, stu)] = id;
     return id;

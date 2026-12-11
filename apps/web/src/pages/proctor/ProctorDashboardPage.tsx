@@ -244,7 +244,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   const isLive = Boolean(session?.mode === 'INSFORGE_LIVE' && session?.accessToken);
 
   const [filters, updateFilters] = useSessionFilterState(
-    'proctor-dashboard',
+    section === 'tokens' ? 'proctor-tokens' : 'proctor-dashboard',
     {
       mode: 'OFFICIAL',
       statusFilter: section === 'tokens' ? 'NEED_HELP' : 'ALL',
@@ -289,11 +289,6 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   const setRombelFilter = useCallback((v: string) => updateFilters({ rombelFilter: v }), [updateFilters]);
   const setMapelFilter = useCallback((v: string) => updateFilters({ mapelFilter: v }), [updateFilters]);
   const setSearchText = useCallback((v: string) => updateFilters({ searchText: v }), [updateFilters]);
-  useEffect(() => {
-    if (section === 'tokens') {
-      updateFilters({ statusFilter: 'NEED_HELP' });
-    }
-  }, [section, updateFilters]);
   const [roomSearch, setRoomSearch] = useState('');
   const [roomProgressOpen, setRoomProgressOpen] = useState(false);
   const [tokenProjectorOpen, setTokenProjectorOpen] = useState(false);

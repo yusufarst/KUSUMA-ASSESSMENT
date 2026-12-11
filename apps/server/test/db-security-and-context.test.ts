@@ -194,6 +194,7 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
     if (migratorClient) {
       await migratorClient.query('BEGIN').catch(() => undefined);
       try {
+        await migratorClient.query("UPDATE public.exam_sessions SET status='SELESAI' WHERE sesi_id = $1 AND status='AKTIF'", [SESI_ID]);
         await migratorClient.query(`DELETE FROM public.exam_participants WHERE sesi_id = $1`, [SES_ID]);
         await migratorClient.query(`DELETE FROM public.exam_sessions WHERE sesi_id = $1`, [SES_ID]);
         await migratorClient.query(`DELETE FROM public.questions WHERE paket_id = $1`, [PKG_ID]);

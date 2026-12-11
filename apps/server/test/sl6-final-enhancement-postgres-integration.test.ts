@@ -164,7 +164,7 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
       method: 'POST',
       url: '/api/database/rpc/rpc_sl6_issue_exam_unlock',
       headers: acx(await tok(who), `${P}-${idem}`),
-      payload: { p_attempt_id: att, p_purpose: purpose, ...(ttl ? { p_ttl_seconds: ttl } : {}) },
+      payload: { p_attempt_id: att, p_purpose: purpose, p_reason_code: 'PROCTOR_INSPECTION_CLEARED', ...(ttl ? { p_ttl_seconds: ttl } : {}) },
     });
     return res as unknown as Res;
   }
@@ -468,10 +468,10 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
         method: 'POST',
         url: '/api/exam/integrity/events',
         headers: { authorization: `Bearer ${stu}` },
-        payload: { attempt_id: att, event_uuid: crypto.randomUUID(), event_category: 'VIOLATION_SIGNAL', signal_code: 'TAB_SWITCH_DETECTED', client_type: 'WEB_BROWSER', signals: { visibility_hidden_ms: 4200 } },
+        payload: { attempt_id: att, expected_reset_count: 0, event_uuid: crypto.randomUUID(), event_category: 'VIOLATION_SIGNAL', signal_code: 'TAB_SWITCH_DETECTED', client_type: 'WEB_BROWSER', signals: { visibility_hidden_ms: 4200 } },
       })) as unknown as Res;
       expect(expectHttp('violation signal', sig, 200).server_verdict).toBe('GRACE_PENDING');
-      expectHttp('finalize grace', await rpc(app, 'STU1', 'rpc_finalize_violation_grace', { p_attempt_id: att, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [] }), 200);
+      expectHttp('finalize grace', await rpc(app, 'STU1', 'rpc_finalize_violation_grace', { p_attempt_id: att, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [], p_expected_reset_count: 0, p_continuity_nonce: nonce('STU1') }), 200);
       expect((await vs(att)).is_blocked).toBe(true);
 
       // Staff issuance requires explicit ACX confirmation + idempotency key; a student can never issue.
@@ -558,7 +558,7 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
       expect((await issue(app, 'PROC', att, 'pg02-ttl', 'REENTRY', 301)).statusCode, 'TTL above 300 s').toBe(400);
 
       // F39: the legacy issuance wrapper now guards itself before delegating or writing.
-      const ISSUE_SQL = `SELECT public.rpc_issue_proctor_token($1::uuid, 'REENTRY', 5) AS r;`;
+      const ISSUE_SQL = `SELECT public.rpc_issue_proctor_token($1::uuid, 'REENTRY', 5, 'PROCTOR_INSPECTION_CLEARED', NULL) AS r;`;
       const beforeLegacy = await vs(att);
       const wrongRoom = (await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_issue_proctor_token', headers: acx(await tok('PROC2'), `${P}-pg02-legacy-foreign`), payload: { p_attempt_id: att, p_purpose: 'REENTRY', p_ttl_minutes: 5 } })) as unknown as Res;
       expect(wrongRoom.statusCode, diag('wrong-room proctor legacy issue', wrongRoom)).toBe(403);
@@ -792,37 +792,32 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
         [att]
       );
       const oldToken = await tok('STU1');
-      const loginNew = (ticket?: string) =>
-        app.inject({
-          method: 'POST',
-          url: '/api/auth/login',
-          payload: { identifier: ID('STU1'), password: PASS_STU, role_hint: 'SISWA', device_id: `sl6-stu1-newdevice-${RUN_HEX.toLowerCase()}`, ...(ticket ? { transfer_ticket: ticket } : {}) },
-        }) as unknown as Promise<Res>;
-      expectHttp('second device without transfer', await loginNew(), 409, 'ACTIVE_SESSION_EXISTS');
-
-      const transfer = (idem: string, reauth: string) =>
-        app.inject({
-          method: 'POST',
-          url: '/api/auth/sessions/transfer',
-          headers: { ...acx(tokens.get('PROC')!, `${P}-${idem}`), 'x-reauth-password': reauth },
-          payload: { target_user_id: U.STU1, exam_attempt_id: att, reason: 'Perangkat rusak (uji sintetis)', confirm_action: true },
-        }) as unknown as Promise<Res>;
-      await tok('PROC');
-      // The header secret is really read: a wrong one is refused, the right one succeeds.
-      const wrong = await transfer('pg05-wrong', 'BukanSandi#2026!');
-      expect(wrong.statusCode, diag('transfer wrong re-auth', wrong)).not.toBe(200);
-      const ok = await transfer('pg05-ok', PASS_STAFF);
-      const out = expectHttp('transfer authorized', ok, 200);
-      const ticket = String(out.transferTicket ?? '');
-      expect(ticket.length).toBeGreaterThanOrEqual(16);
-      expect((await rpc(app, 'G_MTK', 'rpc_sl6_attempt_recovery_context', { p_attempt_id: att })).statusCode, 'teacher cannot read recovery context').toBe(403);
-
-      const fresh = expectHttp('login with transfer ticket', await loginNew(ticket), 200);
-      tokens.set('STU1', String(fresh.accessToken));
-      const stale = (await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_get_attempt_state', headers: { authorization: `Bearer ${oldToken}` }, payload: { p_attempt_id: att } })) as unknown as Res;
-      expect([401, 403], diag('old device session is fenced', stale)).toContain(stale.statusCode);
-      const reuse = await loginNew(ticket);
-      expect(reuse.statusCode, diag('ticket is single-use', reuse)).not.toBe(200);
+      const login = expectHttp('ordinary login on a second device', (await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { identifier: ID('STU1'), password: PASS_STU, role_hint: 'SISWA', device_id: 'sl6-stu1-second-device' },
+      })) as unknown as Res, 200);
+      const device = expectHttp('admin exam-device context', await rpc(app, 'ADM', 'rpc_admin_exam_device_context', { p_target_user_id: U.STU1 }), 200);
+      const owner = device.attempt as { owner_session_id: string; generation: number };
+      const target = login.session as { sessionId: string };
+      const newToken = String(login.accessToken);
+      const body = { attempt_id: att, target_session_id: target.sessionId, expected_owner_session_id: owner.owner_session_id,
+        expected_generation: owner.generation, reason: 'Perangkat rusak pada uji sintetis', confirm_action: true };
+      const transfer = async (who: Key, payload = body) => (await app.inject({
+        method: 'POST', url: '/api/auth/sessions/exam-transfer',
+        headers: acx(await tok(who), P + '-pg04-exam-transfer'), payload,
+      })) as unknown as Res;
+      expect((await transfer('PROC')).statusCode).toBe(403);
+      expect((await rpc(app, 'G_MTK', 'rpc_sl6_attempt_recovery_context', { p_attempt_id: att })).statusCode).toBe(403);
+      const transferred = expectHttp('admin transfers examination ownership', await transfer('ADM'), 200);
+      expect(transferred.owner_session_id).toBe(target.sessionId);
+      expect(expectHttp('idempotent replay', await transfer('ADM'), 200).generation).toBe(transferred.generation);
+      expect((await transfer('ADM', { ...body, reason: 'Uji benturan kunci idempotensi' })).statusCode).toBe(409);
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { authorization: 'Bearer ' + oldToken } })).statusCode).toBe(200);
+      const stale = await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_get_attempt_questions',
+        headers: { authorization: 'Bearer ' + oldToken }, payload: { p_attempt_id: att } });
+      expect(stale.statusCode).toBe(409);
+      tokens.set('STU1', newToken);
 
       const after = await migrator!.query<{ status: string; deadline: string; answers: number }>(
         `SELECT ea.status, ea.deadline_at::text AS deadline, (SELECT count(*)::int FROM public.exam_answers a WHERE a.attempt_id = ea.id) AS answers

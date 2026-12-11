@@ -320,7 +320,12 @@ export async function measureRealLocalRoles({ backendOrigin, buildDir, outputFil
                 await dialog.waitFor({ state: 'hidden', timeout: 8000 });
                 interactions.teacherMediaSaved = true;
                 phase = 'hasil-guru';
+                const returned = page.waitForResponse((response) => response.url().endsWith('/rpc_teacher_package_results') &&
+                  response.request().method() === 'POST', { timeout: 6000 });
+                returned.catch(() => {});
                 await nav(page, '/guru/hasil');
+                const result = await returned;
+                if (!result.ok()) throw new Error('Hasil Guru ditolak');
                 await page.getByRole('tab', { name: 'Hasil Siswa', exact: true }).waitFor({ timeout: 6000 });
                 interactions.teacherResultsControl = true;
               }

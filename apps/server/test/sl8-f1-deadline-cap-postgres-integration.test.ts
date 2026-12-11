@@ -91,7 +91,9 @@ describe('SL8 F1 PostgreSQL 16 native suite — deadline_at = LEAST(started_at +
     }
   };
   const nonce = (k: string) => `nonce-sl8f1-${k}-${RUN_HEX.toLowerCase()}-${crypto.randomBytes(8).toString('hex')}`;
-  const start = (key: Key, headers: Record<string, string> = {}) => rpc(key, 'rpc_start_official_exam', { p_sesi_id: SESI(SESSION_OF[key]), p_paket_id: PKG, p_session_token: SESI_TOKEN(SESSION_OF[key]), p_continuity_nonce: nonce(key) }, headers);
+  const start = (key: Key, headers: Record<string, string> = {}, continuity = nonce(key)) =>
+    rpc(key, 'rpc_start_official_exam', { p_sesi_id: SESI(SESSION_OF[key]), p_paket_id: PKG,
+      p_session_token: SESI_TOKEN(SESSION_OF[key]), p_continuity_nonce: continuity, p_identity_confirmed: true }, headers);
   const resolve = (key: Key, headers: Record<string, string> = {}) => rpc(key, 'rpc_resolve_student_session_token', { p_session_token: SESI_TOKEN(SESSION_OF[key]) }, headers);
   const attemptId = (res: Res): string => {
     const j = res.json();
@@ -453,8 +455,9 @@ describe('SL8 F1 PostgreSQL 16 native suite — deadline_at = LEAST(started_at +
   it('SL8F1-PG-07: save and submit at the deadline — inside the 15 s grace works, beyond it is refused / timed out; submission is idempotent', async () => {
     const sch = await schedule('NE', SL8_F1_WINDOW_SPECS.NE); // official end 40 s from now (>= 20 s next to WIB midnight); authorized 90 min: the session end binds
     expect(sch.officialEnd.getTime(), 'the session end binds').toBeLessThan(sch.scheduledAt.getTime() + sch.plan.durasiMenit * 60_000);
-    const r1 = await start('NE1');
-    const r2 = await start('NE2');
+    const continuity = { NE1: nonce('NE1'), NE2: nonce('NE2') };
+    const r1 = await start('NE1', {}, continuity.NE1);
+    const r2 = await start('NE2', {}, continuity.NE2);
     expect(r1.statusCode, 'NE1 start').toBe(200);
     expect(r2.statusCode, 'NE2 start').toBe(200);
     attempts.NE1 = attemptId(r1);
@@ -463,20 +466,33 @@ describe('SL8 F1 PostgreSQL 16 native suite — deadline_at = LEAST(started_at +
     const a2 = await attemptRow(attempts.NE2);
     expect(a1.deadline_at.getTime()).toBe(sch.officialEnd.getTime());
     expect(a2.deadline_at.getTime()).toBe(sch.officialEnd.getTime());
+    async function claim(key: 'NE1' | 'NE2') {
+      const device = ['sl8f1', key.toLowerCase(), RUN_HEX.toLowerCase()].join('-');
+      const reply = await rpc(key, 'rpc_claim_exam_writer_lease', {
+        p_attempt_id: attempts[key], p_tab_id: 'sl8f1-fixture', p_device_id: device,
+        p_expected_reset_count: 0, p_continuity_nonce: continuity[key],
+      });
+      expect(reply.statusCode).toBe(200);
+      expect(reply.json().claimed).toBe(true);
+      return { p_expected_reset_count: 0, p_continuity_nonce: continuity[key], p_writer_lease_epoch: reply.json().writer_lease_epoch };
+    }
+    const owned1 = await claim('NE1');
+    const owned2 = await claim('NE2');
+    const submission = { p_attempt_id: attempts.NE1, p_final_answers: [], p_status: 'SELESAI', ...owned1, p_operation_id: crypto.randomUUID() };
     // before the deadline both can read and save
-    const early = await rpc('NE1', 'rpc_save_answer_batch', { p_attempt_id: attempts.NE1, p_answers: [answer('SOAL-1', 'B', 1)] });
+    const early = await rpc('NE1', 'rpc_save_answer_batch', { p_attempt_id: attempts.NE1, ...owned1, p_operation_id: crypto.randomUUID(), p_answers: [answer('SOAL-1', 'B', 1)] });
     expect(early.statusCode).toBe(200);
     expect(early.json().saved).toBe(true);
     expect((await rpc('NE2', 'rpc_get_attempt_questions', { p_attempt_id: attempts.NE2 })).statusCode).toBe(200);
     // exactly after the deadline, inside the grace window: still accepted (existing contract), then a normal submission (waits on the DATABASE clock)
     await sleep(await msUntilDeadline(attempts.NE1, 3000));
-    const grace = await rpc('NE1', 'rpc_save_answer_batch', { p_attempt_id: attempts.NE1, p_answers: [answer('SOAL-2', 'B', 1)] });
+    const grace = await rpc('NE1', 'rpc_save_answer_batch', { p_attempt_id: attempts.NE1, ...owned1, p_operation_id: crypto.randomUUID(), p_answers: [answer('SOAL-2', 'B', 1)] });
     expect(grace.statusCode).toBe(200);
     expect(grace.json().saved, 'save inside the +15 s grace').toBe(true);
-    const sub1 = await rpc('NE1', 'rpc_submit_exam_attempt', { p_attempt_id: attempts.NE1, p_final_answers: [], p_status: 'SELESAI' });
+    const sub1 = await rpc('NE1', 'rpc_submit_exam_attempt', submission);
     expect(sub1.statusCode).toBe(200);
     expect((await attemptRow(attempts.NE1)).status).toBe('SUBMITTED');
-    const sub2 = await rpc('NE1', 'rpc_submit_exam_attempt', { p_attempt_id: attempts.NE1, p_final_answers: [], p_status: 'SELESAI' });
+    const sub2 = await rpc('NE1', 'rpc_submit_exam_attempt', submission);
     expect(sub2.statusCode, 'idempotent re-submit').toBe(200);
     const results = await migrator!.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.exam_results WHERE attempt_id = $1::uuid;`, [attempts.NE1]);
     expect(results.rows[0]!.n).toBe(1);
@@ -484,11 +500,11 @@ describe('SL8 F1 PostgreSQL 16 native suite — deadline_at = LEAST(started_at +
     await sleep(await msUntilDeadline(attempts.NE2, 16_500));
     const late = await rpc('NE2', 'rpc_get_attempt_questions', { p_attempt_id: attempts.NE2 });
     expect(late.statusCode, 'questions after the grace window').toBeGreaterThanOrEqual(400);
-    const lateSave = await rpc('NE2', 'rpc_save_answer_batch', { p_attempt_id: attempts.NE2, p_answers: [answer('SOAL-1', 'A', 1)] });
+    const lateSave = await rpc('NE2', 'rpc_save_answer_batch', { p_attempt_id: attempts.NE2, ...owned2, p_operation_id: crypto.randomUUID(), p_answers: [answer('SOAL-1', 'A', 1)] });
     expect(lateSave.statusCode).toBe(200);
     expect(lateSave.json().saved).toBe(false);
     expect(lateSave.json().reason).toBe('DEADLINE_EXPIRED');
-    const lateSubmit = await rpc('NE2', 'rpc_submit_exam_attempt', { p_attempt_id: attempts.NE2, p_final_answers: [], p_status: 'SELESAI' });
+    const lateSubmit = await rpc('NE2', 'rpc_submit_exam_attempt', { p_attempt_id: attempts.NE2, p_final_answers: [], p_status: 'SELESAI', ...owned2, p_operation_id: crypto.randomUUID() });
     expect(lateSubmit.statusCode).toBe(200);
     expect((await attemptRow(attempts.NE2)).status).toBe('TIMED_OUT');
   }, 150_000 + SL8_F1_MAX_SETTLE_WAIT_SEC * 1000);

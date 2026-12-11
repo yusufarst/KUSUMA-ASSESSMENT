@@ -237,6 +237,7 @@ describe('SL3 PostgreSQL 16.16 Native Staging Integration Suite (mas_v4_sl2_test
           `DELETE FROM public.activity_logs WHERE actor_user_id = ANY($1::uuid[]) OR nama LIKE $2 OR keterangan LIKE $2;`,
           [uids, `${RUN_PREFIX}%`]
         );
+        await migratorClient.query("UPDATE public.exam_sessions SET status='SELESAI' WHERE sesi_id = $1 AND status='AKTIF'", [SESI_ID]);
         await migratorClient.query(`DELETE FROM public.exam_participants WHERE sesi_id = $1;`, [SESI_ID]);
         await migratorClient.query(`DELETE FROM public.proctor_session_assignments WHERE sesi_id = $1;`, [SESI_ID]);
         await migratorClient.query(`DELETE FROM public.exam_sessions WHERE sesi_id = $1;`, [SESI_ID]);

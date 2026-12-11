@@ -1260,7 +1260,23 @@ try {
     await apply(migrator, item);
   }
   assert.equal((await verifyDatabaseLedgerAgainstManifest(bootstrap, { requireComplete: true, manifest })).appliedCount, manifest.length);
-  console.log(`PG16_NATIVE|L49_TO_L${manifest.length}|PASS`);
+  console.log('PG16_NATIVE|L49_TO_L' + manifest.length + '|PASS');
+  if (hosted && process.argv.includes('--catalog-audit')) {
+    const publicFunctions = (await bootstrap.query(`SELECT p.proname AS name,
+      pg_get_function_identity_arguments(p.oid) AS args, p.proconfig AS settings
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public' AND p.prokind='f' AND p.prosecdef
+      AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid=p.oid AND d.deptype='e')
+      AND (NOT COALESCE(array_to_string(p.proconfig, ','), '') LIKE '%search_path=pg_catalog, public, pg_temp%'
+           OR (p.proname LIKE 'rpc_%' AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+               AND pg_get_functiondef(p.oid) !~* '(current_app_role|current_student_id|can_subscribe_realtime_channel|is_admin|is_student|is_teacher|is_proctor|auth[.]uid|rpc_verify_admin_caller|rpc_get_my_auth_context|rpc_get_server_time)'))
+      ORDER BY p.proname,p.oid`)).rows;
+    const authFunctions = (await bootstrap.query(`SELECT p.proname AS name, p.proconfig AS settings,
+      has_function_privilege('mas_app_runtime',p.oid,'EXECUTE') AS runtime
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='auth' AND p.prokind='f' AND p.prosecdef ORDER BY p.proname,p.oid`)).rows;
+    console.log('PG16_NATIVE|LEGACY_CATALOG_DIAGNOSTIC|' + JSON.stringify({ publicFunctions, authFunctions }));
+  }
   assert.deepEqual((await first(bootstrap, 'SELECT to_jsonb(a) AS row FROM public.exam_attempts a WHERE a.id=$1', [fixture.historic.id])).row, fixture.historic);
   status('PROTECTED_HISTORICAL_ATTEMPT_UNCHANGED');
   const admin = await verifyPeriodsAndAudit(bootstrap, fixture, await verifyOwnership(bootstrap, fixture));
