@@ -1183,7 +1183,7 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       expect(revPatch.json()).toEqual([]);
       expectHttp(S6, 'same teacher after revocation: package move', await patch(gRev, 'rest-rev-move', PK.MTK2, 'SOAL-R3A', { paket_id: PK.MTK2 }), 403, DENY);
       // REST DELETE is high risk: the separate continuity contract blocks it for EVERY caller while an official exam is
-      // ACTIVE, before any row access. DELETE subject authorization itself is proven by the restricted probe below.
+      // ACTIVE, before any row access. The post-exam scenario checks the subject restriction after this guard clears.
       const revDel = await app.inject({
         method: 'DELETE',
         url: `/api/database/records/questions?paket_id=eq.${PK.MTK2}&id_soal=eq.SOAL-R3A`,
@@ -1194,8 +1194,9 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       await withRestrictedRollbackTx(pool!, await activeClaims(migrator!, U.G_REV, 'GURU', 'OFFICIAL'), async (c) => {
         const u = await c.query(`UPDATE public.questions SET pertanyaan_html = '<p>x</p>' WHERE paket_id = $1 AND id_soal = 'SOAL-R3A';`, [PK.MTK2]);
         expect(u.rowCount, 'restricted UPDATE by the revoked teacher').toBe(0);
-        const d = await c.query(`DELETE FROM public.questions WHERE paket_id = $1 AND id_soal = 'SOAL-R3A';`, [PK.MTK2]);
-        expect(d.rowCount, 'restricted DELETE by the revoked teacher').toBe(0);
+        await expectSqlStateInSavepoint(c, 'sp_rev_delete_active',
+          `DELETE FROM public.questions WHERE paket_id = $1 AND id_soal = 'SOAL-R3A';`,
+          [PK.MTK2], '55P03', 'Ujian aktif atau segera dibuka.');
         // DB-layer precedence behind the former HTTP 409: the invoker-rights trigger sync_question_package_id runs before
         // RLS WITH CHECK and reports a package the caller cannot see as SQLSTATE 23503. The gateway pre-check (same
         // predicate as the RLS policy) now answers 403 BANK_SOAL_SUBJECT_FORBIDDEN before this point is reached.
@@ -1403,13 +1404,28 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       const ec = await app.inject({ method: 'GET', url: '/api/exam/continuity/status', headers: { authorization: `Bearer ${adm}` } });
       expect(ec.statusCode).toBe(200);
       expect(ec.json().continuityState).toBe('INACTIVE');
+      await withRestrictedRollbackTx(pool!, await activeClaims(migrator!, U.G_REV, 'GURU', 'OFFICIAL'), async (c) => {
+        const denied = await c.query(`DELETE FROM public.questions WHERE paket_id = $1 AND id_soal = 'SOAL-R3A';`, [PK.MTK2]);
+        expect(denied.rowCount, 'restricted DELETE by the revoked teacher after the exam').toBe(0);
+      });
+      const retainedQuestion = await migrator!.query(`SELECT 1 FROM public.questions WHERE paket_id = $1 AND id_soal = 'SOAL-R3A';`, [PK.MTK2]);
+      expect(retainedQuestion.rowCount).toBe(1);
       expect(verifyReconciled).toBeDefined();
       await verifyReconciled!(app, adm);
       expect((await del(gMtk, shared.KEY_FIS!, 'del-fis')).json().code).toBe('MEDIA_SUBJECT_FORBIDDEN');
       expect((await del(gMtk, shared.KEY_MTK1!, 'del-mtk1')).json().code).toMatch(/^MEDIA_REFERENCED_BY_(QUESTION|REVISION_HISTORY)$/);
       const okDel = await del(gMtk, shared.KEY_MTK2!, 'del-mtk2');
       expect(okDel.statusCode).toBe(200);
-      expect(okDel.json()).toMatchObject({ retired: true, bytes_disposition: 'RETAINED_ON_DISK', bytes_relocation: 'COMPLETED' });
+      expect(okDel.json()).toMatchObject({ retired: true, bytes_disposition: 'RETAINED_ON_DISK', bytes_relocation: 'PENDING_RECONCILE' });
+      expect(fs.readFileSync(store!.livePath(shared.KEY_MTK2!))).toEqual(png('mtk2'));
+      expect((await store!.listJournal()).entries).toEqual([
+        expect.objectContaining({ kind: 'RETIRE', state: 'RETIRE_PENDING_COMMIT', objectKey: shared.KEY_MTK2 }),
+      ]);
+      expect((await app.inject({ method: 'GET', url: `/functions/exam-media-guard?key=${encodeURIComponent(shared.KEY_MTK2!)}`, headers: { authorization: `Bearer ${adm}` } })).statusCode).toBe(403);
+      const reconciled = await app.inject({ method: 'POST', url: '/api/media/reconcile', headers: acxHeaders(adm, `${P}-reconcile-retired`), payload: {} });
+      expect(reconciled.statusCode).toBe(200);
+      expect(reconciled.json()).toMatchObject({ resolvedRetirementCompleted: 1, failures: [] });
+      expect((await store!.listJournal()).entries).toEqual([]);
       expect(fs.readFileSync(store!.retiredPath(shared.KEY_MTK2!))).toEqual(png('mtk2'));
       expect(fs.existsSync(store!.livePath(shared.KEY_MTK2!))).toBe(false);
       const retired = await migrator!.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.exam_media_asset_retirements WHERE object_key = $1 AND bytes_disposition = 'RETAINED_ON_DISK';`, [shared.KEY_MTK2!]);

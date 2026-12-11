@@ -522,7 +522,7 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
       expect((await rpc(app, 'STU1', 'rpc_sl6_exam_unlock_status', { p_attempt_id: att })).statusCode, 'student').toBe(403);
 
       // Another student cannot use the QR (ownership) and the attempt budget is untouched.
-      expect((await redeemQr(app, 'STU2', att, qr)).statusCode).toBe(403);
+      expectHttp('foreign student, QR path', await redeemQr(app, 'STU2', att, qr), 409, 'EXAM_EXECUTION_OWNED_ELSEWHERE');
       // Malformed payload: rejected without consuming an attempt.
       expectHttp('format invalid', await redeemQr(app, 'STU1', att, 'https://contoh.invalid/qr'), 403, 'QR_FORMAT_INVALID');
       expect((await vs(att)).failed_token_attempts).toBe(0);

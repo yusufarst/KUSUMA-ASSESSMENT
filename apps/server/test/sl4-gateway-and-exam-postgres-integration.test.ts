@@ -1351,8 +1351,9 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
             expect(expRec.rows[0]?.res).toMatchObject({ reconciled: false, error_code: 'EXAM_DEADLINE_EXPIRED' });
 
             const expEv = await rc.query<{ res: Record<string, unknown> }>(
-              `SELECT public.rpc_record_exam_integrity_event($1::uuid, $2::uuid, 'NON_CHEATING_SIGNAL', 'NETWORK_OFFLINE', 'WEB_BROWSER', NULL, '{}'::jsonb, 25, $3::jsonb) AS res;`,
-              [attempt1Id, crypto.randomUUID(), sampleResetAns]
+              `SELECT public.rpc_record_exam_integrity_event($1::uuid, $2::uuid, 'NON_CHEATING_SIGNAL', 'NETWORK_OFFLINE', 'WEB_BROWSER', NULL, '{}'::jsonb, 25, $3::jsonb,
+                0, NULL, 'nonce-pg-2-fixture-ce4b6a5b845df71547a4482d', $4::uuid, NULL::bigint) AS res;`,
+              [attempt1Id, crypto.randomUUID(), sampleResetAns, crypto.randomUUID()]
             );
             expect(expEv.rows[0]?.res).toMatchObject({ recorded: false, error_code: 'EXAM_DEADLINE_EXPIRED' });
           })
@@ -1460,573 +1461,110 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
     if (cleanupFailures > 0) throw new Error('SL4-PG-01 scoped session cleanup failed');
   }, SL4_PG_SCENARIO_TIMEOUT_MS);
 
-  it('F14 & F19: narrow exam_recovery_grants authorization, negative misuse matrix, single consumption, idempotent replay, and fenced session rejection', async () => {
+  it('F14 & F19: Admin-only ownership transfer keeps recovery isolated, idempotent and preserves acknowledged answers', async () => {
     const migrator = migratorClient!;
-    const pool = runtimePool!;
-    const env = testEnv!;
-
-    const app = buildApp({ config: env, pool, logger: false });
-    const cleanupTokens: string[] = [];
-    let scenarioFailed = false;
-    let cleanupFailures = 0;
+    const app = buildApp({ config: testEnv!, pool: runtimePool!, logger: false });
+    const tokens: string[] = [];
     try {
-      const procLogin = await app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: { identifier: PROC_ID, password: 'StaffSl4#2026!', role_hint: 'PENGAWAS', device_id: 'pg-f19-p1' },
-      });
-      expectHttpStatus(procLogin, 'POST /api/auth/login (PROC F19)', 200);
-      const procJwt = procLogin.json().accessToken as string;
-      cleanupTokens.push(procJwt);
+      const login = async (identifier: string, password: string, role: string, device: string) => {
+        const reply = await app.inject({ method: 'POST', url: '/api/auth/login',
+          payload: { identifier, password, role_hint: role, device_id: device } });
+        expectHttpStatus(reply, 'Login fixture F14/F19', 200);
+        const session = reply.json<{ accessToken: string; session: { sessionId: string } }>();
+        tokens.push(session.accessToken);
+        return session;
+      };
+      const rpc = (actor: { accessToken: string }, name: string, payload: Record<string, unknown>) =>
+        app.inject({ method: 'POST', url: '/api/database/rpc/' + name,
+          headers: { authorization: 'Bearer ' + actor.accessToken }, payload });
+      const student = await login(STU3_ID, 'StuSl4#2026!', 'SISWA', 'pg-f19-owner');
+      const replacement = await login(STU3_ID, 'StuSl4#2026!', 'SISWA', 'pg-f19-target');
+      const foreign = await login(STU4_ID, 'StuSl4#2026!', 'SISWA', 'pg-f19-foreign');
+      const proctor = await login(PROC_ID, 'StaffSl4#2026!', 'PENGAWAS', 'pg-f19-proctor');
+      const admin = await login(ADM_ID, 'AdminSl4#2026!', 'ADMIN', 'pg-f19-admin');
+      const continuity = crypto.randomBytes(24).toString('base64url');
+      const launched = await rpc(student, 'rpc_start_official_exam', { p_sesi_id: SESI_1, p_paket_id: PAKET_1,
+        p_session_token: SESI_TOKEN_1, p_identity_confirmed: true, p_continuity_nonce: continuity });
+      expectHttpStatus(launched, 'Mulai ujian fixture F14/F19', 200);
+      expect(launched.json().allowed).toBe(true);
+      const attemptId = String(launched.json().attempt_id);
+      const claimWriter = async (actor: { accessToken: string }, device: string, nonce: string) => {
+        const reply = await rpc(actor, 'rpc_claim_exam_writer_lease', { p_attempt_id: attemptId, p_tab_id: device,
+          p_device_id: device, p_expected_reset_count: 0, p_continuity_nonce: nonce });
+        expectHttpStatus(reply, 'Klaim sesi tulis', 200);
+        expect(reply.json().claimed).toBe(true);
+        return reply.json().writer_lease_epoch;
+      };
+      const answer = { p_attempt_id: attemptId, p_expected_reset_count: 0, p_continuity_nonce: continuity,
+        p_writer_lease_epoch: await claimWriter(student, 'pg-f19-owner', continuity),
+        p_operation_id: crypto.randomUUID(), p_answers: [{ id_soal: 'SOAL-001', answer_json: { type: 'PG', value: 'B' },
+          legacy_answer: 'B', revision: 1, source: 'CLIENT_AUTOSAVE' }] };
+      const saved = await rpc(student, 'rpc_save_answer_batch', answer);
+      expectHttpStatus(saved, 'Autosave sebelum transfer', 200);
+      expect(saved.json().saved).toBe(true);
+      const inspect = async () => (await migrator.query(
+        "SELECT a.deadline_at, a.reset_count, a.status, (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id_soal) FROM public.exam_answers x WHERE x.attempt_id=a.id) AS answers FROM public.exam_attempts a WHERE a.id=$1",
+        [attemptId],
+      )).rows[0];
+      const original = await inspect();
+      expect(original.answers).toHaveLength(1);
+      const context = await rpc(admin, 'rpc_admin_exam_device_context', { p_target_user_id: STU3_UID });
+      expectHttpStatus(context, 'Konteks perangkat Admin', 200);
+      const owner = context.json().attempt;
+      expect(owner.owner_session_id).toBe(student.session.sessionId);
+      const requested = { attempt_id: attemptId, expected_owner_session_id: owner.owner_session_id,
+        expected_generation: owner.generation, target_session_id: replacement.session.sessionId,
+        confirm_action: true, reason: 'Pemulihan perangkat pada fixture sintetis' };
+      const transfer = (actor: { accessToken: string }, input = requested, idem = crypto.randomUUID()) =>
+        app.inject({ method: 'POST', url: '/api/auth/sessions/exam-transfer',
+          headers: { authorization: 'Bearer ' + actor.accessToken, 'idempotency-key': idem }, payload: input });
+      const legacy = await app.inject({ method: 'POST', url: '/api/auth/sessions/transfer',
+        headers: { authorization: 'Bearer ' + admin.accessToken },
+        payload: { target_user_id: STU3_UID, confirm_action: true, reason: 'Penolakan tiket lama pada fixture' } });
+      expectHttpStatus(legacy, 'Tiket lama dinonaktifkan', 403);
+      expect(legacy.json().error).toBe('LEGACY_TRANSFER_DISABLED');
+      expectHttpStatus(await transfer(proctor), 'Pengawas tidak dapat mengambil alih kepemilikan', 403);
+      expectHttpStatus(await transfer(admin, { ...requested, target_session_id: foreign.session.sessionId }),
+        'Perangkat akun lain tidak sah', 409);
+      expectHttpStatus(await rpc(replacement, 'rpc_get_attempt_questions', { p_attempt_id: attemptId }),
+        'Perangkat biasa belum menjadi pemilik ujian', 409);
+      expect(await inspect()).toEqual(original);
 
-      const stu3Login1 = await app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: { identifier: STU3_ID, password: 'StuSl4#2026!', role_hint: 'SISWA', device_id: 'pg-f19-s3-d1' },
-      });
-      expectHttpStatus(stu3Login1, 'POST /api/auth/login (STU3 d1)', 200);
-      const stu3Jwt1 = stu3Login1.json().accessToken as string;
-      cleanupTokens.push(stu3Jwt1);
-
-      const stu4Login = await app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: { identifier: STU4_ID, password: 'StuSl4#2026!', role_hint: 'SISWA', device_id: 'pg-f19-s4-d1' },
-      });
-      expectHttpStatus(stu4Login, 'POST /api/auth/login (STU4 d1)', 200);
-      const stu4Jwt = stu4Login.json().accessToken as string;
-      cleanupTokens.push(stu4Jwt);
-
-      const start3 = await app.inject({
-        method: 'POST',
-        url: '/api/database/rpc/rpc_start_official_exam',
-        headers: { authorization: `Bearer ${stu3Jwt1}` },
-        payload: { p_sesi_id: SESI_1, p_paket_id: PAKET_1, p_session_token: SESI_TOKEN_1, p_continuity_nonce: 'nonce-f19-1-fixture-81c57c83609d111ecf4d44bf' },
-      });
-      expectHttpStatus(start3, 'POST rpc_start_official_exam (STU3)', 200);
-      const attempt3Id = String(
-        (start3.json().attempt as { id?: string } | undefined)?.id ?? start3.json().attempt_id ?? ''
-      );
-
-      const start4 = await app.inject({
-        method: 'POST',
-        url: '/api/database/rpc/rpc_start_official_exam',
-        headers: { authorization: `Bearer ${stu4Jwt}` },
-        payload: { p_sesi_id: SESI_1, p_paket_id: PAKET_1, p_session_token: SESI_TOKEN_1, p_continuity_nonce: 'nonce-f19-other-fixture-4fff3a94f32740c94aba59e2' },
-      });
-      expectHttpStatus(start4, 'POST rpc_start_official_exam (STU4)', 200);
-      const attempt4Id = String(
-        (start4.json().attempt as { id?: string } | undefined)?.id ?? start4.json().attempt_id ?? ''
-      );
-
-      // 1. Generic transfer (`exam_attempt_id IS NULL`) MUST NOT authorize an exam recovery grant (`GENERIC_TRANSFER_FORBIDDEN`)
-      const genericXferRes = await app.inject({
-        method: 'POST',
-        url: '/api/auth/sessions/transfer',
-        headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': `${RUN_PREFIX}-generic-transfer` },
-        payload: {
-          target_user_id: STU3_UID,
-          reason: 'Transfer umum tanpa ikatan ujian F19',
-          confirm_action: true,
-          reauth_password: 'StaffSl4#2026!',
-        },
-      });
-      expectHttpStatus(genericXferRes, 'POST /api/auth/sessions/transfer (generic)', 200);
-      const genericTransferId = String(genericXferRes.json().transferId);
-      const genericTicket = String(genericXferRes.json().transferTicket);
-
-      const stu3Login2 = await app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: {
-          identifier: STU3_ID,
-          password: 'StuSl4#2026!',
-          role_hint: 'SISWA',
-          device_id: 'pg-f19-s3-d2',
-          transfer_ticket: genericTicket,
-        },
-      });
-      expectHttpStatus(stu3Login2, 'POST /api/auth/login (STU3 d2 via generic transfer)', 200);
-      const stu3Jwt2 = stu3Login2.json().accessToken as string;
-      cleanupTokens.push(stu3Jwt2);
-
-      const rejectGenericGrant = await app.inject({
-        method: 'POST',
-        url: '/api/database/rpc/rpc_authorize_exam_recovery_grant',
-        headers: {
-          authorization: `Bearer ${procJwt}`,
-          'x-action-confirmed': 'true',
-          'idempotency-key': `${RUN_PREFIX}-grant-generic`,
-        },
-        payload: {
-          p_attempt_id: attempt3Id,
-          p_transfer_id: genericTransferId,
-          p_reason: 'Tolak transfer generic',
-          p_ttl_minutes: 10,
-        },
-      });
-      expectHttpStatus(rejectGenericGrant, 'POST rpc_authorize_exam_recovery_grant (generic rejected)', 403);
-      expect(rejectGenericGrant.json().code).toBe('GENERIC_TRANSFER_FORBIDDEN');
-
-      // Also proves completed transfer WITHOUT explicit grant has ZERO implicit fallback for mismatched nonce
-      const noImplicitFallback = await app.inject({
-        method: 'POST',
-        url: '/api/exam/continuity/reconcile-answers',
-        headers: { authorization: `Bearer ${stu3Jwt2}` },
-        payload: {
-          attempt_id: attempt3Id,
-          continuity_nonce: 'nonce-f19-no-grant-fixture-f4e0a4847a7b8791dc093dc0',
-          answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', revision: 2 }],
-        },
-      });
-      expectHttpStatus(noImplicitFallback, 'POST reconcile-answers (no implicit transfer fallback)', 409);
-      expect(noImplicitFallback.json().code).toBe('CONTINUITY_NONCE_MISMATCH');
-
-      // 2. Attempt-bound transfer fences old stu3Jwt2 immediately (F14) and requires explicit recovery grant (F19)
-      const xferRes = await app.inject({
-        method: 'POST',
-        url: '/api/auth/sessions/transfer',
-        headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': `${RUN_PREFIX}-attempt-transfer` },
-        payload: {
-          target_user_id: STU3_UID,
-          reason: 'Transfer khusus attempt3 F19',
-          exam_attempt_id: attempt3Id,
-          confirm_action: true,
-          reauth_password: 'StaffSl4#2026!',
-        },
-      });
-      expectHttpStatus(xferRes, 'POST /api/auth/sessions/transfer (attempt3)', 200);
-      const transfer3Id = String(xferRes.json().transferId);
-      const transfer3Ticket = String(xferRes.json().transferTicket);
-
-      const fencedOldMut = await app.inject({
-        method: 'POST',
-        url: '/api/database/rpc/rpc_save_answer_batch',
-        headers: { authorization: `Bearer ${stu3Jwt2}` },
-        payload: {
-          p_attempt_id: attempt3Id,
-          p_answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'D' }, legacy_answer: 'D', revision: 9 }],
-        },
-      });
-      expectHttpStatus(fencedOldMut, 'POST rpc_save_answer_batch (F14 fenced old session)', 401);
-      expect(fencedOldMut.json().code).toBe('SESSION_FENCED_OR_REVOKED');
-
-      const stu3Login3 = await app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: {
-          identifier: STU3_ID,
-          password: 'StuSl4#2026!',
-          role_hint: 'SISWA',
-          device_id: 'pg-f19-s3-d3',
-          transfer_ticket: transfer3Ticket,
-        },
-      });
-      expectHttpStatus(stu3Login3, 'POST /api/auth/login (STU3 d3 via attempt3 transfer)', 200);
-      const stu3Jwt3 = stu3Login3.json().accessToken as string;
-      cleanupTokens.push(stu3Jwt3);
-
-      // Cross-account grant authorization rejected before the later exact-attempt guard (attempt4 using transfer bound to attempt3)
-      const crossGrantAuth = await app.inject({
-        method: 'POST',
-        url: '/api/database/rpc/rpc_authorize_exam_recovery_grant',
-        headers: {
-          authorization: `Bearer ${procJwt}`,
-          'x-action-confirmed': 'true',
-          'idempotency-key': `${RUN_PREFIX}-grant-cross-auth`,
-        },
-        payload: {
-          p_attempt_id: attempt4Id,
-          p_transfer_id: transfer3Id,
-          p_reason: 'Tolak lintas attempt',
-          p_ttl_minutes: 10,
-        },
-      });
-      expectHttpStatus(crossGrantAuth, 'POST rpc_authorize_exam_recovery_grant (cross attempt)', 403);
-      expect(crossGrantAuth.json().code).toBe('TRANSFER_TARGET_MISMATCH');
-
-      // Legitimate narrow recovery grant issued for attempt3
-      const grantAuth = await app.inject({
-        method: 'POST',
-        url: '/api/database/rpc/rpc_authorize_exam_recovery_grant',
-        headers: {
-          authorization: `Bearer ${procJwt}`,
-          'x-action-confirmed': 'true',
-          'idempotency-key': `${RUN_PREFIX}-grant-3-ok`,
-        },
-        payload: {
-          p_attempt_id: attempt3Id,
-          p_transfer_id: transfer3Id,
-          p_reason: 'Pemulihan sah perangkat baru STU3',
-          p_ttl_minutes: 10,
-        },
-      });
-      expectHttpStatus(grantAuth, 'POST rpc_authorize_exam_recovery_grant (valid)', 200);
-      expect(grantAuth.json().granted).toBe(true);
-      const grant3Id = String(grantAuth.json().grant_id);
-      expect(grant3Id).toMatch(/^[0-9a-f-]{36}$/i);
-
-      // Direct raw transferId passed as recovery_grant_id MUST fail (must be issued grant ID)
-      const rawTransferAsGrant = await app.inject({
-        method: 'POST',
-        url: '/api/exam/continuity/reconcile-answers',
-        headers: { authorization: `Bearer ${stu3Jwt3}` },
-        payload: {
-          attempt_id: attempt3Id,
-          continuity_nonce: 'nonce-f19-xfer-fixture-5719a69a35281ca81b8d6414',
-          recovery_grant_id: transfer3Id,
-          answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', revision: 2 }],
-        },
-      });
-      expectHttpStatus(rawTransferAsGrant, 'POST reconcile-answers (raw transfer_id rejected)', 409);
-      expect(rawTransferAsGrant.json().code).toBe('RECOVERY_GRANT_INVALID');
-
-      // Cross-attempt consumption: STU4 using STU3's grant on attempt4 -> 403 CROSS_ATTEMPT_GRANT_FORBIDDEN
-      const crossConsume = await app.inject({
-        method: 'POST',
-        url: '/api/exam/continuity/reconcile-answers',
-        headers: { authorization: `Bearer ${stu4Jwt}` },
-        payload: {
-          attempt_id: attempt4Id,
-          continuity_nonce: 'nonce-f19-steal-fixture-63a978b31e6d2650c9fb6687',
-          recovery_grant_id: grant3Id,
-          answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', revision: 2 }],
-        },
-      });
-      expectHttpStatus(crossConsume, 'POST reconcile-answers (cross-attempt grant consume)', 403);
-      expect(crossConsume.json().code).toBe('CROSS_ATTEMPT_GRANT_FORBIDDEN');
-
-      // Direct PG16 checks (F29 model) for RECOVERY_GRANT_EXPIRED, RECOVERY_GRANT_STALE_RESET, invalid caller session,
-      // and RECOVERY_SESSION_MISMATCH. Each fixture change is committed by mas_migrator, probed by the real
-      // mas_app_runtime -> authenticated role in a separate rolled-back transaction, and restored exactly afterwards.
-      const stu3Claims = await loadVerifiedActiveSessionClaims(migrator, STU3_UID, 'SISWA', 'OFFICIAL');
-      const stu4Claims = await loadVerifiedActiveSessionClaims(migrator, STU4_UID, 'SISWA', 'OFFICIAL');
-      const ansGrantJson = JSON.stringify([
-        { id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 2, source: 'BEACON_FLUSH' },
-      ]);
-
-      // Privileged inspection: the issued grant is bound to exactly the live d3 session and the current generation,
-      // so each negative probe below can only fail on its own intended fence.
-      // The grant's OLD (d2) session must already be fenced, so the later session-mismatch probe can only be rejected
-      // by the redirected new-session binding (not by the "old session still ACTIVE" branch).
-      const grantBinding = await migrator.query<{
-        status: string;
-        new_session_id: string;
-        old_is_caller: boolean;
-        old_session_live: boolean;
-        expected_reset_count: number;
-        expected_answer_reset_at: string | null;
-        not_expired: boolean;
-      }>(
-        `SELECT g.status, g.new_session_id::text AS new_session_id,
-                (g.old_session_id::text = $2) AS old_is_caller,
-                (o.status = 'ACTIVE' AND o.fenced_at IS NULL) AS old_session_live,
-                g.expected_reset_count,
-                ${isoUtcMicrosSql('g.expected_answer_reset_at')} AS expected_answer_reset_at,
-                g.expires_at > now() AS not_expired
-           FROM public.exam_recovery_grants g
-           JOIN auth.sessions o ON o.id = g.old_session_id
-          WHERE g.id = $1::uuid;`,
-        [grant3Id, stu3Claims.sid]
-      );
-      expect(grantBinding.rows).toEqual([
-        {
-          status: 'ISSUED',
-          new_session_id: stu3Claims.sid,
-          old_is_caller: false,
-          old_session_live: false,
-          expected_reset_count: 0,
-          expected_answer_reset_at: null,
-          not_expired: true,
-        },
-      ]);
-
-      const reconcileWithGrantSql = `SELECT public.rpc_reconcile_supervised_answers($1::uuid, $2::jsonb, 'nonce-f19-xfer-fixture-5719a69a35281ca81b8d6414', $3::timestamptz, $4::int, $5::uuid) AS res;`;
-
-      await withCommittedSyntheticFixture(
-        migrator,
-        {
-          label: 'F19 expired recovery grant',
-          apply: async (c) => {
-            const snap = await c.query<{ status: string; expires_at_text: string }>(
-              `SELECT status, ${isoUtcMicrosSql('expires_at')} AS expires_at_text FROM public.exam_recovery_grants WHERE id = $1::uuid FOR UPDATE;`,
-              [grant3Id]
-            );
-            expect(snap.rows).toHaveLength(1);
-            expect(snap.rows[0]!.status).toBe('ISSUED');
-            const upd = await c.query(
-              `UPDATE public.exam_recovery_grants SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid;`,
-              [grant3Id]
-            );
-            expect(upd.rowCount).toBe(1);
-            return { originalExpiresAtText: snap.rows[0]!.expires_at_text };
-          },
-          restore: async (c, snap) => {
-            const res = await c.query(
-              `UPDATE public.exam_recovery_grants SET expires_at = $2::timestamptz WHERE id = $1::uuid;`,
-              [grant3Id, snap.originalExpiresAtText]
-            );
-            expect(res.rowCount).toBe(1);
-          },
-          verifyRestored: async (c, snap) => {
-            const res = await c.query<{ restored: boolean; status: string; not_expired: boolean }>(
-              `SELECT expires_at IS NOT DISTINCT FROM $2::timestamptz AS restored, status, expires_at > now() AS not_expired
-                 FROM public.exam_recovery_grants WHERE id = $1::uuid;`,
-              [grant3Id, snap.originalExpiresAtText]
-            );
-            // The restricted probe's EXPIRED transition was rolled back, so the grant must still be ISSUED.
-            expect(res.rows).toEqual([{ restored: true, status: 'ISSUED', not_expired: true }]);
-          },
-        },
-        async () =>
-          withRestrictedAuthenticatedRollbackTx(pool, 'F19 expired recovery grant', stu3Claims, async (rc) => {
-            const expiredRes = await rc.query<{ res: Record<string, unknown> }>(reconcileWithGrantSql, [
-              attempt3Id,
-              ansGrantJson,
-              null,
-              null,
-              grant3Id,
-            ]);
-            expect(expiredRes.rows[0]?.res).toMatchObject({ reconciled: false, error_code: 'RECOVERY_GRANT_EXPIRED' });
-          })
-      );
-
-      await withCommittedSyntheticFixture(
-        migrator,
-        {
-          label: 'F19 stale-reset recovery grant',
-          apply: async (c) => {
-            const snap = await c.query<{ reset_count: number; answer_reset_at_text: string | null }>(
-              `SELECT reset_count, ${isoUtcMicrosSql('answer_reset_at')} AS answer_reset_at_text FROM public.exam_attempts WHERE id = $1::uuid FOR UPDATE;`,
-              [attempt3Id]
-            );
-            expect(snap.rows).toEqual([{ reset_count: 0, answer_reset_at_text: null }]);
-            const upd = await c.query<{ reset_count: number; answer_reset_at_text: string }>(
-              `UPDATE public.exam_attempts SET reset_count = reset_count + 1, answer_reset_at = now() WHERE id = $1::uuid
-               RETURNING reset_count, ${isoUtcMicrosSql('answer_reset_at')} AS answer_reset_at_text;`,
-              [attempt3Id]
-            );
-            expect(upd.rows).toHaveLength(1);
-            expect(upd.rows[0]!.reset_count).toBe(1);
-            return {
-              originalResetCount: snap.rows[0]!.reset_count,
-              originalResetAtText: snap.rows[0]!.answer_reset_at_text,
-              newResetCount: upd.rows[0]!.reset_count,
-              newResetAtText: upd.rows[0]!.answer_reset_at_text,
-            };
-          },
-          restore: async (c, snap) => {
-            const res = await c.query(
-              `UPDATE public.exam_attempts SET reset_count = $2::int, answer_reset_at = $3::timestamptz WHERE id = $1::uuid;`,
-              [attempt3Id, snap.originalResetCount, snap.originalResetAtText]
-            );
-            expect(res.rowCount).toBe(1);
-          },
-          verifyRestored: async (c, snap) => {
-            const res = await c.query<{ restored: boolean }>(
-              `SELECT (reset_count = $2::int AND answer_reset_at IS NOT DISTINCT FROM $3::timestamptz) AS restored
-                 FROM public.exam_attempts WHERE id = $1::uuid;`,
-              [attempt3Id, snap.originalResetCount, snap.originalResetAtText]
-            );
-            expect(res.rows).toEqual([{ restored: true }]);
-            // The restricted probe's REVOKED transition was rolled back, so the grant must still be ISSUED.
-            const grantState = await c.query<{ status: string }>(
-              `SELECT status FROM public.exam_recovery_grants WHERE id = $1::uuid;`,
-              [grant3Id]
-            );
-            expect(grantState.rows).toEqual([{ status: 'ISSUED' }]);
-          },
-        },
-        async (snap) =>
-          withRestrictedAuthenticatedRollbackTx(pool, 'F19 stale-reset recovery grant', stu3Claims, async (rc) => {
-            // Client presents the CURRENT generation, so the attempt-level reset fences pass and only the grant's
-            // stale generation binding (expected_reset_count=0) can reject the request.
-            const staleResetRes = await rc.query<{ res: Record<string, unknown> }>(reconcileWithGrantSql, [
-              attempt3Id,
-              ansGrantJson,
-              snap.newResetAtText,
-              snap.newResetCount,
-              grant3Id,
-            ]);
-            expect(staleResetRes.rows[0]?.res).toMatchObject({
-              reconciled: false,
-              error_code: 'RECOVERY_GRANT_STALE_RESET',
-            });
-          })
-      );
-
-      // DELIBERATE INVALID CLAIMS (not an ordinary verified HTTP operation): the student's real uid with a forged,
-      // never-issued session id must be rejected by the live-session lookup itself.
-      const forgedSidClaims: RestrictedJwtClaims = { ...stu3Claims, sid: crypto.randomUUID() };
-      await withRestrictedAuthenticatedRollbackTx(pool, 'F19 forged caller session', forgedSidClaims, async (rc) => {
-        await expectSqlStateInSavepoint(
-          rc,
-          'sp_invalid_caller_session',
-          reconcileWithGrantSql,
-          [attempt3Id, ansGrantJson, null, null, grant3Id],
-          { sqlState: '42501', messageIncludes: 'Sesi peserta tidak lagi aktif atau telah dialihkan' }
-        );
-      });
-
-      // Valid caller session must still be rejected when the grant's new-session binding is wrong.
-      await withCommittedSyntheticFixture(
-        migrator,
-        {
-          label: 'F19 recovery grant session binding mismatch',
-          apply: async (c) => {
-            const snap = await c.query<{ new_session_id: string; status: string }>(
-              `SELECT new_session_id::text AS new_session_id, status FROM public.exam_recovery_grants WHERE id = $1::uuid FOR UPDATE;`,
-              [grant3Id]
-            );
-            expect(snap.rows).toEqual([{ new_session_id: stu3Claims.sid, status: 'ISSUED' }]);
-            const upd = await c.query(
-              `UPDATE public.exam_recovery_grants SET new_session_id = $2::uuid WHERE id = $1::uuid;`,
-              [grant3Id, stu4Claims.sid]
-            );
-            expect(upd.rowCount).toBe(1);
-            return { originalNewSessionId: snap.rows[0]!.new_session_id };
-          },
-          restore: async (c, snap) => {
-            const res = await c.query(
-              `UPDATE public.exam_recovery_grants SET new_session_id = $2::uuid WHERE id = $1::uuid;`,
-              [grant3Id, snap.originalNewSessionId]
-            );
-            expect(res.rowCount).toBe(1);
-          },
-          verifyRestored: async (c, snap) => {
-            const res = await c.query<{ new_session_id: string; status: string }>(
-              `SELECT new_session_id::text AS new_session_id, status FROM public.exam_recovery_grants WHERE id = $1::uuid;`,
-              [grant3Id]
-            );
-            expect(res.rows).toEqual([{ new_session_id: snap.originalNewSessionId, status: 'ISSUED' }]);
-          },
-        },
-        async () =>
-          withRestrictedAuthenticatedRollbackTx(pool, 'F19 recovery grant session binding mismatch', stu3Claims, async (rc) => {
-            const sessMismatchRes = await rc.query<{ res: Record<string, unknown> }>(reconcileWithGrantSql, [
-              attempt3Id,
-              ansGrantJson,
-              null,
-              null,
-              grant3Id,
-            ]);
-            expect(sessMismatchRes.rows[0]?.res).toMatchObject({ reconciled: false, error_code: 'RECOVERY_SESSION_MISMATCH' });
-          })
-      );
-
-      // 3. Valid single consumption rotates continuity_nonce, then allows identical-nonce replay ONLY, and blocks any 2nd rotation
-      const consumeOk = await app.inject({
-        method: 'POST',
-        url: '/api/exam/continuity/reconcile-answers',
-        headers: { authorization: `Bearer ${stu3Jwt3}` },
-        payload: {
-          attempt_id: attempt3Id,
-          continuity_nonce: 'nonce-f19-xfer-fixture-5719a69a35281ca81b8d6414',
-          recovery_grant_id: grant3Id,
-          answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 2, source: 'BEACON_FLUSH' }],
-        },
-      });
-      expectHttpStatus(consumeOk, 'POST reconcile-answers (valid grant consume)', 200);
-      expect(consumeOk.json()).toMatchObject({
-        reconciled: true,
-        upserted_count: 1,
-        recovery_grant_id: grant3Id,
-        grant_consumed_now: true,
-        grant_replayed: false,
-      });
-
-      const replayOk = await app.inject({
-        method: 'POST',
-        url: '/api/exam/continuity/reconcile-answers',
-        headers: { authorization: `Bearer ${stu3Jwt3}` },
-        payload: {
-          attempt_id: attempt3Id,
-          continuity_nonce: 'nonce-f19-xfer-fixture-5719a69a35281ca81b8d6414',
-          recovery_grant_id: grant3Id,
-          answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', is_doubt: false, revision: 2, source: 'BEACON_FLUSH' }],
-        },
-      });
-      expectHttpStatus(replayOk, 'POST reconcile-answers (same-nonce grant replay)', 200);
-      expect(replayOk.json()).toMatchObject({
-        reconciled: true,
-        upserted_count: 0,
-        idempotent_replays: 1,
-        grant_replayed: true,
-      });
-
-      const secondRotationBlocked = await app.inject({
-        method: 'POST',
-        url: '/api/exam/continuity/reconcile-answers',
-        headers: { authorization: `Bearer ${stu3Jwt3}` },
-        payload: {
-          attempt_id: attempt3Id,
-          continuity_nonce: 'nonce-f19-hijack-fixture-9c81cf705473b973da1b247d',
-          recovery_grant_id: grant3Id,
-          answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', revision: 3 }],
-        },
-      });
-      expectHttpStatus(secondRotationBlocked, 'POST reconcile-answers (2nd nonce rotation blocked)', 409);
-      expect(secondRotationBlocked.json().code).toBe('RECOVERY_GRANT_ALREADY_CONSUMED');
-
-      // Direct authenticated table access on exam_recovery_grants remains denied (privilege-level, not RLS-level)
-      const grantTablePriv = await migrator.query<{ auth_sel: boolean; runtime_sel: boolean }>(
-        `SELECT
-           has_table_privilege('${RESTRICTED_DB_ROLE}', 'public.exam_recovery_grants', 'SELECT') AS auth_sel,
-           has_table_privilege('${RUNTIME_LOGIN_ROLE}', 'public.exam_recovery_grants', 'SELECT') AS runtime_sel;`
-      );
-      expect(grantTablePriv.rows[0]).toEqual({ auth_sel: false, runtime_sel: false });
-      const stu3ClaimsAfterConsume = await loadVerifiedActiveSessionClaims(migrator, STU3_UID, 'SISWA', 'OFFICIAL');
-      await withRestrictedAuthenticatedRollbackTx(pool, 'F19 recovery grant table denial', stu3ClaimsAfterConsume, async (rc) => {
-        await expectSqlStateInSavepoint(
-          rc,
-          'sp_grants_deny',
-          `SELECT count(*)::int FROM public.exam_recovery_grants;`,
-          [],
-          '42501'
-        );
-      });
-
-      // Finalize attempt3 & attempt4 cleanly
-      for (const [label, tok, att] of [
-        ['STU3', stu3Jwt3, attempt3Id],
-        ['STU4', stu4Jwt, attempt4Id],
-      ] as const) {
-        const subR = await app.inject({
-          method: 'POST',
-          url: '/api/database/rpc/rpc_submit_exam_attempt',
-          headers: { authorization: `Bearer ${tok}` },
-          payload: { p_attempt_id: att, p_final_answers: [], p_status: 'SELESAI' },
-        });
-        expectHttpStatus(subR, `POST rpc_submit_exam_attempt (${label})`, 200);
-      }
-
-      const finalStates = await migrator.query<{ id: string; status: string }>(
-        `SELECT id::text AS id, status FROM public.exam_attempts WHERE id = ANY($1::uuid[]) ORDER BY id;`,
-        [[attempt3Id, attempt4Id]]
-      );
-      expect(finalStates.rows.map((r) => r.status)).toEqual(['SUBMITTED', 'SUBMITTED']);
-
-      for (const tok of [stu3Jwt3, stu4Jwt, procJwt]) {
-        const outRes = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: `Bearer ${tok}` } });
-        expectHttpStatus(outRes, 'POST /api/auth/logout (F19)', 200);
-      }
-    } catch (err) {
-      scenarioFailed = true;
-      throw err;
+      const key = crypto.randomUUID();
+      const moved = await transfer(admin, requested, key);
+      expectHttpStatus(moved, 'Transfer perangkat oleh Admin', 200);
+      expect(moved.json().owner_session_id).toBe(replacement.session.sessionId);
+      const replay = await transfer(admin, requested, key);
+      expectHttpStatus(replay, 'Pengulangan idempoten', 200);
+      expect(replay.json().generation).toBe(moved.json().generation);
+      expectHttpStatus(await transfer(admin, { ...requested, reason: 'Payload berbeda pada fixture' }, key),
+        'Kunci idempotensi tidak dapat digunakan untuk intent lain', 409);
+      expectHttpStatus(await transfer(admin, requested), 'Generasi lama tidak bisa dipakai ulang', 409);
+      expectHttpStatus(await rpc(student, 'rpc_save_answer_batch', { ...answer, p_operation_id: crypto.randomUUID() }),
+        'Perangkat lama tidak dapat mengubah jawaban', 409);
+      expectHttpStatus(await rpc(foreign, 'rpc_get_attempt_questions', { p_attempt_id: attemptId }),
+        'Akun berbeda tidak dapat membaca soal', 409);
+      expectHttpStatus(await app.inject({ method: 'GET', url: '/api/auth/me',
+        headers: { authorization: 'Bearer ' + student.accessToken } }), 'Sesi biasa perangkat lama tetap sah', 200);
+      expect(await inspect()).toEqual(original);
+      const resumed = await rpc(replacement, 'rpc_resume_official_exam', { p_sesi_id: SESI_1, p_paket_id: PAKET_1,
+        p_continuity_nonce: crypto.randomBytes(24).toString('base64url') });
+      expectHttpStatus(resumed, 'Perangkat baru melanjutkan percobaan yang sama', 200);
+      expect(resumed.json().attempt_id).toBe(attemptId);
+      const submitted = await rpc(replacement, 'rpc_submit_exam_attempt', { p_attempt_id: attemptId, p_final_answers: [],
+        p_writer_lease_epoch: await claimWriter(replacement, 'pg-f19-target', resumed.json().continuity_nonce),
+        p_status: 'SELESAI', p_expected_reset_count: 0, p_continuity_nonce: resumed.json().continuity_nonce,
+        p_operation_id: crypto.randomUUID() });
+      expectHttpStatus(submitted, 'Kumpulkan dari pemilik baru', 200);
+      expect(submitted.json().submitted).toBe(true);
+      expect((await inspect()).answers[0].legacy_answer).toBe('B');
     } finally {
-      // Revoke/logout cleanup also runs on assertion failures (idempotent for already-ended sessions).
-      cleanupFailures += await logoutTrackedSessions(app, cleanupTokens);
-      try {
-        await app.close();
-      } catch {
-        cleanupFailures += 1;
+      for (const token of tokens) {
+        await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: 'Bearer ' + token } });
       }
-      if (cleanupFailures > 0 && scenarioFailed) {
-        console.warn('F14/F19 scoped session cleanup failed after original test failure');
-      }
+      await app.close();
     }
-    if (cleanupFailures > 0) throw new Error('F14/F19 scoped session cleanup failed');
-  }, SL4_PG_SCENARIO_TIMEOUT_MS);
+  }, 120_000);
 
   it('SL4-PG-03, SL4-PG-04 & F20: DI/AC 0-penalty, EC ACTIVE/INACTIVE gate, mandatory ACX idempotency (428), concurrency, audit immutability, & DS DB isolation', async () => {
     const migrator = migratorClient!;
@@ -2157,6 +1695,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         payload: { p_attempt_id: attempt2Id, p_final_answers: [], p_status: 'SELESAI', p_expected_reset_count: 0, p_continuity_nonce: 'nonce-s2-1-fixture-d03229479b7dcc4104aa2eab', p_operation_id: crypto.randomUUID() },
       });
       expectHttpStatus(subRes, 'POST rpc_submit_exam_attempt (STU2)', 200);
+      expect(subRes.json().submitted).toBe(true);
 
       // 3. F20: Confirmed manual staff mutations WITHOUT Idempotency-Key MUST fail 428 IDEMPOTENCY_KEY_REQUIRED
       const noIdemPatch = await app.inject({
@@ -2218,16 +1757,16 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
       // 5. Close ALL synthetic sessions and finish any lingering synthetic attempts -> EC becomes INACTIVE unconditionally
       // (committed privileged synthetic fixture transition; intentionally not restored: closure is the end state)
       await runPrivilegedFixtureTx(migrator, 'SL4-PG-03 synthetic exam closure', async (c) => {
-        const closedSessions = await c.query(
-          `UPDATE public.exam_sessions SET status = 'SELESAI' WHERE sesi_id IN ($1, $2);`,
-          [SESI_1, SESI_2]
-        );
-        expect(closedSessions.rowCount).toBe(2);
         await c.query(
           `UPDATE public.exam_attempts SET status = 'STOPPED', submitted_at = now()
             WHERE status = 'IN_PROGRESS' AND sesi_id IN ($1, $2) AND id_siswa = ANY($3::text[]);`,
           [SESI_1, SESI_2, [STU1_ID, STU2_ID, STU3_ID, STU4_ID]]
         );
+        const closedSessions = await c.query(
+          `UPDATE public.exam_sessions SET status = 'SELESAI' WHERE sesi_id IN ($1, $2);`,
+          [SESI_1, SESI_2]
+        );
+        expect(closedSessions.rowCount).toBe(2);
       });
       const ecCheck = await app.inject({
         method: 'GET',
