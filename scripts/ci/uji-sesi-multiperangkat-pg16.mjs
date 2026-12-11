@@ -1046,6 +1046,7 @@ async function verifyRealBrowserRoles(bootstrap, fixture, origin) {
       VALUES ('UJI-PAK-EDIT','Paket Browser Guru','MTK','OFFICIAL','UJI-GURU','UJI-PEMILIK-A');
       INSERT INTO public.questions(paket_id,id_soal,urutan,jenis_soal,pertanyaan_html,opsi_a,opsi_b,kunci_jawaban,poin,status)
       VALUES ('UJI-PAK-EDIT','UJI-Q-EDIT',1,'PG','<p>Butir untuk suntingan sintetis</p>','Opsi A','Opsi B','A',10,'AKTIF'),
+        ('UJI-PAK-EDIT','UJI-Q-EDIT-MOBIL',2,'PG','<p>Butir untuk suntingan seluler sintetis</p>','Opsi A','Opsi B','A',10,'AKTIF'),
         ('UJI-PAK-A','UJI-Q-NAV',2,'PG','<p>Butir navigasi sintetis</p>','Ya','Tidak','A',10,'AKTIF');
       INSERT INTO public.rooms(ruang_id,nama_ruang,period_id) VALUES ('UJI-CHR-RB','Ruang Chrome B','UJI-PEMILIK-B');
       INSERT INTO public.exam_sessions(sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,token,status,period_id)
@@ -1057,10 +1058,10 @@ async function verifyRealBrowserRoles(bootstrap, fixture, origin) {
     : { ADMIN: 'UJI-ADM', GURU: 'uji-guru', PENGAWAS: 'uji-proc', SISWA: { desktop: 'uji-s1', mobile: 'uji-s2' } };
   await harness.measureRealLocalRoles({ backendOrigin: origin, buildDir, outputFile: path.join(runDir, 'chrome-l54.json'),
     appRoutesFile: path.join(root, 'apps/web/src/App.tsx'), credentials, users, studentExamCode, staffScenarios });
-  const teacherMedia = (await bootstrap.query("SELECT object_key,size_bytes,sha256_hex FROM public.exam_media_assets WHERE paket_id='UJI-PAK-EDIT' AND id_soal='UJI-Q-EDIT'")).rows;
-  assert.ok(teacherMedia.length > 0, 'Aset guru harus terdaftar sesudah publikasi');
+  const teacherMedia = (await bootstrap.query("SELECT id_soal,object_key,size_bytes,sha256_hex FROM public.exam_media_assets WHERE paket_id='UJI-PAK-EDIT' AND id_soal IN ('UJI-Q-EDIT','UJI-Q-EDIT-MOBIL')")).rows;
+  assert.deepEqual([...new Set(teacherMedia.map((asset) => asset.id_soal))].sort(), ['UJI-Q-EDIT', 'UJI-Q-EDIT-MOBIL']);
   for (const asset of teacherMedia) {
-    assert.match(asset.object_key, /^packages\/UJI-PAK-EDIT\/UJI-Q-EDIT\/[A-Za-z0-9_.-]+$/);
+    assert.match(asset.object_key, /^packages\/UJI-PAK-EDIT\/UJI-Q-EDIT(?:-MOBIL)?\/[A-Za-z0-9_.-]+$/);
     const object = path.join(runDir, 'media', 'objects', 'exam-media', ...asset.object_key.split('/'));
     assert.equal(fs.realpathSync.native(object), object);
     const bytes = fs.readFileSync(object);

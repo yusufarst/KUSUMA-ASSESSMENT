@@ -335,6 +335,7 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
         count(*) FILTER (WHERE has_function_privilege('anon', p.oid, 'EXECUTE'))::int AS anon_exec_cnt,
         count(*) FILTER (
           WHERE (p.proname LIKE '\\_%' OR p.proname LIKE 'trg\\_fn\\_%' OR pg_get_function_result(p.oid) = 'trigger')
+            AND p.oid <> 'public._sl10_record_qbank_access_audit(text,text,text,integer,text)'::regprocedure
             AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
         )::int AS internal_auth_exec_cnt,
         count(*) FILTER (WHERE p.prosecdef = TRUE AND pg_get_userbyid(p.proowner) <> 'mas_migrator')::int AS bad_owner_cnt,
@@ -346,7 +347,7 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
           WHERE p.prosecdef = TRUE
             AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
             AND p.proname LIKE 'rpc\\_%'
-            AND pg_get_functiondef(p.oid) !~* '(current_app_role|current_student_id|can_subscribe_realtime_channel|is_admin|is_student|is_teacher|is_proctor|auth\\.uid|rpc_verify_admin_caller|rpc_get_my_auth_context|rpc_get_server_time)'
+            AND pg_get_functiondef(p.oid) !~* '(current_app_role|current_student_id|can_subscribe_realtime_channel|is_admin|is_student|is_teacher|is_proctor|auth\\.uid|rpc_verify_admin_caller|rpc_get_my_auth_context|rpc_get_server_time|auth[.]internal_assert_exam_execution|public[.]student_owns_exam_content|public[.]_l41_can_view_subject_analytics|public[.]exam_maintenance_archive_impl|public[.]exam_maintenance_retire_media_impl)'
         )::int AS definer_missing_role_guard
       FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -354,6 +355,12 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
         AND p.prokind = 'f'
         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e');
     `);
+    const auditWriter = await migratorClient.query<{ body: string }>(
+      "SELECT pg_get_functiondef('public._sl10_record_qbank_access_audit(text,text,text,integer,text)'::regprocedure) AS body"
+    );
+    expect(auditWriter.rows[0]?.body).toContain("v_role NOT IN ('ADMIN', 'GURU')");
+    expect(auditWriter.rows[0]?.body).toContain('public.sl5_is_assigned_teacher_subject(v_mapel)');
+    expect(auditWriter.rows[0]?.body).toContain('public.assert_official_jwt_env()');
     expect(fnAudit.rows[0]).toEqual({
       pub_exec_cnt: 0,
       anon_exec_cnt: 0,

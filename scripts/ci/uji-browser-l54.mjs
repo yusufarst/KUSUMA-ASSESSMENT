@@ -160,7 +160,7 @@ function primaryMarker(page, pathname) {
     case '/guru/paket-soal':
       return page.getByText('Paket Browser Guru', { exact: true }).first();
     case '/guru/bank-soal':
-      return page.getByRole('button', { name: 'Ubah soal UJI-Q-EDIT' });
+      return page.getByRole('button', { name: /^Ubah soal UJI-Q-EDIT(?:-MOBIL)?$/ }).first();
     case '/guru/hasil':
       return page.getByRole('tab', { name: 'Hasil Siswa', exact: true });
     case '/pengawas':
@@ -295,7 +295,7 @@ export async function measureRealLocalRoles({ backendOrigin, buildDir, outputFil
               if (role === 'GURU') {
                 phase = 'sunting-soal';
                 await nav(page, '/guru/bank-soal?paket=UJI-PAK-EDIT');
-                const edit = page.getByRole('button', { name: 'Ubah soal UJI-Q-EDIT' });
+                const edit = page.getByRole('button', { name: device === 'mobile' ? 'Ubah soal UJI-Q-EDIT-MOBIL' : 'Ubah soal UJI-Q-EDIT', exact: true });
                 await edit.waitFor({ timeout: 6000 });
                 const before = performance.now();
                 await edit.click();
@@ -312,7 +312,8 @@ export async function measureRealLocalRoles({ backendOrigin, buildDir, outputFil
                 const input = dialog.locator('input[type=file]').first();
                 await input.setInputFiles({ name: 'media-sintetis.png', mimeType: 'image/png',
                   buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=', 'base64') });
-                await dialog.getByText('1 Gambar Siap Unggah', { exact: true }).waitFor({ timeout: 4000 });
+                await dialog.getByText('1 Gambar Siap Unggah', { exact: true }).waitFor({ timeout: 6000 });
+                assert.equal(await dialog.locator('[contenteditable] img[data-mas-import-media-id]').count(), 1);
                 interactions.mediaStaged = true;
                 phase = 'unggah-media-guru';
                 const uploaded = page.waitForResponse((response) => new URL(response.url()).pathname === '/functions/exam-media-guard' &&

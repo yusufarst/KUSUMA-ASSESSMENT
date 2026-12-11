@@ -471,7 +471,15 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
         payload: { attempt_id: att, expected_reset_count: 0, event_uuid: crypto.randomUUID(), event_category: 'VIOLATION_SIGNAL', signal_code: 'TAB_SWITCH_DETECTED', client_type: 'WEB_BROWSER', signals: { visibility_hidden_ms: 4200 } },
       })) as unknown as Res;
       expect(expectHttp('violation signal', sig, 200).server_verdict).toBe('GRACE_PENDING');
-      expectHttp('finalize grace', await rpc(app, 'STU1', 'rpc_finalize_violation_grace', { p_attempt_id: att, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [], p_expected_reset_count: 0, p_continuity_nonce: nonce('STU1') }), 200);
+      const incident = (await migrator!.query<{ id: string; wait_ms: number }>(
+        "SELECT id, GREATEST(0, ceil(EXTRACT(EPOCH FROM (release_margin_until-clock_timestamp()))*1000))::int AS wait_ms FROM public.exam_violation_incidents WHERE attempt_id=$1 AND status='PENDING'",
+        [att],
+      )).rows[0];
+      expect(incident).toBeDefined();
+      expect(incident!.wait_ms).toBeLessThan(40_000);
+      await new Promise((resolve) => setTimeout(resolve, incident!.wait_ms + 40));
+      const finalized = expectHttp('finalize grace', await rpc(app, 'STU1', 'rpc_finalize_violation_grace', { p_attempt_id: att, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [], p_expected_reset_count: 0, p_continuity_nonce: nonce('STU1'), p_incident_id: incident!.id }), 200);
+      expect(finalized.is_blocked).toBe(true);
       expect((await vs(att)).is_blocked).toBe(true);
 
       // Staff issuance requires explicit ACX confirmation + idempotency key; a student can never issue.
@@ -600,8 +608,8 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
       const d = expectHttp('issue D', await issue(app, 'PROC', att, 'pg02-d'), 200);
       const before = (await vs(att)).violation_count;
       await fixture('new incident', `UPDATE public.violation_states SET violation_count = violation_count + 1 WHERE attempt_id = $1::uuid;`, [att]);
-      expect((await redeemCode(app, 'STU3', att, String(d.token_code))).statusCode, 'foreign student, manual path').toBe(403);
-      expect((await redeemQr(app, 'STU3', att, String(d.qr_payload))).statusCode, 'foreign student, QR path').toBe(403);
+      expectHttp('foreign student, manual path', await redeemCode(app, 'STU3', att, String(d.token_code)), 409, 'EXAM_EXECUTION_OWNED_ELSEWHERE');
+      expectHttp('foreign student, QR path', await redeemQr(app, 'STU3', att, String(d.qr_payload)), 409, 'EXAM_EXECUTION_OWNED_ELSEWHERE');
       expect((await vs(att)).active_token_hash, 'a foreign call must not invalidate the authorization').not.toBeNull();
       expectHttp('code after incident change', await redeemCode(app, 'STU2', att, String(d.token_code)), 403, 'UNLOCK_INCIDENT_CHANGED');
       expect((await vs(att))).toMatchObject({ active_token_hash: null, active_qr_hash: null, unlock_last_state: 'INVALIDATED' });
@@ -621,7 +629,7 @@ describe('SL6 PostgreSQL 16 native suite — unlock QR/token, recovery context, 
         method: 'POST',
         url: '/api/database/rpc/rpc_issue_proctor_token',
         headers: acx(await tok('PROC'), `${P}-pg02-legacy`),
-        payload: { p_attempt_id: att, p_purpose: 'REENTRY', p_ttl_minutes: 5 },
+        payload: { p_attempt_id: att, p_purpose: 'REENTRY', p_ttl_minutes: 5, p_reason_code: 'PROCTOR_INSPECTION_CLEARED' },
       })) as unknown as Res;
       const leg = expectHttp('legacy issue', legacy, 200);
       expect(leg.qr_payload).toBeUndefined();

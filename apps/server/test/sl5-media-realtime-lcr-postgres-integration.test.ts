@@ -653,7 +653,14 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
 
       // Attempt blocked -> denied on the very next request
       expect((await app.inject({ method: 'POST', url: '/api/exam/integrity/events', headers: { authorization: `Bearer ${stu1}` }, payload: { attempt_id: att1, expected_reset_count: 0, event_uuid: crypto.randomUUID(), event_category: 'VIOLATION_SIGNAL', signal_code: 'TAB_SWITCH_DETECTED', client_type: 'WEB_BROWSER', signals: { visibility_hidden_ms: 4200 } } })).statusCode).toBe(200);
-      expect((await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_finalize_violation_grace', headers: { authorization: `Bearer ${stu1}` }, payload: { p_attempt_id: att1, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [], p_expected_reset_count: 0, p_continuity_nonce: nonce('stu1') } })).statusCode).toBe(200);
+      const incident = (await migrator!.query<{ id: string; wait_ms: number }>(
+        "SELECT id, GREATEST(0, ceil(EXTRACT(EPOCH FROM (release_margin_until-clock_timestamp()))*1000))::int AS wait_ms FROM public.exam_violation_incidents WHERE attempt_id=$1 AND status='PENDING'",
+        [att1],
+      )).rows[0];
+      expect(incident).toBeDefined();
+      expect(incident!.wait_ms).toBeLessThan(40_000);
+      await new Promise((resolve) => setTimeout(resolve, incident!.wait_ms + 40));
+      expect((await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_finalize_violation_grace', headers: { authorization: `Bearer ${stu1}` }, payload: { p_attempt_id: att1, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [], p_expected_reset_count: 0, p_continuity_nonce: nonce('stu1'), p_incident_id: incident!.id } })).statusCode).toBe(200);
       expect((await get(app, stu1, keyMtk)).statusCode).toBe(403);
       // Session revoked (logout) -> 401 on the next request
       expect((await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: `Bearer ${stu1}` } })).statusCode).toBe(200);

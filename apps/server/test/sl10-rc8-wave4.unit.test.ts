@@ -89,14 +89,15 @@ describe('SL10 RC8 Wave 4 — Deterministic Question/Option/Stimulus Presentatio
     expect(lcrBlock).toContain('public._sl10_question_order_key(');
   });
 
-  it('exposes presentation metadata only to ADMIN/GURU in tableRegistry.questions and registers rpc_staff_set_question_presentation + internal helpers', () => {
+  it('keeps presentation metadata writes and the confirmed presentation RPC restricted to ADMIN/GURU', () => {
     const qSpec = REST_TABLE_REGISTRY.questions!;
-    expect(qSpec.readColumnsByRole.ADMIN).toEqual(
-      expect.arrayContaining(['option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'])
-    );
-    expect(qSpec.readColumnsByRole.GURU).toEqual(
-      expect.arrayContaining(['option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'])
-    );
+    const metadata = ['option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'];
+    for (const role of ['ADMIN', 'GURU'] as const) {
+      expect(qSpec.writeColumnsByRole[role]).toEqual(expect.arrayContaining(metadata));
+      for (const column of metadata) expect(qSpec.readColumnsByRole[role]).not.toContain(column);
+    }
+    expect(qSpec.writeColumnsByRole.SISWA).toBeUndefined();
+    expect(qSpec.writeColumnsByRole.PENGAWAS).toBeUndefined();
     expect(qSpec.readColumnsByRole.SISWA).toEqual([]);
     expect(qSpec.readColumnsByRole.PENGAWAS).toEqual([]);
     for (const col of GLOBAL_NEVER_READ_COLUMNS) {

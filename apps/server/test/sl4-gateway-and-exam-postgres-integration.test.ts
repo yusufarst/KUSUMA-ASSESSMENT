@@ -972,6 +972,9 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           p_attempt_id: attempt1Id,
+          p_expected_reset_count: 0,
+          p_continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
+          p_operation_id: crypto.randomUUID(),
           p_answers: [
             {
               id_soal: 'SOAL-001',
@@ -995,6 +998,9 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           p_attempt_id: attempt1Id,
+          p_expected_reset_count: 0,
+          p_continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
+          p_operation_id: crypto.randomUUID(),
           p_answers: [
             {
               id_soal: 'SOAL-001',
@@ -1021,6 +1027,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           attempt_id: attempt1Id,
+          expected_reset_count: 0,
           continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
           answers: [
             {
@@ -1047,6 +1054,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           attempt_id: attempt1Id,
+          expected_reset_count: 0,
           continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
           answers: [
             {
@@ -1069,6 +1077,8 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           attempt_id: attempt1Id,
+          expected_reset_count: 0,
+          continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
           event_uuid: crypto.randomUUID(),
           event_category: 'NON_CHEATING_SIGNAL',
           signal_code: 'NETWORK_OFFLINE',
@@ -1121,6 +1131,8 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           attempt_id: attempt1Id,
+          expected_reset_count: 0,
+          continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
           event_uuid: crypto.randomUUID(),
           event_category: 'VIOLATION_SIGNAL',
           signal_code: 'TAB_SWITCH_DETECTED',
@@ -1131,11 +1143,18 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
       expectHttpStatus(blockRes, 'POST integrity/events (VIOLATION_SIGNAL)', 200);
       expect(blockRes.json().server_verdict).toBe('GRACE_PENDING');
 
+      const incident = (await migrator.query<{ id: string; wait_ms: number }>(
+        "SELECT id,GREATEST(0,ceil(EXTRACT(EPOCH FROM (release_margin_until-clock_timestamp()))*1000))::int AS wait_ms FROM public.exam_violation_incidents WHERE attempt_id=$1 AND status='PENDING'",
+        [attempt1Id]
+      )).rows[0];
+      expect(incident).toBeDefined();
+      expect(incident!.wait_ms).toBeLessThan(40_000);
+      await new Promise((resolve) => setTimeout(resolve, incident!.wait_ms + 40));
       const finRes = await app.inject({
         method: 'POST',
         url: '/api/database/rpc/rpc_finalize_violation_grace',
         headers: { authorization: `Bearer ${stuJwt}` },
-        payload: { p_attempt_id: attempt1Id, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [] },
+        payload: { p_attempt_id: attempt1Id, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [], p_expected_reset_count: 0, p_continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501', p_incident_id: incident!.id },
       });
       expectHttpStatus(finRes, 'POST rpc_finalize_violation_grace', 200);
 
@@ -1145,6 +1164,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           attempt_id: attempt1Id,
+          expected_reset_count: 0,
           continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
           answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', revision: 1 }],
         },
@@ -1158,6 +1178,8 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           attempt_id: attempt1Id,
+          expected_reset_count: 0,
+          continuity_nonce: 'nonce-pg-1-fixture-88703684d2d5f3f1e5440501',
           event_uuid: crypto.randomUUID(),
           event_category: 'NON_CHEATING_SIGNAL',
           signal_code: 'NETWORK_RECONNECT',
@@ -1173,7 +1195,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         method: 'POST',
         url: '/api/database/rpc/rpc_issue_proctor_token',
         headers: { authorization: `Bearer ${procJwt}` },
-        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10 },
+        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10, p_reason_code: 'PROCTOR_INSPECTION_CLEARED' },
       });
       expectHttpStatus(unconfirmedIssue, 'POST rpc_issue_proctor_token (no confirm)', 428);
       expect(unconfirmedIssue.json().code).toBe('CONFIRMATION_REQUIRED');
@@ -1182,7 +1204,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         method: 'POST',
         url: '/api/database/rpc/rpc_issue_proctor_token',
         headers: { authorization: `Bearer ${procJwt}`, 'x-action-confirmed': 'true' },
-        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10 },
+        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10, p_reason_code: 'PROCTOR_INSPECTION_CLEARED' },
       });
       expectHttpStatus(noIdemIssue, 'POST rpc_issue_proctor_token (F20 no idempotency)', 428);
       expect(noIdemIssue.json().code).toBe('IDEMPOTENCY_KEY_REQUIRED');
@@ -1195,7 +1217,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
           'x-action-confirmed': 'true',
           'idempotency-key': `${RUN_PREFIX}-tok-1`,
         },
-        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10 },
+        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10, p_reason_code: 'PROCTOR_INSPECTION_CLEARED' },
       });
       expectHttpStatus(issueRes, 'POST rpc_issue_proctor_token (#1)', 200);
       const tokenCode1 = String(issueRes.json().token_code);
@@ -1241,7 +1263,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
           'x-action-confirmed': 'true',
           'idempotency-key': `${RUN_PREFIX}-tok-2`,
         },
-        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10 },
+        payload: { p_attempt_id: attempt1Id, p_purpose: 'VIOLATION', p_ttl_minutes: 10, p_reason_code: 'PROCTOR_INSPECTION_CLEARED' },
       });
       expectHttpStatus(issueRes2, 'POST rpc_issue_proctor_token (#2)', 200);
       const tokenCode2 = String(issueRes2.json().token_code);
@@ -1262,6 +1284,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stuJwt}` },
         payload: {
           attempt_id: attempt1Id,
+          expected_reset_count: 0,
           continuity_nonce: 'hijack-nonce-attempt-1-fixture-ec1765b9b4a2213c6db16428',
           answers: [{ id_soal: 'SOAL-002', answer_json: { type: 'PG', value: 'A' }, legacy_answer: 'A', revision: 2 }],
         },
@@ -1410,7 +1433,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         method: 'POST',
         url: '/api/database/rpc/rpc_submit_exam_attempt',
         headers: { authorization: `Bearer ${stuJwt}` },
-        payload: { p_attempt_id: attempt1Id, p_final_answers: [], p_status: 'SELESAI' },
+        payload: { p_attempt_id: attempt1Id, p_final_answers: [], p_status: 'SELESAI', p_expected_reset_count: 0, p_continuity_nonce: 'nonce-pg-2-fixture-ce4b6a5b845df71547a4482d', p_operation_id: crypto.randomUUID() },
       });
       expectHttpStatus(sub1, 'POST rpc_submit_exam_attempt (STU1)', 200);
       const attempt1Final = await migrator.query<{ status: string; reset_count: number; answer_reset_at: string | null }>(
@@ -2109,6 +2132,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stu2Jwt}` },
         payload: {
           attempt_id: attempt2Id,
+          expected_reset_count: 0,
           answers: [
             {
               id_soal: 'SOAL-002',
@@ -2130,7 +2154,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         method: 'POST',
         url: '/api/database/rpc/rpc_submit_exam_attempt',
         headers: { authorization: `Bearer ${stu2Jwt}` },
-        payload: { p_attempt_id: attempt2Id, p_final_answers: [], p_status: 'SELESAI' },
+        payload: { p_attempt_id: attempt2Id, p_final_answers: [], p_status: 'SELESAI', p_expected_reset_count: 0, p_continuity_nonce: 'nonce-s2-1-fixture-d03229479b7dcc4104aa2eab', p_operation_id: crypto.randomUUID() },
       });
       expectHttpStatus(subRes, 'POST rpc_submit_exam_attempt (STU2)', 200);
 
