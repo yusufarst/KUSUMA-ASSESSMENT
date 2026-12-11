@@ -1,0 +1,25 @@
+# MAS V4 — InsForge Project Configuration (mas-mlati-staging)
+# Disiapkan secara lokal pada Phase 1B. Jangan jalankan `config apply` sebelum Approval Gate 1B.
+
+[auth]
+allowed_redirect_urls = ["https://mlati-asesmen.insforge.site", "https://fudiyc57.insforge.site", "http://localhost:5173", "http://localhost:3000"]
+require_email_verification = false
+verify_email_method = "code"
+reset_password_method = "code"
+disable_signup = true
+
+[auth.password]
+min_length = 8
+require_number = true
+require_lowercase = false
+require_uppercase = false
+require_special_char = false
+
+[storage]
+max_file_size_mb = 5
+
+[realtime]
+retention_days = 7
+
+[schedules]
+retention_days = 7

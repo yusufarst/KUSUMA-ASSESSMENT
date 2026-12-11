@@ -1,0 +1,83 @@
+# MAS V4 - SL5 reference Nginx configuration for private exam media (X-Accel-Redirect) and SSE realtime.
+#
+# STATUS: REFERENCE ARTIFACT ONLY. NOT INSTALLED in SL5. Packed in the staging source only so the F33 contract test
+# reads these exact bytes (F34); Stage 06 never installs, links or activates it. Installation, TLS, server_name and the
+# final media root are SL9 work (F33) and require explicit owner approval. Never edit unrelated vhosts or services and
+# never expose the media directory through any public location.
+#
+# Media model: Node.js (Fastify) authorizes EVERY image request inside a verified-session DB transaction (zero-second
+# positive cache: role, SAS session, attempt state, room assignment, package, environment). On success it answers
+# with an empty body + `X-Accel-Redirect: /_mas_internal_media/exam-media/<key>`; Nginx then streams the bytes from an
+# `internal;` location that clients can never request directly. Denials are produced by Node.js (401/403/404/503).
+#
+# Realtime model: Server-Sent Events from Node.js over the PostgreSQL outbox. The stream must never be buffered.
+
+upstream mas_v4_api {
+    server 127.0.0.1:3310;   # = MAS_SERVER_HOST:MAS_SERVER_PORT of the backend (loopback only)
+    keepalive 32;
+}
+
+server {
+    # listen / server_name / ssl_certificate: provisioned in SL9 only (F33 installation stage).
+
+    client_max_body_size 4m;   # outer proxy bound; SL6 Node body limit 700,000 bytes (image <= 500 KiB enforced by the server)
+    server_tokens off;
+
+    # 1) Authorized media guard (per-request authorization in Node.js; GET/POST/DELETE)
+    location = /functions/exam-media-guard {
+        proxy_pass http://mas_v4_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_cache off;
+        proxy_read_timeout 30s;
+    }
+
+    # 2) INTERNAL ONLY: reachable exclusively through X-Accel-Redirect issued by the guard above.
+    #    alias = MAS_MEDIA_ROOT + "/objects/exam-media/" (staging/, journal/, quarantine/, retired/ are never served)
+    location /_mas_internal_media/exam-media/ {
+        internal;
+        alias /var/lib/mas-v4-media/objects/exam-media/;
+        disable_symlinks on;
+        autoindex off;
+        types {
+            image/png  png;
+            image/jpeg jpg jpeg;
+            image/webp webp;
+        }
+        default_type application/octet-stream;
+        etag off;
+        if_modified_since off;
+        add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+        add_header Vary "Authorization" always;
+    }
+
+    # 3) Server-Sent Events: no buffering, no compression, long-lived upstream connection
+    location = /api/realtime/stream {
+        proxy_pass http://mas_v4_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_buffering off;
+        proxy_cache off;
+        gzip off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+
+    # 4) Remaining API surface
+    location /api/ {
+        proxy_pass http://mas_v4_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 60s;
+    }
+}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
+import { AdminExamDevicesDialog } from '@/components/admin/AdminExamDevicesDialog';
 import { confirmedStaffHandler, scopedFormHandler } from '@/lib/acx/acxClient';
 import { Eye, FileSpreadsheet, KeyRound, Pencil, Plus, Power, UserCheck, Users } from 'lucide-react';
 import { AdminMasterImportDialog } from '@/components/admin/AdminMasterImportDialog';
@@ -113,6 +114,7 @@ export const AdminStudentsPanel: React.FC<AdminStudentsPanelProps> = ({
 
   // Participation summary modal
   const [historyTarget, setHistoryTarget] = useState<AdminStudentRecord | null>(null);
+  const [deviceTarget, setDeviceTarget] = useState<AdminStudentRecord | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historySummary, setHistorySummary] = useState<{
     officialCount: number;
@@ -831,6 +833,9 @@ export const AdminStudentsPanel: React.FC<AdminStudentsPanelProps> = ({
         onConfirm={() => handleConfirmStatusToggle()}
       />
 
+      {deviceTarget?.auth_user_id && <AdminExamDevicesDialog key={deviceTarget.auth_user_id} accessToken={accessToken}
+        targetUserId={deviceTarget.auth_user_id} targetName={deviceTarget.nama} onClose={() => setDeviceTarget(null)} />}
+
       {/* Participation Summary Dialog */}
       <NativeDialog
         open={Boolean(historyTarget)}
@@ -839,6 +844,10 @@ export const AdminStudentsPanel: React.FC<AdminStudentsPanelProps> = ({
         description={`ID ${historyTarget?.id_siswa ?? ''} · Kelas ${historyTarget?.kelas ?? ''}`}
       >
         <div className="space-y-3 text-sm">
+          {historyTarget?.auth_user_id && <Button type="button" variant="outline" onClick={() => {
+            setDeviceTarget(historyTarget);
+            setHistoryTarget(null);
+          }}>Sesi &amp; Perangkat</Button>}
           {historyLoading ? (
             <p className="text-xs text-[var(--fg-muted)]">Memuat ringkasan partisipasi...</p>
           ) : historySummary ? (

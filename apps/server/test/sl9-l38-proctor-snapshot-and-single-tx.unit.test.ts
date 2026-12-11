@@ -37,7 +37,7 @@ function makeTestConfig(): ServerConfig {
     host: '127.0.0.1',
     port: 3310,
     trustProxy: false,
-    corsAllowedOrigins: ['https://assessment.example.invalid'],
+    corsAllowedOrigins: ['https://asesmen.sman1mlati.sch.id'],
     database: {
       host: '127.0.0.1',
       port: 55432,

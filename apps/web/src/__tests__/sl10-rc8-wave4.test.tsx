@@ -275,7 +275,23 @@ describe('SL10 RC8 Wave 4 — Canonical Option Order, Stimulus Groups & Keyboard
         }
         if (url.endsWith('/rpc/rpc_save_answer_batch')) {
           saveCalls.push(body);
-          return json(200, { saved: true, server_now: serverNow, answer_reset_at: null });
+          const items = (body.p_answers as Array<{ id_soal: string; revision: number }>) ?? [];
+          return json(200, {
+            saved: true,
+            upserted_count: items.length,
+            idempotent_replays: 0,
+            stale_rejected: 0,
+            item_acks: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision, status: 'ACCEPTED', server_revision: x.revision })),
+            accepted_items: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision })),
+            replayed_items: [],
+            stale_items: [],
+            op_id: String(body.p_operation_id ?? 'op-w4'),
+            replayed_op: false,
+            writer_lease_epoch: typeof body.p_writer_lease_epoch === 'number' ? body.p_writer_lease_epoch : 0,
+            reset_count: typeof body.p_expected_reset_count === 'number' ? body.p_expected_reset_count : 0,
+            answer_reset_at: (body.p_expected_answer_reset_at as string | null | undefined) ?? null,
+            server_now: serverNow,
+          });
         }
         if (url.endsWith('/rpc/rpc_fetch_realtime_events')) {
           return json(200, { events: [], last_id: 0, server_now: serverNow });

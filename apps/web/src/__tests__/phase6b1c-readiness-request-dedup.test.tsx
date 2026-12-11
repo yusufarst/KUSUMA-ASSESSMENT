@@ -6,6 +6,7 @@ import { AdminRoomsAndSessionsPanel } from '@/components/admin/AdminRoomsAndSess
 import {
   callAuthoritativeReadinessRpc,
   clearInFlightAdminReadinessRequests,
+  fetchAdminDashboardReadiness,
   fetchAdminReadinessSummary,
   fetchAdminRoomSessionReadiness,
 } from '@/lib/adminApi';
@@ -147,6 +148,34 @@ describe('Phase 6B.1C — readiness request deduplication and keystroke/session 
     vi.unstubAllGlobals();
   });
 
+  it('loads the dashboard from four authorized reads and preserves complete legacy fallback', async () => {
+    const report = makeReport();
+    let authoritative = true;
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      requests.push(url.pathname + url.search);
+      if (url.pathname.endsWith('/rpc_admin_exam_readiness_summary')) {
+        return new Response(JSON.stringify({ ...report, available: authoritative }), { status: 200 });
+      }
+      return new Response(JSON.stringify([{ kapasitas: 36 }]), { status: 200, headers: { 'Content-Range': '0-0/12' } });
+    }));
+
+    const result = await fetchAdminDashboardReadiness('jwt-dashboard');
+    expect(requests).toHaveLength(4);
+    expect(result.activeQuestionsCount).toBe(12);
+    expect(result.authoritative?.period?.period_id).toBe(report.period?.period_id);
+    expect(requests.every((url) => !url.includes('limit=500'))).toBe(true);
+
+    authoritative = false;
+    requests.length = 0;
+    const fallback = await fetchAdminDashboardReadiness('jwt-dashboard');
+    expect(fallback.authoritative).toBeNull();
+    expect(fallback).toHaveProperty('totalStudentsCount', 12);
+    expect(requests.filter((url) => url.includes('/rpc_admin_exam_readiness'))).toHaveLength(1);
+    expect(requests.filter((url) => url.includes('/questions?'))).toHaveLength(1);
+  });
+
   it('deduplicates concurrent rpc_admin_exam_readiness calls in-flight without stale caching', async () => {
     let rpcCalls = 0;
     const report = makeReport();
@@ -188,6 +217,9 @@ describe('Phase 6B.1C — readiness request deduplication and keystroke/session 
         if (url.includes('rpc_admin_exam_readiness')) {
           readinessCalls += 1;
           return new Response(JSON.stringify(report), { status: 200 });
+        }
+        if (url.includes('rpc_admin_list_exam_session_summaries')) {
+          return new Response(JSON.stringify({ error: 'FORBIDDEN_RPC' }), { status: 403 });
         }
         if (url.includes('physical_rooms?')) {
           return new Response(

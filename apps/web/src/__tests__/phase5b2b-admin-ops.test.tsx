@@ -426,7 +426,7 @@ describe('MAS V4 Phase 5B2B — Admin Operations, Master Import, Print A4 & 6-Sh
       expect(screen.getByText(/izinkan penghapusan hasil SELESAI/i)).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: /Konfirmasi Reset Peserta/i }));
-    expect(rpcCalls.length).toBe(0);
+    expect(rpcCalls.filter((call) => call.fn === 'rpc_reset_participant_attempt')).toHaveLength(0);
     await waitFor(() => {
       expect(screen.getByText(/memerlukan konfirmasi eksplisit Administrator/i)).toBeInTheDocument();
     });

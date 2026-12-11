@@ -26,6 +26,7 @@ import {
   rememberMediaObjectUrl,
   storeCachedMediaBlob,
 } from '@/lib/examMedia';
+import { validateSaveAnswerBatchEnvelope } from '@/lib/answerAckContract';
 import {
   acknowledgeBatchSaved,
   chunkAnswerBatch,
@@ -85,15 +86,42 @@ describe('SL10-RC8 Wave 2: Storage F03/F06/F07, Media Purge, Incident FSM, Tab L
     });
     expect(r2.revision).toBe(2);
 
+    const envW1 = validateSaveAnswerBatchEnvelope(
+      {
+        saved: true,
+        upserted_count: 1,
+        idempotent_replays: 0,
+        stale_rejected: 0,
+        item_acks: [{ id_soal: 'Q1', revision: 1, status: 'ACCEPTED', server_revision: 1 }],
+        accepted_items: [{ id_soal: 'Q1', revision: 1 }],
+        replayed_items: [],
+        stale_items: [],
+        op_id: 'op-w1',
+        replayed_op: false,
+        writer_lease_epoch: 0,
+        reset_count: 0,
+        answer_reset_at: null,
+        server_now: '2026-12-07T01:00:00.000Z',
+      },
+      {
+        attemptId,
+        mode: 'OFFICIAL',
+        sentItems: [{ id_soal: 'Q1', revision: 1 }],
+        expectedOperationId: 'op-w1',
+        expectedResetCount: 0,
+        expectedAnswerResetAt: null,
+        expectedWriterLeaseEpoch: 0,
+      }
+    );
     const afterAck1 = await acknowledgeBatchSaved(
       attemptId,
       [{ idSoal: 'Q1', sentRevision: 1 }],
       {
         expectedResetCount: 0,
-        serverResetCount: 0,
         expectedAnswerResetAt: null,
-        serverAnswerResetAt: null,
-        itemAcks: [{ id_soal: 'Q1', revision: 1, status: 'ACCEPTED', server_revision: 1 }],
+        expectedWriterLeaseEpoch: 0,
+        expectedOperationId: 'op-w1',
+        validatedEnvelope: envW1,
       }
     );
     expect(afterAck1.Q1?.serverConfirmedRevision).toBe(1);
@@ -101,14 +129,39 @@ describe('SL10-RC8 Wave 2: Storage F03/F06/F07, Media Purge, Incident FSM, Tab L
     expect(afterAck1.Q1?.syncState).toBe('LOCAL_SAVED');
 
     // Mismatched reset_count must reject ACK cleanly
+    const envMismatchReset = validateSaveAnswerBatchEnvelope(
+      {
+        saved: true,
+        upserted_count: 1,
+        idempotent_replays: 0,
+        stale_rejected: 0,
+        item_acks: [{ id_soal: 'Q1', revision: 2, status: 'ACCEPTED', server_revision: 2 }],
+        op_id: 'op-w2',
+        replayed_op: false,
+        writer_lease_epoch: 0,
+        reset_count: 1,
+        answer_reset_at: null,
+        server_now: '2026-12-07T01:01:00.000Z',
+      },
+      {
+        attemptId,
+        mode: 'OFFICIAL',
+        sentItems: [{ id_soal: 'Q1', revision: 2 }],
+        expectedOperationId: 'op-w2',
+        expectedResetCount: 0,
+        expectedAnswerResetAt: null,
+        expectedWriterLeaseEpoch: 0,
+      }
+    );
     const rejectedAck = await acknowledgeBatchSaved(
       attemptId,
       [{ idSoal: 'Q1', sentRevision: 2 }],
       {
         expectedResetCount: 0,
-        serverResetCount: 1,
         expectedAnswerResetAt: null,
-        serverAnswerResetAt: null,
+        expectedWriterLeaseEpoch: 0,
+        expectedOperationId: 'op-w2',
+        validatedEnvelope: envMismatchReset,
       }
     );
     expect(rejectedAck.Q1?.serverConfirmedRevision).toBe(1);
@@ -462,12 +515,12 @@ describe('SL10-RC8 Wave 2: Storage F03/F06/F07, Media Purge, Incident FSM, Tab L
     expect(html).toContain('<meta name="google" content="notranslate"');
 
     const viteCfg = fs.readFileSync(path.join(WEB_ROOT, 'vite.config.ts'), 'utf8');
-    expect(viteCfg).toContain('mlatigrade-rc8:');
-    expect(viteCfg).toContain('rc8-${versionHash}');
+    expect(viteCfg).toContain('mlatigrade-rc11:');
+    expect(viteCfg).toContain('rc11-${versionHash}');
     expect(viteCfg).toContain('collectFilesSorted');
 
     const headers = fs.readFileSync(path.join(WEB_ROOT, 'public/_headers'), 'utf8');
-    expect(headers).not.toContain('legacy-gateway.example.invalid');
+    expect(headers).not.toContain('fudiyc57.ap-southeast.insforge.app');
 
     // Wait briefly so any fireEvent async cleanup settles
     await act(async () => {

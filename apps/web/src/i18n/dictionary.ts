@@ -163,7 +163,7 @@ export const DICTIONARY: Record<LocaleCode, AppDictionary> = {
       prepBack: 'Kembali ke Beranda Siswa',
       reentryCardTitle: 'Lanjutkan Ujian Tertunda (Minta Kode Masuk Lagi)',
       reentryCardDesc:
-        'Jawaban Anda yang sudah dipilih tetap aman. Jika berpindah perangkat atau browser tertutup, minta Kode Masuk Lagi 6 angka dari Pengawas tanpa memotong jatah blokir.',
+        'Jawaban yang sudah tersimpan tetap tercatat. Gunakan Kode Masuk Lagi dari Pengawas saat membuka kembali ujian di perangkat yang sama. Untuk pindah perangkat saat ujian, hubungi Admin Sekolah.',
       reentryInputLabel: 'Kode Masuk Lagi 6 Angka dari Pengawas',
       examBreadcrumb: 'Ruang Pengerjaan Ujian',
       examExitToPrep: 'Keluar ke Persiapan',

@@ -23,8 +23,23 @@ export interface AccessibleTabsProps<T extends string = string> {
  * Single-row scrollable horizontal tabs (`tabs` guide):
  * - No wrapping (`flex-nowrap overflow-x-auto`) to prevent staggered stacked rows
  * - Explicit selected underline indicator alongside tint (never color-only WCAG 1.4.1)
- * - Automatic Left/Right/Home/End keyboard navigation + `scrollIntoView({ container: 'nearest' })`
+ * - Automatic Left/Right/Home/End keyboard navigation + horizontal-only tablist scrolling
+ *   (NEVER calls vertical `scrollIntoView` on parent rerenders or inline `options` arrays).
  */
+function scrollTabHorizontallyIntoContainer(container: HTMLDivElement | null, tabEl: HTMLButtonElement | null): void {
+  if (!container || !tabEl) return;
+  if (container.scrollWidth <= container.clientWidth) return;
+  const tabLeft = tabEl.offsetLeft;
+  const tabRight = tabLeft + tabEl.offsetWidth;
+  const viewLeft = container.scrollLeft;
+  const viewRight = viewLeft + container.clientWidth;
+  if (tabLeft < viewLeft) {
+    container.scrollLeft = Math.max(0, tabLeft - 8);
+  } else if (tabRight > viewRight) {
+    container.scrollLeft = tabRight - container.clientWidth + 8;
+  }
+}
+
 export function AccessibleTabs<T extends string = string>({
   options,
   activeTab,
@@ -36,19 +51,20 @@ export function AccessibleTabs<T extends string = string>({
   panelId,
 }: AccessibleTabsProps<T>): React.ReactElement {
   const baseId = useId();
+  const tablistRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const prevActiveTabRef = useRef<T>(activeTab);
 
   useEffect(() => {
+    if (prevActiveTabRef.current === activeTab) return;
+    prevActiveTabRef.current = activeTab;
     const activeIndex = options.findIndex((o) => o.id === activeTab);
     const activeEl = activeIndex >= 0 ? tabRefs.current[activeIndex] : null;
-    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-      try {
-        activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      } catch {
-        // ignore jsdom
-      }
-    }
-  }, [activeTab, options]);
+    scrollTabHorizontallyIntoContainer(tablistRef.current, activeEl);
+    // Intentionally depends ONLY on activeTab so parent rerenders with inline `options` literals
+    // never cause unintended viewport scroll jumps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   const focusTab = (index: number) => {
     const bounded = (index + options.length) % options.length;
@@ -56,18 +72,13 @@ export function AccessibleTabs<T extends string = string>({
     if (!option) return;
     onTabChange(option.id);
     const targetEl = tabRefs.current[bounded];
-    targetEl?.focus();
-    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-      try {
-        targetEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      } catch {
-        // ignore jsdom
-      }
-    }
+    targetEl?.focus({ preventScroll: true });
+    scrollTabHorizontallyIntoContainer(tablistRef.current, targetEl);
   };
 
   return (
     <div
+      ref={tablistRef}
       role="tablist"
       aria-label={ariaLabel}
       className={cn(

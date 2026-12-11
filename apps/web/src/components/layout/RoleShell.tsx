@@ -127,6 +127,17 @@ function buildRoleNavigationNodes(role: string | undefined): SidebarNode[] {
       },
       {
         type: 'group',
+        id: 'admin-ujian',
+        label: 'Manajemen Ujian',
+        icon: CalendarClock,
+        defaultTo: '/admin/ujian',
+        children: [
+          { type: 'link', id: 'admin-ujian-list', to: '/admin/ujian', label: 'Daftar Ujian', icon: ClipboardCheck },
+          { type: 'link', id: 'admin-ujian-create', to: '/admin/ujian/buat', label: 'Buat Ujian', icon: CalendarClock },
+        ],
+      },
+      {
+        type: 'group',
         id: 'admin-pengguna',
         label: 'Data Pengguna',
         icon: Users,
@@ -314,6 +325,7 @@ function buildRoleNavigationNodes(role: string | undefined): SidebarNode[] {
         icon: LayoutDashboard,
         matchPrefixes: ['/guru/beranda', '/guru'],
       },
+      { type: 'link', id: 'guru-ujian', to: '/guru/ujian', label: 'Ujian Saya', icon: CalendarClock },
       {
         type: 'link',
         id: 'guru-paket',
@@ -848,7 +860,7 @@ const RoleShellLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     />
                   </div>
                   <div className="min-w-0">
-                    <p className="break-words text-[11px] font-bold leading-tight text-[var(--fg-primary)]">
+                    <p className="whitespace-nowrap text-xs font-bold leading-tight text-[var(--fg-primary)]">
                       {t.appName}
                     </p>
                     <p className="truncate text-[11px] text-[var(--fg-muted)]">

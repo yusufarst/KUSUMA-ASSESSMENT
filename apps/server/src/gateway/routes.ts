@@ -98,6 +98,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function recordsSelectSql(tableName: string, columns: readonly string[]): string {
+  return columns.map((column) => {
+    const identifier = quoteIdent(column);
+    // Preserve the exact revision used by the examination update RPCs.
+    return column === 'updated_at' && (tableName === 'exam_periods' || tableName === 'exam_sessions')
+      ? `to_jsonb(${identifier}) AS ${identifier}`
+      : identifier;
+  }).join(', ');
+}
+
 function appendSchoolSettingsPredicate(whereSql: string, tableName: string): string {
   if (tableName !== 'school_settings') {
     return whereSql;
@@ -316,7 +326,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
         if (spec.rpcName === 'rpc_record_exam_integrity_event') {
           assertNoInvasiveSurveillancePayload(parsedFast.data.p_signals ?? {});
         }
-        const sql = buildRpcSql(spec);
+        const sql = buildRpcSql(spec, parsedFast.data);
         const values = buildRpcParamValues(spec, parsedFast.data);
         const claimCtx = spec.isMutation
           ? { ...claimOnly.claimContext, lockForMutation: true }
@@ -338,6 +348,8 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
               ? parsedFast.data.p_ruang_id.trim()
               : null;
           const paramsHash = buildCanonicalParamsHash(parsedFast.data);
+          const periodParam = spec.rpcName === 'rpc_get_admin_monitoring_snapshot' &&
+            typeof parsedFast.data.p_period_id === 'string' ? parsedFast.data.p_period_id : null;
           const cacheTags =
             spec.rpcName === 'rpc_get_proctor_room_snapshot' && sesiParam !== 'ALL' && ruangParam
               ? [`session:${sesiParam}`, `room:${sesiParam}:${ruangParam}`, 'admin:all']
@@ -360,6 +372,14 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
                 pool,
                 claimCtx,
                 async (tx) => {
+                  if (periodParam !== null) {
+                    const period = await tx.query(
+                      'SELECT period_id FROM public.exam_periods WHERE period_id = $1',
+                      [periodParam]
+                    );
+                    if (period.rows.length === 0) return null;
+                    return { authorized: true, scope_key: `ADMIN:SELECTED:${periodParam}` };
+                  }
                   const res = await tx.query<{ result: unknown }>(
                     `SELECT public.rpc_verify_monitoring_scope($1::text, $2::text) AS result;`,
                     [
@@ -551,7 +571,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
         }
         const acxPolicy = spec.resolveAcxPolicy(parsedParams);
         const isStaff = STAFF_ROLE_SET.has(authCtx.session.role);
-        const sql = buildRpcSql(spec);
+        const sql = buildRpcSql(spec, parsedParams);
         const values = buildRpcParamValues(spec, parsedParams);
 
         if (spec.isMutation && isStaff) {
@@ -768,7 +788,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
             if (parsedFast) {
               const effectiveWhereSql = appendSchoolSettingsPredicate(parsedFast.whereSql, specFast.tableName);
               const tblIdent = quoteIdent(specFast.tableName);
-              const selectSql = parsedFast.selectColumns.map(quoteIdent).join(', ');
+              const selectSql = recordsSelectSql(specFast.tableName, parsedFast.selectColumns);
               const limitParamIdx = parsedFast.whereParams.length + 1;
               const offsetParamIdx = parsedFast.whereParams.length + 2;
 
@@ -870,7 +890,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayRoutesD
 
       // ---------- GET ----------
       if (method === 'GET') {
-        const selectSql = parsed.selectColumns.map(quoteIdent).join(', ');
+        const selectSql = recordsSelectSql(spec.tableName, parsed.selectColumns);
         const limitParamIdx = parsed.whereParams.length + 1;
         const offsetParamIdx = parsed.whereParams.length + 2;
 

@@ -6,6 +6,7 @@ import { OptionCard } from '@/components/exam/OptionCard';
 import { SpecialContentRenderer } from '@/components/exam/SpecialContentRenderer';
 import { AuthProvider } from '@/features/auth/AuthContext';
 import { I18nProvider } from '@/i18n/I18nContext';
+import { validateSaveAnswerBatchEnvelope } from '@/lib/answerAckContract';
 import { computeNextPollDelayMs, evaluateOutboxBatch, makeAttemptControlChannelName } from '@/lib/examOutbox';
 import {
   acknowledgeBatchSaved,
@@ -258,12 +259,42 @@ describe('MAS V4 Phase 4B — Exam Reliability, Outbox Polling, Recovery & Lazy 
       answerResetAt: '2026-11-20T05:00:00Z',
       resetCount: 0,
     });
+    const envMismatch = validateSaveAnswerBatchEnvelope(
+      {
+        saved: true,
+        upserted_count: 1,
+        idempotent_replays: 0,
+        stale_rejected: 0,
+        item_acks: [{ id_soal: 'SOAL-1', revision: 1, status: 'ACCEPTED', server_revision: 1 }],
+        accepted_items: [{ id_soal: 'SOAL-1', revision: 1 }],
+        replayed_items: [],
+        stale_items: [],
+        op_id: 'op-mismatch',
+        replayed_op: false,
+        writer_lease_epoch: 0,
+        reset_count: 0,
+        answer_reset_at: '2026-11-20T05:01:00Z',
+        server_now: '2026-11-20T05:01:00.000Z',
+      },
+      {
+        attemptId,
+        mode: 'OFFICIAL',
+        sentItems: [{ id_soal: 'SOAL-1', revision: 1 }],
+        expectedOperationId: 'op-mismatch',
+        expectedResetCount: 0,
+        expectedAnswerResetAt: '2026-11-20T05:00:00Z',
+        expectedWriterLeaseEpoch: 0,
+      }
+    );
     const afterMismatch = await acknowledgeBatchSaved(
       attemptId,
       [{ idSoal: 'SOAL-1', sentRevision: 1 }],
       {
         expectedAnswerResetAt: '2026-11-20T05:00:00Z',
-        serverAnswerResetAt: '2026-11-20T05:01:00Z',
+        expectedResetCount: 0,
+        expectedWriterLeaseEpoch: 0,
+        expectedOperationId: 'op-mismatch',
+        validatedEnvelope: envMismatch,
       }
     );
     expect(afterMismatch['SOAL-1'].serverConfirmedRevision).toBe(0);
@@ -305,8 +336,9 @@ describe('MAS V4 Phase 4B — Exam Reliability, Outbox Polling, Recovery & Lazy 
 
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
         if (url.endsWith('/rpc/rpc_get_my_auth_context')) {
           return new Response(
             JSON.stringify({
@@ -397,8 +429,24 @@ describe('MAS V4 Phase 4B — Exam Reliability, Outbox Polling, Recovery & Lazy 
           if (triggerAuth401) {
             return new Response(JSON.stringify({ message: 'JWT expired' }), { status: 401 });
           }
+          const items = (body.p_answers as Array<{ id_soal: string; revision: number }>) ?? [];
           return new Response(
-            JSON.stringify({ saved: true, server_now: serverNow, answer_reset_at: null }),
+            JSON.stringify({
+              saved: true,
+              upserted_count: items.length,
+              idempotent_replays: 0,
+              stale_rejected: 0,
+              item_acks: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision, status: 'ACCEPTED', server_revision: x.revision })),
+              accepted_items: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision })),
+              replayed_items: [],
+              stale_items: [],
+              op_id: String(body.p_operation_id ?? 'op-4b'),
+              replayed_op: false,
+              writer_lease_epoch: typeof body.p_writer_lease_epoch === 'number' ? body.p_writer_lease_epoch : 0,
+              reset_count: typeof body.p_expected_reset_count === 'number' ? body.p_expected_reset_count : 0,
+              answer_reset_at: (body.p_expected_answer_reset_at as string | null | undefined) ?? null,
+              server_now: serverNow,
+            }),
             { status: 200 }
           );
         }

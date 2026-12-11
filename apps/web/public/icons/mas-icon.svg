@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Logo Mlati Asesmen Sistem MAS V4">
+  <rect width="512" height="512" rx="112" fill="#344D67" />
+  <path
+    d="M256 96L388 154V256C388 338 331.6 406.8 256 428C180.4 406.8 124 338 124 256V154L256 96Z"
+    fill="#ffffff"
+  />
+  <path
+    d="M256 128L358 173V256C358 320.5 314.8 375.5 256 394.5C197.2 375.5 154 320.5 154 256V173L256 128Z"
+    fill="#344D67"
+  />
+  <path
+    d="M210 258L242 290L310 218"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="26"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

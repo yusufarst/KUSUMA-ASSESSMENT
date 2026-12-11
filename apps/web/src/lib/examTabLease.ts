@@ -192,8 +192,21 @@ export function createExamTabLeaseManager(
     }
   };
 
+  const onPageHide = () => {
+    if (disposed || state !== 'OWNER') return;
+    clearStoredHeartbeatIfOwner();
+    postChannel({ type: 'LEASE_RELEASED', attemptId, tabId, timestampMs: Date.now() });
+  };
+
+  const onPageShow = (e: PageTransitionEvent) => {
+    if (disposed || !e.persisted || state !== 'OWNER') return;
+    void acquireInternal(false);
+  };
+
   if (typeof window !== 'undefined') {
     window.addEventListener('storage', onStorageEvent);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         channel = new BroadcastChannel(LEASE_CHANNEL_NAME);
@@ -327,6 +340,8 @@ export function createExamTabLeaseManager(
       }
       if (typeof window !== 'undefined') {
         window.removeEventListener('storage', onStorageEvent);
+        window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('pageshow', onPageShow);
       }
       listeners.clear();
     },

@@ -347,7 +347,35 @@ export interface ActiveAnnouncementsResponse {
   cached?: boolean;
 }
 
-export async function fetchActiveAnnouncements(
+let activeAnnouncementCache: { token: string; until: number; value: ActiveAnnouncementsResponse } | undefined;
+const inFlightAnnouncements = new Map<string, Promise<ActiveAnnouncementsResponse>>();
+
+export function clearActiveAnnouncementsCache(): void {
+  activeAnnouncementCache = undefined;
+  inFlightAnnouncements.clear();
+}
+
+export function fetchActiveAnnouncements(accessToken: string): Promise<ActiveAnnouncementsResponse> {
+  const now = Date.now();
+  if (activeAnnouncementCache?.token === accessToken && activeAnnouncementCache.until > now) {
+    return Promise.resolve(activeAnnouncementCache.value);
+  }
+  const pending = inFlightAnnouncements.get(accessToken);
+  if (pending) return pending;
+  const request = loadActiveAnnouncements(accessToken).then((value) => {
+    if (inFlightAnnouncements.get(accessToken) === request) {
+      const expiries = value.items.flatMap((item) => item.expires_at ? [Date.parse(item.expires_at)] : []).filter(Number.isFinite);
+      activeAnnouncementCache = { token: accessToken, until: Math.min(Date.now() + 15_000, ...expiries), value };
+    }
+    return value;
+  }).finally(() => {
+    if (inFlightAnnouncements.get(accessToken) === request) inFlightAnnouncements.delete(accessToken);
+  });
+  inFlightAnnouncements.set(accessToken, request);
+  return request;
+}
+
+async function loadActiveAnnouncements(
   accessToken: string
 ): Promise<ActiveAnnouncementsResponse> {
   const res = await fetch(`${INSFORGE_PUBLIC_CONFIG.baseUrl}/api/announcements/active`, {
@@ -436,6 +464,7 @@ export async function upsertAdminAnnouncementRpc(
       isAuthExpired: false,
     });
   }
+  clearActiveAnnouncementsCache();
   return res.announcement;
 }
 
@@ -443,7 +472,7 @@ export async function setAdminAnnouncementStatusRpc(
   accessToken: string,
   payload: { id: string; status: AnnouncementStatus; expectedUpdatedAt?: string | null }
 ): Promise<{ id: string; status: AnnouncementStatus; updated_at: string }> {
-  return callInsforgeRpc<{ id: string; status: AnnouncementStatus; updated_at: string }>(
+  const result = await callInsforgeRpc<{ id: string; status: AnnouncementStatus; updated_at: string }>(
     'rpc_admin_set_announcement_status',
     accessToken,
     {
@@ -452,6 +481,8 @@ export async function setAdminAnnouncementStatusRpc(
       p_expected_updated_at: payload.expectedUpdatedAt ?? null,
     }
   );
+  clearActiveAnnouncementsCache();
+  return result;
 }
 
 export interface FilteredActiveSessionRecord {
@@ -566,6 +597,7 @@ export async function listAdminAuditLogsRpc(
     cursorAt?: string | null;
     cursorId?: string | null;
     limit?: number;
+    auditView?: 'operational' | 'diagnostic' | 'all';
   } = {}
 ): Promise<UnifiedAuditLogsResponse> {
   const res = await callInsforgeRpc<UnifiedAuditLogsResponse>('rpc_admin_list_audit_logs', accessToken, {
@@ -579,6 +611,7 @@ export async function listAdminAuditLogsRpc(
     p_cursor_at: params.cursorAt || null,
     p_cursor_id: params.cursorId || null,
     p_limit: params.limit ?? 100,
+    ...(params.auditView ? { p_audit_view: params.auditView } : {}),
   });
   return {
     items: Array.isArray(res?.items) ? res.items : [],

@@ -25,22 +25,25 @@ export const AdminMaterialsPage: React.FC<AdminMaterialsPageProps> = ({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const paramPaket = searchParams.get('paket') || '';
+  const selectedPeriod = searchParams.get('ujian');
 
   const [packages, setPackages] = useState<AdminQuestionPackageRecord[]>([]);
+  const [loadedScope, setLoadedScope] = useState<string | null>();
   const [loadingPkgs, setLoadingPkgs] = useState(viewMode === 'questions');
 
   const loadPackageCatalog = useCallback(async () => {
     if (!session?.accessToken || viewMode !== 'questions') return;
     setLoadingPkgs(true);
     try {
-      const list = await listAdminPackages(session.accessToken, {});
+      const list = await listAdminPackages(session.accessToken, { periodId: selectedPeriod ?? undefined });
       setPackages(list);
     } catch {
       setPackages([]);
     } finally {
+      setLoadedScope(selectedPeriod);
       setLoadingPkgs(false);
     }
-  }, [session?.accessToken, viewMode]);
+  }, [selectedPeriod, session?.accessToken, viewMode]);
 
   useEffect(() => {
     void loadPackageCatalog();
@@ -49,6 +52,8 @@ export const AdminMaterialsPage: React.FC<AdminMaterialsPageProps> = ({
   const activePaketId =
     paramPaket ||
     (packages.length > 0 ? packages[0]!.paket_id : '');
+  const checkingScope = selectedPeriod !== null && (loadingPkgs || loadedScope !== selectedPeriod);
+  const outsideScope = selectedPeriod !== null && paramPaket && !packages.some((pkg) => pkg.paket_id === paramPaket);
 
   useEffect(() => {
     document.title = `${viewMode === 'questions' ? 'Bank Soal' : 'Paket Soal'} | ${t.appName}`;
@@ -76,10 +81,10 @@ export const AdminMaterialsPage: React.FC<AdminMaterialsPageProps> = ({
           }
           secondaryActions={
             viewMode === 'questions' ? (
-              <Link to="/admin/paket-soal">
+              <Link to={selectedPeriod === null ? '/admin/paket-soal' : '/admin/ujian/' + encodeURIComponent(selectedPeriod) + '#persiapan-packages'}>
                 <Button type="button" variant="outline" size="sm">
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Semua Paket Soal</span>
+                  <span>{selectedPeriod === null ? 'Semua Paket Soal' : 'Kembali ke Paket Ujian'}</span>
                 </Button>
               </Link>
             ) : (
@@ -100,7 +105,11 @@ export const AdminMaterialsPage: React.FC<AdminMaterialsPageProps> = ({
               navigate(`/admin/bank-soal?paket=${encodeURIComponent(paketId)}`)
             }
           />
-        ) : loadingPkgs && packages.length === 0 ? (
+        ) : checkingScope ? (
+          <p role="status">Memeriksa paket ujian…</p>
+        ) : outsideScope ? (
+          <p role="alert">Paket yang diminta tidak tersedia pada ujian ini.</p>
+        ) : loadingPkgs && packages.length === 0 && !paramPaket ? (
           <Card className="p-5 text-sm text-[var(--fg-secondary)]">
             Memuat daftar paket soal...
           </Card>
@@ -109,16 +118,16 @@ export const AdminMaterialsPage: React.FC<AdminMaterialsPageProps> = ({
             title="Belum ada paket soal tersedia"
             explanation="Buat paket soal terlebih dahulu di halaman Paket Soal sebelum mengisi butir soal."
             actionLabel="Buka Paket Soal"
-            onAction={() => navigate('/admin/paket-soal')}
+              onAction={() => navigate(selectedPeriod === null ? '/admin/paket-soal' : '/admin/ujian/' + encodeURIComponent(selectedPeriod) + '#persiapan-packages')}
           />
         ) : (
           <div className="space-y-4">
-            <HierarchicalPackageSelector
+            {loadingPkgs && packages.length === 0 ? <p role="status">Memuat daftar paket soal...</p> : <HierarchicalPackageSelector
               packages={packages}
               activePaketId={activePaketId}
               packageLabel="Paket Soal Aktif"
-              onSelectPaket={(next) => setSearchParams({ paket: next }, { replace: true })}
-            />
+              onSelectPaket={(next) => setSearchParams(selectedPeriod === null ? { paket: next } : { paket: next, ujian: selectedPeriod }, { replace: true })}
+            />}
 
             {activePaketId && (
               <AdminQuestionBankPanel

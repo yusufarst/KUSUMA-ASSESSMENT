@@ -130,6 +130,27 @@ export function mapPgErrorToGatewayReply(
   const prefixMatch = pgMsg.trim().match(/^([A-Z][A-Z0-9_]{2,60})\s*:/);
   const pgPrefixCode = prefixMatch ? prefixMatch[1] : undefined;
 
+  if (pgCode === '55000') {
+    const state = pgPrefixCode ?? pgMsg;
+    const messages = new Map([
+      ['EXAM_PERIOD_NOT_READY', 'Lengkapi persiapan dan periksa kembali kesiapan ujian sebelum menerbitkan.'],
+      ['EXAM_PERIOD_SESSIONS_UNFINISHED', 'Selesaikan atau nonaktifkan sesi yang tersisa sebelum mengarsipkan ujian.'],
+      ['EXAM_REQUIREMENT_SESSION_CLOSED', 'Pilih sesi yang masih dapat disiapkan dan belum sedang dikerjakan.'],
+      ['EXAM_SESSION_STILL_IN_PROGRESS', 'Tunggu peserta selesai mengerjakan sebelum menutup sesi atau mengubah jam selesai.'],
+    ]);
+    const message = messages.get(state);
+    if (message) return reply.code(409).send({ error: state, code: state, message, requestId });
+  }
+
+  if (pgMsg === 'EXAM_EXECUTION_OWNED_ELSEWHERE' || pgMsg === 'EXAM_EXECUTION_ALREADY_ACTIVE') {
+    return reply.code(409).send({
+      error: pgMsg,
+      code: pgMsg,
+      message: 'Ujian sedang aktif. Jika berpindah perangkat, hubungi Admin Sekolah untuk memindahkan hak pelaksanaan.',
+      requestId,
+    });
+  }
+
   if (pgPrefixCode === 'MINUTES_FINALIZED_LOCKED') {
     return reply.code(409).send({
       error: 'MINUTES_FINALIZED_LOCKED',

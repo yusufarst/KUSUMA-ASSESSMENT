@@ -291,7 +291,7 @@ describe('SL9 guard - production migration runner (production cluster binding)',
 
 describe('SL9 production configuration and startup gate', () => {
   const prodEnv = {
-    NODE_ENV: 'production', MAS_SERVER_HOST: '127.0.0.1', MAS_SERVER_PORT: '3310', MAS_PUBLIC_ORIGIN: 'https://assessment.example.invalid',
+    NODE_ENV: 'production', MAS_SERVER_HOST: '127.0.0.1', MAS_SERVER_PORT: '3310', MAS_PUBLIC_ORIGIN: 'https://asesmen.sman1mlati.sch.id',
     MAS_DB_HOST: '127.0.0.1', MAS_DB_PORT: '5432', MAS_DB_NAME: 'mas_v4_prod', MAS_DB_RUNTIME_USER: 'mas_app_runtime', MAS_DB_RUNTIME_PASSWORD: 'Rt9q-unit-test-only-runtime-value-Zx',
     MAS_JWT_SECRET: 'unit-test-only-jwt-value-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', MAS_COOKIE_SECRET: 'unit-test-only-cookie-value-bbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     MAS_MEDIA_ROOT: '/var/lib/mas-v4-media',

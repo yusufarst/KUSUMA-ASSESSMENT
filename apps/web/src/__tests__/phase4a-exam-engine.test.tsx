@@ -8,6 +8,7 @@ import { I18nProvider } from '@/i18n/I18nContext';
 import { ThemeProvider } from '@/lib/theme';
 import { RepresentativeExamPage } from '@/pages/student/RepresentativeExamPage';
 import { AppProviders, AppRoutes } from '@/App';
+import { validateSaveAnswerBatchEnvelope } from '@/lib/answerAckContract';
 import {
   acknowledgeBatchSaved,
   buildRpcAnswerPayload,
@@ -71,14 +72,80 @@ describe('MAS V4 Phase 4A — Real Student Exam Engine, Persistence & Timer', ()
     expect(r2.isDoubt).toBe(true);
 
     // Delayed ACK arrives for revision 1: must NOT mark revision 2 as SERVER_CONFIRMED
-    const afterStaleAck = await acknowledgeBatchSaved(attemptId, [{ idSoal: 'Q1', sentRevision: 1 }]);
+    const envRev1 = validateSaveAnswerBatchEnvelope(
+      {
+        saved: true,
+        upserted_count: 1,
+        idempotent_replays: 0,
+        stale_rejected: 0,
+        item_acks: [{ id_soal: 'Q1', revision: 1, status: 'ACCEPTED', server_revision: 1 }],
+        accepted_items: [{ id_soal: 'Q1', revision: 1 }],
+        replayed_items: [],
+        stale_items: [],
+        op_id: 'op-rev1',
+        replayed_op: false,
+        writer_lease_epoch: 0,
+        reset_count: 0,
+        answer_reset_at: null,
+        server_now: '2026-11-20T01:01:00.000Z',
+      },
+      {
+        attemptId,
+        mode: 'OFFICIAL',
+        sentItems: [{ id_soal: 'Q1', revision: 1 }],
+        expectedOperationId: 'op-rev1',
+        expectedResetCount: 0,
+        expectedAnswerResetAt: null,
+        expectedWriterLeaseEpoch: 0,
+      }
+    );
+    const afterStaleAck = await acknowledgeBatchSaved(attemptId, [{ idSoal: 'Q1', sentRevision: 1 }], {
+      expectedAnswerResetAt: null,
+      expectedResetCount: 0,
+      expectedWriterLeaseEpoch: 0,
+      expectedOperationId: 'op-rev1',
+      validatedEnvelope: envRev1,
+    });
     expect(afterStaleAck.Q1.answer).toEqual({ type: 'PG', value: 'C' });
     expect(afterStaleAck.Q1.revision).toBe(2);
     expect(afterStaleAck.Q1.serverConfirmedRevision).toBe(1);
     expect(afterStaleAck.Q1.syncState).toBe('LOCAL_SAVED');
 
     // Acknowledge revision 2 -> now transitions honestly to SERVER_CONFIRMED
-    const afterRev2Ack = await acknowledgeBatchSaved(attemptId, [{ idSoal: 'Q1', sentRevision: 2 }]);
+    const envRev2 = validateSaveAnswerBatchEnvelope(
+      {
+        saved: true,
+        upserted_count: 1,
+        idempotent_replays: 0,
+        stale_rejected: 0,
+        item_acks: [{ id_soal: 'Q1', revision: 2, status: 'ACCEPTED', server_revision: 2 }],
+        accepted_items: [{ id_soal: 'Q1', revision: 2 }],
+        replayed_items: [],
+        stale_items: [],
+        op_id: 'op-rev2',
+        replayed_op: false,
+        writer_lease_epoch: 0,
+        reset_count: 0,
+        answer_reset_at: null,
+        server_now: '2026-11-20T01:02:00.000Z',
+      },
+      {
+        attemptId,
+        mode: 'OFFICIAL',
+        sentItems: [{ id_soal: 'Q1', revision: 2 }],
+        expectedOperationId: 'op-rev2',
+        expectedResetCount: 0,
+        expectedAnswerResetAt: null,
+        expectedWriterLeaseEpoch: 0,
+      }
+    );
+    const afterRev2Ack = await acknowledgeBatchSaved(attemptId, [{ idSoal: 'Q1', sentRevision: 2 }], {
+      expectedAnswerResetAt: null,
+      expectedResetCount: 0,
+      expectedWriterLeaseEpoch: 0,
+      expectedOperationId: 'op-rev2',
+      validatedEnvelope: envRev2,
+    });
     expect(afterRev2Ack.Q1.serverConfirmedRevision).toBe(2);
     expect(afterRev2Ack.Q1.syncState).toBe('SERVER_CONFIRMED');
 
@@ -392,12 +459,24 @@ describe('MAS V4 Phase 4A — Real Student Exam Engine, Persistence & Timer', ()
           if (networkOfflineSim) {
             return Promise.reject(new TypeError('Failed to fetch'));
           }
+          const items = (body.p_answers as Array<{ id_soal: string; revision: number }>) ?? [];
           savedPayloads.push({ answers: body.p_answers });
           return new Response(
             JSON.stringify({
               saved: true,
-              upserted_count: (body.p_answers as unknown[]).length,
-              highest_revision: 1,
+              upserted_count: items.length,
+              idempotent_replays: 0,
+              stale_rejected: 0,
+              highest_revision: items.reduce((mx, x) => Math.max(mx, x.revision), 0),
+              item_acks: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision, status: 'ACCEPTED', server_revision: x.revision })),
+              accepted_items: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision })),
+              replayed_items: [],
+              stale_items: [],
+              op_id: String(body.p_operation_id ?? 'op-4a-1'),
+              replayed_op: false,
+              writer_lease_epoch: typeof body.p_writer_lease_epoch === 'number' ? body.p_writer_lease_epoch : 0,
+              reset_count: typeof body.p_expected_reset_count === 'number' ? body.p_expected_reset_count : 0,
+              answer_reset_at: (body.p_expected_answer_reset_at as string | null | undefined) ?? null,
               server_now: serverNow,
             }),
             { status: 200 }
@@ -647,9 +726,27 @@ describe('MAS V4 Phase 4A — Real Student Exam Engine, Persistence & Timer', ()
         }
 
         if (url.endsWith('/rpc/rpc_save_answer_batch')) {
-          return new Response(JSON.stringify({ saved: true, upserted_count: 1, server_now: serverNow }), {
-            status: 200,
-          });
+          const items = (body.p_answers as Array<{ id_soal: string; revision: number }>) ?? [];
+          return new Response(
+            JSON.stringify({
+              saved: true,
+              upserted_count: items.length,
+              idempotent_replays: 0,
+              stale_rejected: 0,
+              highest_revision: items.reduce((mx, x) => Math.max(mx, x.revision), 0),
+              item_acks: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision, status: 'ACCEPTED', server_revision: x.revision })),
+              accepted_items: items.map((x) => ({ id_soal: x.id_soal, revision: x.revision })),
+              replayed_items: [],
+              stale_items: [],
+              op_id: String(body.p_operation_id ?? 'op-4a-2'),
+              replayed_op: false,
+              writer_lease_epoch: typeof body.p_writer_lease_epoch === 'number' ? body.p_writer_lease_epoch : 0,
+              reset_count: typeof body.p_expected_reset_count === 'number' ? body.p_expected_reset_count : 0,
+              answer_reset_at: (body.p_expected_answer_reset_at as string | null | undefined) ?? null,
+              server_now: serverNow,
+            }),
+            { status: 200 }
+          );
         }
 
         if (url.endsWith('/rpc/rpc_report_violation_pending')) {

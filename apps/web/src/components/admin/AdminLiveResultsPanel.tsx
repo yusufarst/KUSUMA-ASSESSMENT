@@ -22,6 +22,7 @@ import type {
   SixSheetExportProgress,
 } from '@/lib/adminExcelExport';
 import {
+  fetchAdminResultViolations,
   fetchAdminResultsDashboardData,
   type CrossRoomMeta,
   type CrossRoomSessionMeta,
@@ -35,26 +36,20 @@ import { triggerBlobDownload } from '@/lib/excelSecurity';
 interface AdminLiveResultsPanelProps {
   accessToken: string;
   section?: 'all' | 'results' | 'exports';
+  periodId?: string;
 }
 
 const PAGE_SIZE = 25;
+const wibDateTimeShort = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
 
 function formatWibDateTimeShort(iso: string | null | undefined): string {
   if (!iso) return '-';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return String(iso);
   try {
-    return new Intl.DateTimeFormat('id-ID', {
-      timeZone: 'Asia/Jakarta',
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    })
-      .format(dt)
-      .replaceAll('.', ':');
+    return wibDateTimeShort.format(dt).replaceAll('.', ':');
   } catch {
     return iso;
   }
@@ -63,9 +58,9 @@ function formatWibDateTimeShort(iso: string | null | undefined): string {
 export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
   accessToken,
   section = 'all',
+  periodId,
 }) => {
   const [results, setResults] = useState<ExportableExamResultRow[]>([]);
-  const [violations, setViolations] = useState<ExportableViolationLogRow[]>([]);
   const [sessions, setSessions] = useState<CrossRoomSessionMeta[]>([]);
   const [rooms, setRooms] = useState<CrossRoomMeta[]>([]);
   const [packages, setPackages] = useState<
@@ -100,7 +95,7 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
     currentPeriodId
   );
   const modeFilter = filters.modeFilter as 'ALL' | 'OFFICIAL' | 'PRACTICE';
-  const periodFilter = filters.periodFilter as 'ALL' | 'ACTIVE_ONLY' | 'ARCHIVED_ONLY';
+  const periodFilter = periodId !== undefined ? 'ALL' : filters.periodFilter as 'ALL' | 'ACTIVE_ONLY' | 'ARCHIVED_ONLY';
   const sesiFilter = filters.sesiFilter;
   const kelasFilter = filters.kelasFilter;
   const physicalRoomFilter = filters.physicalRoomFilter;
@@ -132,12 +127,15 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
   const [page, setPage] = useState<number>(1);
 
   const [loading, setLoading] = useState<boolean>(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [audit, setAudit] = useState<{ status: 'loading' | 'error' } | { status: 'ready'; rows: ExportableViolationLogRow[] }>({ status: 'loading' });
   const [exporting, setExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<SixSheetExportProgress | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<{ title: string; hint: string } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
 
   const modeSelectId = useId();
   const sesiSelectId = useId();
@@ -148,25 +146,38 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
   const searchInputId = useId();
 
   const loadData = useCallback(async () => {
+    const request = ++loadSeqRef.current;
     setLoading(true);
     setFeedbackError(null);
+    if (section !== 'exports') {
+      setAudit({ status: 'loading' });
+      void fetchAdminResultViolations(accessToken, periodId).then(
+        (rows) => { if (request === loadSeqRef.current) setAudit({ status: 'ready', rows }); },
+        () => { if (request === loadSeqRef.current) setAudit({ status: 'error' }); },
+      );
+    }
     try {
-      const payload = await fetchAdminResultsDashboardData(accessToken);
+      const payload = await fetchAdminResultsDashboardData(accessToken, { includeViolations: false, periodId });
+      if (request !== loadSeqRef.current) return;
       setResults(payload.results);
-      setViolations(payload.violations);
       setSessions(payload.sessions);
       setRooms(payload.rooms);
       setPackages(payload.packages);
       setCurrentPeriodId(payload.currentPeriodId ?? null);
+      setHasLoaded(true);
     } catch (err) {
-      setFeedbackError(extractAdminErrorInfo(err));
+      if (request === loadSeqRef.current) setFeedbackError(extractAdminErrorInfo(err));
     } finally {
-      setLoading(false);
+      if (request === loadSeqRef.current) setLoading(false);
     }
-  }, [accessToken]);
+  }, [accessToken, section, periodId]);
 
   useEffect(() => {
     void loadData();
+    return () => {
+      loadSeqRef.current += 1;
+      abortRef.current?.abort();
+    };
   }, [loadData]);
 
   const archivedOrLegacySessionIds = useMemo(
@@ -253,9 +264,11 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
     statusFilter,
   ]);
 
-  const filteredViolations = useMemo(() => {
+  const filterViolations = useCallback((violations: ExportableViolationLogRow[]) => {
     const q = searchText.trim().toLowerCase();
+    const scopedSessions = periodId === undefined ? null : new Set(sessions.map((session) => session.sesi_id));
     return violations.filter((v) => {
+      if (scopedSessions && (v.period_id !== periodId || (v.sesi_id && !scopedSessions.has(v.sesi_id)))) return false;
       const isLegacy = isLegacyRecord(v);
       if (periodFilter === 'ACTIVE_ONLY' && isLegacy) return false;
       if (periodFilter === 'ARCHIVED_ONLY' && !isLegacy) return false;
@@ -274,18 +287,11 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
         v.keterangan.toLowerCase().includes(q)
       );
     });
-  }, [
-    isLegacyRecord,
-    kelasFilter,
-    paketFilter,
-    periodFilter,
-    physicalRoomFilter,
-    roomById,
-    ruangFilter,
-    searchText,
-    sesiFilter,
-    violations,
-  ]);
+  }, [isLegacyRecord, kelasFilter, paketFilter, periodFilter, periodId, physicalRoomFilter, roomById, ruangFilter, searchText, sesiFilter, sessions]);
+  const filteredViolations = useMemo(
+    () => audit.status === 'ready' && hasLoaded ? filterViolations(audit.rows) : [],
+    [audit, filterViolations, hasLoaded]
+  );
 
   const totalPages = Math.max(1, Math.ceil(filteredResults.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -334,18 +340,24 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
     abortRef.current = controller;
 
     try {
-      const { buildSixSheetAnalysisWorkbook } = await import('@/lib/adminExcelExport');
-      const { blob, sheetNames } = await buildSixSheetAnalysisWorkbook({
+      const [{ buildSixSheetAnalysisWorkbook }, violations] = await Promise.all([
+        import('@/lib/adminExcelExport'),
+        fetchAdminResultViolations(accessToken, periodId),
+      ]);
+      controller.signal.throwIfAborted();
+      const { blob, sheetNames, excludedViolationCount } = await buildSixSheetAnalysisWorkbook({
         accessToken,
         results: filteredResults,
-        violations: filteredViolations,
+        violations: filterViolations(violations),
+        periodId,
         signal: controller.signal,
         onProgress: setExportProgress,
       });
       const stamp = new Date().toISOString().slice(0, 10);
-      triggerBlobDownload(blob, `Hasil_Asesmen_Lengkap_${stamp}.xlsx`);
+      triggerBlobDownload(blob, `Hasil_Asesmen_${periodId ?? 'Lengkap'}_${stamp}.xlsx`);
       setFeedbackSuccess(
-        `Berhasil mengekspor workbook Excel 6 sheet (${sheetNames.join(', ')}) untuk ${filteredResults.length} hasil ujian.`
+        `Berhasil mengekspor workbook Excel 6 sheet (${sheetNames.join(', ')}) untuk ${filteredResults.length} hasil ujian.` +
+        (excludedViolationCount ? ` ${excludedViolationCount} catatan pelanggaran tidak dapat dicocokkan dengan hasil terpilih.` : '')
       );
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
@@ -379,7 +391,7 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
       />
 
       {/* Aggregate KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {hasLoaded ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Card className="p-3.5">
           <p className="text-[11px] font-medium text-[var(--fg-muted)]">Total Rekaman Hasil</p>
           <p className="mt-1 text-xl font-bold tabular-nums-strict text-[var(--fg-primary)]">
@@ -416,7 +428,7 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
             {summary.totalBlank}
           </p>
         </Card>
-      </div>
+      </div> : loading && <p role="status" className="text-sm text-[var(--fg-secondary)]">Memuat ringkasan hasil…</p>}
 
       {/* Main Results & 6-Sheet Export Card */}
       <Card className="overflow-hidden">
@@ -496,7 +508,7 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
             </div>
           </div>
 
-          <div className="space-y-1 sm:col-span-2">
+          {periodId === undefined ? <div className="space-y-1 sm:col-span-2">
             <Label htmlFor={`${modeSelectId}-period`}>Periode</Label>
             <Select
               id={`${modeSelectId}-period`}
@@ -510,7 +522,7 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
               <option value="ALL">Semua Periode (Termasuk Riwayat)</option>
               <option value="ARCHIVED_ONLY">Riwayat / Arsip Lama Saja</option>
             </Select>
-          </div>
+          </div> : <p className="self-center text-sm sm:col-span-2">Ujian {periodId}</p>}
 
           <div className="space-y-1 sm:col-span-2">
             <Label htmlFor={modeSelectId}>Mode</Label>
@@ -814,12 +826,16 @@ export const AdminLiveResultsPanel: React.FC<AdminLiveResultsPanelProps> = ({
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-[var(--status-warning)]" aria-hidden="true" />
               <h3 className="text-sm font-semibold text-[var(--fg-primary)]">
-                Log Audit Pelanggaran &amp; Kontrol ({filteredViolations.length})
+                Log Audit Pelanggaran &amp; Kontrol{audit.status === 'ready' && hasLoaded ? ` (${filteredViolations.length})` : ''}
               </h3>
             </div>
           </div>
 
-          {filteredViolations.length === 0 ? (
+          {audit.status === 'error' ? (
+            <p role="alert" className="p-4 text-xs">Catatan pelanggaran belum dapat dimuat.</p>
+          ) : audit.status !== 'ready' || !hasLoaded ? (
+            <p role="status" className="p-4 text-xs">{loading || audit.status === 'loading' ? 'Memuat catatan pelanggaran…' : 'Ringkasan hasil diperlukan untuk menerapkan filter.'}</p>
+          ) : filteredViolations.length === 0 ? (
             <p className="p-4 text-xs text-[var(--fg-muted)]">
               Tidak ada catatan pelanggaran pada filter yang dipilih.
             </p>

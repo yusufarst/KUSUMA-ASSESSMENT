@@ -44,7 +44,7 @@ function renderDialog() {
     <AdminSmartImportDialog
       open
       onOpenChange={onOpenChange}
-      accessToken="uji-token"
+      accessToken="header.eyJzdWIiOiJndXJ1LTEifQ.sig"
       paketId="EKO-10"
       namaPaket="Ekonomi X"
       existingQuestionIds={[]}

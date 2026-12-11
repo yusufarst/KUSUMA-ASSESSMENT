@@ -80,6 +80,7 @@ export interface LiveAdminMonitoringParticipantRow {
   nama_ruang: string;
   physical_room_id?: string | null;
   nama_ruang_fisik?: string | null;
+  group_slot?: 'A' | 'B' | null;
   status: ProctorParticipantStatus;
   attempt_raw_status: 'NOT_STARTED' | 'IN_PROGRESS' | 'SUBMITTED' | 'STOPPED' | 'TIMED_OUT';
   is_completed_selesai: boolean;
@@ -87,6 +88,10 @@ export interface LiveAdminMonitoringParticipantRow {
   violation_tokens_used: number;
   reentry_tokens_used: number;
   pending_reason: string | null;
+  pending_grace_until?: string | null;
+  last_heartbeat_at?: string | null;
+  is_blocked?: boolean;
+  is_stopped?: boolean;
   started_at_wib: string | null;
   submitted_at_wib: string | null;
   last_activity_wib: string | null;
@@ -180,16 +185,244 @@ export interface OfficialPrintBundle {
   results: ExportableExamResultRow[];
 }
 
-export async function fetchAdminCrossRoomMonitoring(
-  accessToken: string,
-  filters: { sesiId?: string; ruangId?: string } = {}
-): Promise<{
+export interface AdminMonitoringFetchFilters {
+  periodId?: string;
+  sesiId?: string;
+  physicalRoomId?: string;
+  ruangId?: string;
+  statusFilter?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AdminMonitoringFetchResult {
   sessions: CrossRoomSessionMeta[];
   rooms: CrossRoomMeta[];
   participants: LiveAdminMonitoringParticipantRow[];
   summary: CrossRoomMonitoringSummary;
   fetchedAtWib: string;
+  totalMatching: number;
+  limit: number;
+  offset: number;
+  snapshotRevision?: string | null;
+  serverNowMs?: number;
+  fromUnifiedRpc: boolean;
+}
+
+interface RawAdminMonitoringSnapshotRpc {
+  period_id?: string | null;
+  server_now?: string;
+  snapshot_revision?: string;
+  last_outbox_id?: number;
+  sessions?: CrossRoomSessionMeta[];
+  rooms?: CrossRoomMeta[];
+  summary?: {
+    total?: number;
+    inProgress?: number;
+    needHelp?: number;
+    needsHelp?: number;
+    notStarted?: number;
+    completed?: number;
+    stopped?: number;
+    totalViolations?: number;
+  };
+  total_matching?: number;
+  limit?: number;
+  offset?: number;
+  participants?: Array<{
+    rowKey: string;
+    peserta_id: string;
+    sesi_id: string;
+    nama_sesi: string;
+    ruang_id: string;
+    nama_ruang: string;
+    physical_room_id?: string | null;
+    nama_ruang_fisik?: string | null;
+    group_slot?: 'A' | 'B' | null;
+    id_siswa: string;
+    nis: string;
+    nama: string;
+    kelas: string;
+    paket_id: string;
+    nama_paket: string;
+    mapel: string;
+    attempt_id: string | null;
+    status: ProctorParticipantStatus;
+    attempt_status?: 'NOT_STARTED' | 'IN_PROGRESS' | 'SUBMITTED' | 'STOPPED' | 'TIMED_OUT' | null;
+    started_at?: string | null;
+    submitted_at?: string | null;
+    last_heartbeat_at?: string | null;
+    violation_count?: number;
+    violation_tokens_used?: number;
+    reentry_tokens_used?: number;
+    pending_reason?: string | null;
+    pending_grace_until?: string | null;
+    is_blocked?: boolean;
+    is_stopped?: boolean;
+    jumlah_benar?: number | null;
+    jumlah_salah?: number | null;
+    tidak_dijawab?: number | null;
+    nilai?: number | null;
+    latest_violation_summary?: string | null;
+    latest_violation_at?: string | null;
+  }>;
+}
+
+function isMissingAdminMonitoringRpcError(err: unknown): boolean {
+  if (!(err instanceof InsforgeApiError)) return false;
+  if (err.status === 404) return true;
+  const hay = `${err.code} ${err.message} ${err.userMessage}`.toUpperCase();
+  return hay.includes('PGRST202') || hay.includes('RPC_GET_ADMIN_MONITORING_SNAPSHOT') || hay.includes('FORBIDDEN_RPC');
+}
+
+export async function fetchAttemptViolationHistoryRpc(
+  accessToken: string,
+  params: { attemptId: string; limit?: number; offset?: number }
+): Promise<{
+  attempt_id: string;
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  logs: Array<{
+    id_pelanggaran: string;
+    attempt_id: string;
+    id_siswa: string;
+    jenis: string;
+    tingkat: string;
+    keterangan?: string | null;
+    tindakan?: string | null;
+    created_at: string;
+  }>;
 }> {
+  return callInsforgeRpc(
+    'rpc_get_attempt_violation_history',
+    accessToken,
+    {
+      p_attempt_id: params.attemptId,
+      p_limit: params.limit ?? 50,
+      p_offset: params.offset ?? 0,
+    }
+  );
+}
+
+export async function fetchAdminCrossRoomMonitoring(
+  accessToken: string,
+  filters: AdminMonitoringFetchFilters = {}
+): Promise<AdminMonitoringFetchResult> {
+  const reqLimit = Math.max(1, Math.min(250, filters.limit ?? 100));
+  const reqOffset = Math.max(0, filters.offset ?? 0);
+
+  try {
+    const rpcRes = await callInsforgeRpc<RawAdminMonitoringSnapshotRpc>(
+      'rpc_get_admin_monitoring_snapshot',
+      accessToken,
+      {
+        p_sesi_id: filters.sesiId && filters.sesiId !== 'ALL' ? filters.sesiId : null,
+        p_physical_room_id:
+          filters.physicalRoomId && filters.physicalRoomId !== 'ALL' ? filters.physicalRoomId : null,
+        p_ruang_id: filters.ruangId && filters.ruangId !== 'ALL' ? filters.ruangId : null,
+        p_status_filter: filters.statusFilter && filters.statusFilter !== 'ALL' ? filters.statusFilter : 'ALL',
+        p_search: filters.search?.trim() ? filters.search.trim() : null,
+        p_limit: reqLimit,
+        p_offset: reqOffset,
+        ...(filters.periodId === undefined ? {} : { p_period_id: filters.periodId }),
+      }
+    );
+
+    if (rpcRes && Array.isArray(rpcRes.participants) && (filters.periodId === undefined || rpcRes.period_id === filters.periodId)) {
+      const sessions = [...(rpcRes.sessions ?? [])].sort(compareSessionsChronologically);
+      const rooms = [...(rpcRes.rooms ?? [])].sort(compareGroupRoomsNumerically);
+      const serverNowMs = rpcRes.server_now ? Date.parse(rpcRes.server_now) : Date.now();
+      const rows: LiveAdminMonitoringParticipantRow[] = rpcRes.participants.map((p) => {
+        const bestTs = p.last_heartbeat_at ?? p.submitted_at ?? p.started_at ?? null;
+        const scoreText =
+          typeof p.nilai === 'number'
+            ? `Nilai ${Number(p.nilai).toFixed(2)} (${p.jumlah_benar ?? 0}B/${p.jumlah_salah ?? 0}S/${p.tidak_dijawab ?? 0}K)`
+            : null;
+        return {
+          rowKey: p.rowKey,
+          peserta_id: p.peserta_id,
+          sesi_id: p.sesi_id,
+          nama_sesi: p.nama_sesi,
+          ruang_id: p.ruang_id,
+          nama_ruang: p.nama_ruang,
+          physical_room_id: p.physical_room_id ?? null,
+          nama_ruang_fisik: p.nama_ruang_fisik ?? null,
+          group_slot: p.group_slot ?? null,
+          id_siswa: p.id_siswa,
+          nis: p.nis || '-',
+          nama: p.nama,
+          kelas: p.kelas || '-',
+          paket_id: p.paket_id,
+          nama_paket: p.nama_paket,
+          mapel: p.mapel,
+          attempt_id: p.attempt_id,
+          status: p.status,
+          attempt_raw_status: p.attempt_status ?? 'NOT_STARTED',
+          is_completed_selesai: p.status === 'SUBMITTED' || p.attempt_status === 'SUBMITTED' || p.attempt_status === 'TIMED_OUT',
+          violation_count: p.violation_count ?? 0,
+          violation_tokens_used: p.violation_tokens_used ?? 0,
+          reentry_tokens_used: p.reentry_tokens_used ?? 0,
+          pending_reason: p.pending_reason ?? null,
+          started_at_wib: formatWibTime(p.started_at),
+          submitted_at_wib: formatWibTime(p.submitted_at),
+          last_activity_wib: formatWibTime(bestTs),
+          last_activity_event: p.latest_violation_summary ?? (p.last_heartbeat_at ? 'HEARTBEAT' : null),
+          result_score_text: scoreText,
+          violationHistory: p.latest_violation_summary
+            ? [
+                {
+                  id_pelanggaran: `${p.attempt_id ?? p.peserta_id}-latest`,
+                  waktuWib: formatWibTime(p.latest_violation_at) ?? p.latest_violation_at ?? '-',
+                  jenisLabel: p.latest_violation_summary,
+                  tindakanLabel: 'Tercatat',
+                  tingkat: 'INFO',
+                },
+              ]
+            : [],
+          last_heartbeat_at: p.last_heartbeat_at ?? null,
+          pending_grace_until: p.pending_grace_until ?? null,
+          is_blocked: Boolean(p.is_blocked),
+          is_stopped: Boolean(p.is_stopped),
+        };
+      });
+
+      const sumRaw = rpcRes.summary ?? {};
+      const summary: CrossRoomMonitoringSummary = {
+        total: sumRaw.total ?? rows.length,
+        inProgress: sumRaw.inProgress ?? 0,
+        needsHelp: sumRaw.needHelp ?? sumRaw.needsHelp ?? 0,
+        notStarted: sumRaw.notStarted ?? 0,
+        completed: sumRaw.completed ?? 0,
+        stopped: sumRaw.stopped ?? 0,
+        totalViolations: sumRaw.totalViolations ?? 0,
+      };
+      return {
+        sessions,
+        rooms,
+        participants: rows,
+        summary,
+        fetchedAtWib: formatWibTime(rpcRes.server_now ?? new Date().toISOString()) ?? '',
+        totalMatching: typeof rpcRes.total_matching === 'number' ? rpcRes.total_matching : rows.length,
+        limit: typeof rpcRes.limit === 'number' ? rpcRes.limit : reqLimit,
+        offset: typeof rpcRes.offset === 'number' ? rpcRes.offset : reqOffset,
+        snapshotRevision: rpcRes.snapshot_revision ?? null,
+        serverNowMs: Number.isFinite(serverNowMs) ? serverNowMs : Date.now(),
+        fromUnifiedRpc: true,
+      };
+    }
+  } catch (err) {
+    if (filters.periodId !== undefined || !isMissingAdminMonitoringRpcError(err)) {
+      throw err;
+    }
+  }
+
+  if (filters.periodId !== undefined) {
+    throw new Error('Cakupan pemantauan tidak cocok dengan ujian yang dipilih.');
+  }
+
   const sesiFilter = filters.sesiId && filters.sesiId !== 'ALL' ? `&sesi_id=eq.${encodeURIComponent(filters.sesiId)}` : '';
   const ruangFilter =
     filters.ruangId && filters.ruangId !== 'ALL' ? `&ruang_id=eq.${encodeURIComponent(filters.ruangId)}` : '';
@@ -458,6 +691,12 @@ export async function fetchAdminCrossRoomMonitoring(
     participants: rows,
     summary,
     fetchedAtWib: formatWibTime(new Date().toISOString()) ?? '',
+    totalMatching: rows.length,
+    limit: rows.length || reqLimit,
+    offset: 0,
+    snapshotRevision: null,
+    serverNowMs: Date.now(),
+    fromUnifiedRpc: false,
   };
 }
 
@@ -586,88 +825,111 @@ export async function adminStopParticipantsBatch(
 }
 
 export async function fetchAdminOfficialPrintBundle(
-  accessToken: string
+  accessToken: string,
+  periodId?: string
 ): Promise<OfficialPrintBundle> {
+  const scope = periodId === undefined ? '' : `&period_id=eq.${encodeURIComponent(periodId)}`;
+  const scoped = <T extends { period_id?: string | null }>(rows: T[], current: string | null): T[] =>
+    periodId === undefined ? filterRowsByCurrentPeriod(rows, current, 'ACTIVE_ONLY') : rows.filter((row) => row.period_id === periodId);
+  const studentPath = 'students?select=id_siswa,nis,nama,kelas,username,credential_state,status&order=kelas.asc,nama.asc';
+  const proctorPath = 'proctors?select=id_pengawas,nama,username,credential_state,status&order=nama.asc';
+  const statePath = 'violation_states?select=attempt_id,violation_count,is_blocked,is_stopped';
+  async function readRelated<T>(recordPath: string, column: string, ids?: ReadonlySet<string>): Promise<T[]> {
+    if (!ids) return fetchAllInsforgeRecords<T>(recordPath, accessToken);
+    const rows: T[] = [];
+    const keys = [...ids];
+    for (let index = 0; index < keys.length; index += 40) {
+      const list = keys.slice(index, index + 40).map((key) => JSON.stringify(key)).join(',');
+      rows.push(...await fetchAllInsforgeRecords<T>(
+        `${recordPath}&${column}=in.(${encodeURIComponent(list)})`, accessToken,
+      ));
+    }
+    return rows;
+  }
+  const readIdentifiers = (studentIds?: ReadonlySet<string>, proctorIds?: ReadonlySet<string>, attemptIds?: ReadonlySet<string>) =>
+    Promise.all([
+      readRelated<OfficialPrintBundle['students'][number]>(studentPath, 'id_siswa', studentIds),
+      readRelated<OfficialPrintBundle['proctors'][number]>(proctorPath, 'id_pengawas', proctorIds),
+      readRelated<OfficialPrintBundle['violationStates'][number]>(statePath, 'attempt_id', attemptIds),
+    ]);
   const [
     currentPeriod,
     settingsRows,
     sessionsRaw,
     physicalRoomsRaw,
     rooms,
-    students,
-    proctors,
     participantsRaw,
     proctorAssignmentsRaw,
     attemptsRaw,
-    violationStates,
     violationLogsRaw,
     resultsRaw,
+    globalIdentifiers,
   ] = await Promise.all([
-    fetchCurrentExamPeriod(accessToken),
+    periodId === undefined ? fetchCurrentExamPeriod(accessToken) : Promise.resolve(null),
     queryInsforgeRecords<{ key: string; value: string }>(
       'school_settings?select=key,value&key=in.(nama_sekolah,npsn,alamat,tahun,kepala,nip_kepala,waka,nip_waka)',
       accessToken
     ),
     fetchAllInsforgeRecords<CrossRoomSessionMeta>(
-      'exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,status,period_id&archived_at=is.null&order=tanggal.asc,jam_mulai.asc',
+      'exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,status,period_id&archived_at=is.null&order=tanggal.asc,jam_mulai.asc' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<CrossPhysicalRoomMeta>(
-      'physical_rooms?select=physical_room_id,room_number,kode_ruang_fisik,nama_ruang_fisik,kapasitas_fisik,group_a_ruang_id,group_b_ruang_id,status,period_id&archived_at=is.null&order=room_number.asc',
+      'physical_rooms?select=physical_room_id,room_number,kode_ruang_fisik,nama_ruang_fisik,kapasitas_fisik,group_a_ruang_id,group_b_ruang_id,status,period_id&archived_at=is.null&order=room_number.asc' + scope,
       accessToken
     ).catch(() => [] as CrossPhysicalRoomMeta[]),
     fetchAllInsforgeRecords<CrossRoomMeta>(
-      'rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot,period_id&archived_at=is.null&order=ruang_id.asc',
-      accessToken
-    ),
-    fetchAllInsforgeRecords<OfficialPrintBundle['students'][number]>(
-      'students?select=id_siswa,nis,nama,kelas,username,credential_state,status&order=kelas.asc,nama.asc',
-      accessToken
-    ),
-    fetchAllInsforgeRecords<OfficialPrintBundle['proctors'][number]>(
-      'proctors?select=id_pengawas,nama,username,credential_state,status&order=nama.asc',
+      'rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot,period_id&archived_at=is.null&order=ruang_id.asc' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<OfficialPrintBundle['participants'][number] & { period_id?: string | null }>(
-      'exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null',
+      'exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<OfficialPrintBundle['proctorAssignments'][number] & { period_id?: string | null }>(
-      'proctor_session_assignments?select=id_penugasan,sesi_id,id_pengawas,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null',
+      'proctor_session_assignments?select=id_penugasan,sesi_id,id_pengawas,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<OfficialPrintBundle['attempts'][number] & { period_id?: string | null }>(
-      'exam_attempts?select=id,sesi_id,paket_id,id_siswa,ruang_id,status,started_at,submitted_at,period_id&mode=eq.OFFICIAL',
-      accessToken
-    ),
-    fetchAllInsforgeRecords<OfficialPrintBundle['violationStates'][number]>(
-      'violation_states?select=attempt_id,violation_count,is_blocked,is_stopped',
+      'exam_attempts?select=id,sesi_id,paket_id,id_siswa,ruang_id,status,started_at,submitted_at,period_id&mode=eq.OFFICIAL' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<ExportableViolationLogRow>(
-      'violation_logs?select=id_pelanggaran,created_at,sesi_id,paket_id,id_siswa,nama,kelas,mapel,ruang_id,jenis,tingkat,keterangan,tindakan,period_id&order=created_at.desc',
+      'violation_logs?select=id_pelanggaran,created_at,sesi_id,paket_id,id_siswa,nama,kelas,mapel,ruang_id,jenis,tingkat,keterangan,tindakan,period_id&order=created_at.desc' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<ExportableExamResultRow>(
-      'exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,nis,nama,kelas,mapel,ruang_id,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dijawab,nilai,status,period_id&mode=eq.OFFICIAL&archived_at=is.null',
+      'exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,nis,nama,kelas,mapel,ruang_id,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dijawab,nilai,status,period_id&mode=eq.OFFICIAL&archived_at=is.null' + scope,
       accessToken
     ),
+    periodId === undefined ? readIdentifiers() : Promise.resolve(null),
   ]);
 
   const activePeriodId = currentPeriod?.period_id ?? null;
-  const sessions = filterRowsByCurrentPeriod(sessionsRaw, activePeriodId, 'ACTIVE_ONLY').sort(
+  const sessions = scoped(sessionsRaw, activePeriodId).sort(
     compareSessionsChronologically
   );
-  const physicalRooms = filterRowsByCurrentPeriod(physicalRoomsRaw, activePeriodId, 'ACTIVE_ONLY').sort(
+  const physicalRooms = scoped(physicalRoomsRaw, activePeriodId).sort(
     comparePhysicalRoomsNumerically
   );
-  const sortedRooms = [...rooms].sort(compareGroupRoomsNumerically);
-  const sortedStudents = [...students].sort(compareStudentsCanonically);
-  const participants = filterRowsByCurrentPeriod(participantsRaw, activePeriodId, 'ACTIVE_ONLY');
-  const proctorAssignments = filterRowsByCurrentPeriod(proctorAssignmentsRaw, activePeriodId, 'ACTIVE_ONLY');
-  const attempts = filterRowsByCurrentPeriod(attemptsRaw, activePeriodId, 'ACTIVE_ONLY');
-  const violationLogs = filterRowsByCurrentPeriod(violationLogsRaw, activePeriodId, 'ACTIVE_ONLY');
-  const results = filterRowsByCurrentPeriod(resultsRaw, activePeriodId, 'ACTIVE_ONLY');
+  const sortedRooms = (periodId === undefined ? [...rooms] : scoped(rooms, null)).sort(compareGroupRoomsNumerically);
+  const sessionIds = new Set(sessions.map((s) => s.sesi_id));
+  const roomIds = new Set(sortedRooms.map((r) => r.ruang_id));
+  const belongs = (r: { sesi_id: string | null; ruang_id: string | null }) =>
+    periodId === undefined || (r.sesi_id !== null && r.ruang_id !== null && sessionIds.has(r.sesi_id) && roomIds.has(r.ruang_id));
+  const participants = scoped(participantsRaw, activePeriodId).filter(belongs);
+  const proctorAssignments = scoped(proctorAssignmentsRaw, activePeriodId).filter(belongs);
+  const placementKey = (r: { sesi_id: string | null; ruang_id: string | null; id_siswa: string; paket_id: string }) =>
+    JSON.stringify([r.sesi_id, r.ruang_id, r.id_siswa, r.paket_id]);
+  const placementKeys = new Set(participants.map(placementKey));
+  const attached = (r: Parameters<typeof placementKey>[0]) => periodId === undefined || placementKeys.has(placementKey(r));
+  const attempts = scoped(attemptsRaw, activePeriodId).filter(attached);
+  const attemptIds = new Set(attempts.map((r) => r.id));
+  const violationLogs = scoped(violationLogsRaw, activePeriodId).filter(attached);
+  const results = scoped(resultsRaw, activePeriodId).filter((r) => attached(r) && (periodId === undefined || attemptIds.has(r.attempt_id)));
+  const studentIds = new Set(participants.map((p) => p.id_siswa));
+  const proctorIds = new Set(proctorAssignments.map((p) => p.id_pengawas));
+  const [students, proctors, violationStates] = globalIdentifiers ?? await readIdentifiers(studentIds, proctorIds, attemptIds);
 
   const schoolSettings: Record<string, string> = {};
   for (const s of settingsRows) {
@@ -679,18 +941,29 @@ export async function fetchAdminOfficialPrintBundle(
     sessions,
     physicalRooms,
     rooms: sortedRooms,
-    students: sortedStudents,
-    proctors,
+    students: students.filter((r) => periodId === undefined || studentIds.has(r.id_siswa)).sort(compareStudentsCanonically),
+    proctors: periodId === undefined ? proctors
+      : proctors.filter((r) => proctorIds.has(r.id_pengawas)).sort((a, b) => a.nama.localeCompare(b.nama, 'id')),
     participants,
     proctorAssignments,
     attempts,
-    violationStates,
+    violationStates: violationStates.filter((r) => periodId === undefined || attemptIds.has(r.attempt_id)),
     violationLogs,
     results,
   };
 }
 
-export async function fetchAdminResultsDashboardData(accessToken: string): Promise<{
+export function fetchAdminResultViolations(accessToken: string, periodId?: string): Promise<ExportableViolationLogRow[]> {
+  const scope = periodId === undefined ? '' : `&period_id=eq.${encodeURIComponent(periodId)}`;
+  return fetchAllInsforgeRecords<ExportableViolationLogRow>(
+    'violation_logs?select=id_pelanggaran,created_at,sesi_id,paket_id,id_siswa,nama,kelas,mapel,ruang_id,jenis,tingkat,keterangan,tindakan,period_id&order=created_at.desc' + scope,
+    accessToken
+  );
+}
+
+export async function fetchAdminResultsDashboardData(accessToken: string, { includeViolations = true, periodId }: {
+  includeViolations?: boolean; periodId?: string;
+} = {}): Promise<{
   results: ExportableExamResultRow[];
   violations: ExportableViolationLogRow[];
   sessions: CrossRoomSessionMeta[];
@@ -699,22 +972,21 @@ export async function fetchAdminResultsDashboardData(accessToken: string): Promi
   currentPeriodId: string | null;
   currentPeriodLabel: string | null;
 }> {
+  const scope = periodId === undefined ? '' : `&period_id=eq.${encodeURIComponent(periodId)}`;
+  const archived = periodId === undefined ? '&archived_at=is.null' : '';
   const [currentPeriod, results, violations, sessions, rooms, packages] = await Promise.all([
-    fetchCurrentExamPeriod(accessToken),
+    periodId === undefined ? fetchCurrentExamPeriod(accessToken) : Promise.resolve(null),
     fetchAllInsforgeRecords<ExportableExamResultRow>(
-      'exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,nis,nama,kelas,mapel,ruang_id,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dijawab,nilai,status,period_id&archived_at=is.null&order=waktu_selesai.desc',
+      'exam_results?select=id_hasil,attempt_id,mode,sesi_id,paket_id,id_siswa,nis,nama,kelas,mapel,ruang_id,waktu_mulai,waktu_selesai,jumlah_benar,jumlah_salah,tidak_dijawab,nilai,status,period_id&order=waktu_selesai.desc' + archived + scope,
       accessToken
     ),
-    fetchAllInsforgeRecords<ExportableViolationLogRow>(
-      'violation_logs?select=id_pelanggaran,created_at,sesi_id,paket_id,id_siswa,nama,kelas,mapel,ruang_id,jenis,tingkat,keterangan,tindakan,period_id&order=created_at.desc',
-      accessToken
-    ),
+    includeViolations ? fetchAdminResultViolations(accessToken, periodId) : Promise.resolve([]),
     fetchAllInsforgeRecords<CrossRoomSessionMeta>(
-      'exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,status,period_id,archived_at&order=tanggal.desc',
+      'exam_sessions?select=sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,status,period_id,archived_at&order=tanggal.desc' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<CrossRoomMeta>(
-      'rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot,period_id,archived_at&order=ruang_id.asc',
+      'rooms?select=ruang_id,nama_ruang,kapasitas,status,physical_room_id,nama_ruang_fisik,group_slot,period_id,archived_at&order=ruang_id.asc' + scope,
       accessToken
     ),
     fetchAllInsforgeRecords<{
@@ -724,18 +996,20 @@ export async function fetchAdminResultsDashboardData(accessToken: string): Promi
       period_id?: string | null;
       archived_at?: string | null;
     }>(
-      'question_packages?select=paket_id,nama_paket,mapel,period_id,archived_at&order=paket_id.asc',
+      'question_packages?select=paket_id,nama_paket,mapel,period_id,archived_at&order=paket_id.asc' + scope,
       accessToken
     ),
   ]);
 
+  const sessionIds = new Set(sessions.map((session) => session.sesi_id));
   return {
-    results,
+    results: periodId === undefined ? results : results.filter((row) => row.period_id === periodId &&
+      (row.sesi_id ? sessionIds.has(row.sesi_id) : row.mode === 'PRACTICE')),
     violations,
     sessions: [...sessions].sort(compareSessionsChronologically),
     rooms: [...rooms].sort(compareGroupRoomsNumerically),
     packages,
-    currentPeriodId: currentPeriod?.period_id ?? null,
+    currentPeriodId: periodId ?? currentPeriod?.period_id ?? null,
     currentPeriodLabel: currentPeriod?.nama_periode ?? null,
   };
 }

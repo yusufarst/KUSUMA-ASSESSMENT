@@ -211,6 +211,8 @@ export interface LiveProctorParticipantRow {
   reentry_tokens_used: number;
   pending_reason: string | null;
   pending_grace_until: string | null;
+  is_blocked?: boolean;
+  is_stopped?: boolean;
   reset_count: number;
   started_at_wib: string | null;
   submitted_at_wib: string | null;
@@ -670,6 +672,8 @@ export async function fetchProctorOfficialRoomData(
       reentry_tokens_used: vs?.reentry_tokens_used ?? 0,
       pending_reason: vs?.pending_reason ?? null,
       pending_grace_until: vs?.pending_grace_until ?? null,
+      is_blocked: Boolean(vs?.is_blocked),
+      is_stopped: Boolean(vs?.is_stopped),
       reset_count: att?.reset_count ?? 0,
       started_at_wib: formatWibTime(att?.started_at),
       submitted_at_wib: formatWibTime(att?.submitted_at),

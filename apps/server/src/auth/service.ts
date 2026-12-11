@@ -450,6 +450,7 @@ export function createAuthService(deps: AuthServiceDeps) {
       'answerContinuityContract',
     ],
     CANCEL_TRANSFER: ['cancelled', 'transferId', 'targetUserId', 'status'],
+    TRANSFER_EXAM_EXECUTION: ['attempt_id', 'owner_session_id', 'generation'],
     REVOKE_SESSION: ['revoked', 'revokedSessionId', 'revokedCount', 'authVersion'],
     ADMIN_PROVISION: [
       'provisioned',
@@ -564,9 +565,9 @@ export function createAuthService(deps: AuthServiceDeps) {
         disableSignup: true,
         passwordMinLength: 8,
         requireNumber: true,
-        singleActiveSession: true,
-        singleActiveSessionRoles: ['SISWA'],
-        multiSessionRoles: ['ADMIN', 'GURU', 'PENGAWAS'],
+        singleActiveSession: false,
+        singleActiveSessionRoles: [],
+        multiSessionRoles: ['ADMIN', 'GURU', 'PENGAWAS', 'SISWA'],
         authMode: 'STANDALONE_SL3',
         clientCategories: [...CLIENT_TYPES],
         minClientBuild: config.server.minClientBuild ?? null,
@@ -576,6 +577,7 @@ export function createAuthService(deps: AuthServiceDeps) {
           authoritativeResetEpoch: true,
           itemLevelAnswerAck: true,
           singleWriterLease: true,
+          examExecutionOwnership: true,
         },
       };
     },
@@ -740,11 +742,14 @@ export function createAuthService(deps: AuthServiceDeps) {
       );
 
       if (!acq?.acquired || !acq.session_id) {
+        if (acq?.code === 'LEGACY_TRANSFER_DISABLED') {
+          throw new AuthServiceError('LEGACY_TRANSFER_DISABLED', 409, 'Masuk kembali tanpa tiket. Jika ujian masih aktif di perangkat lama, minta Admin memindahkan hak pelaksanaan ke sesi baru.');
+        }
         if (acq?.code === 'ACTIVE_SESSION_EXISTS') {
           throw new AuthServiceError(
             'ACTIVE_SESSION_EXISTS',
             409,
-            'Akun Anda sedang aktif masuk di perangkat atau peramban lain. Jawaban yang sudah tersimpan tetap aman; minta Pengawas Ruang atau Administrator melepaskan sesi secara terkontrol sebelum masuk dari perangkat ini.',
+            'Sesi Anda masih aktif di perangkat lain. Hubungi Admin Sekolah untuk memeriksa sesi sebelum mencoba lagi.',
             {
               details: {
                 activeSessionSummary: {
@@ -760,7 +765,7 @@ export function createAuthService(deps: AuthServiceDeps) {
           throw new AuthServiceError(
             'SUPERVISED_TRANSFER_REQUIRED',
             409,
-            'Akun sedang berada dalam pemindahan perangkat terkontrol. Masuk biasa tanpa tiket otorisasi ditolak; minta Pengawas Ruang atau Administrator memberikan tiket pemindahan resmi.',
+            'Akun sedang berada dalam pemindahan perangkat terkontrol. Hubungi Admin Sekolah untuk memeriksa pemindahan.',
             { details: { requiresSupervisedTransfer: true } }
           );
         }
@@ -768,7 +773,7 @@ export function createAuthService(deps: AuthServiceDeps) {
           throw new AuthServiceError(
             'SUPERVISED_TRANSFER_TICKET_EXPIRED',
             409,
-            'Tiket pemindahan perangkat telah kedaluwarsa. Sesi tidak dipulihkan otomatis; minta Pengawas Ruang atau Administrator menerbitkan tiket baru atau membatalkan reservasi secara terkontrol.',
+            'Tiket pemindahan perangkat telah kedaluwarsa. Hubungi Admin Sekolah untuk memeriksa sesi.',
             { details: { requiresSupervisedTransfer: true } }
           );
         }
@@ -1223,11 +1228,11 @@ export function createAuthService(deps: AuthServiceDeps) {
         idempotencyKey?: string;
       }
     ): Promise<Record<string, unknown>> {
-      if (authCtx.session.role !== 'ADMIN' && authCtx.session.role !== 'PENGAWAS') {
+      if (authCtx.session.role !== 'ADMIN') {
         throw new AuthServiceError(
           'TRANSFER_FORBIDDEN_ROLE',
           403,
-          'Pemindahan sesi hanya boleh diotorisasi oleh Pengawas Ruang atau Administrator.'
+          'Pemindahan perangkat ujian hanya dapat disahkan Admin Sekolah.'
         );
       }
       if (!UUID_REGEX.test(input.targetUserId ?? '') || typeof input.reason !== 'string' || !input.reason.trim()) {
@@ -1347,11 +1352,11 @@ export function createAuthService(deps: AuthServiceDeps) {
         idempotencyKey?: string;
       }
     ): Promise<Record<string, unknown>> {
-      if (authCtx.session.role !== 'ADMIN' && authCtx.session.role !== 'PENGAWAS') {
+      if (authCtx.session.role !== 'ADMIN') {
         throw new AuthServiceError(
           'TRANSFER_FORBIDDEN_ROLE',
           403,
-          'Pembatalan reservasi transfer hanya dapat dilakukan oleh Pengawas Ruang atau Administrator.'
+          'Pembatalan pemindahan perangkat ujian hanya dapat dilakukan Admin Sekolah.'
         );
       }
       if (!UUID_REGEX.test(input.targetUserId ?? '') || typeof input.reason !== 'string' || !input.reason.trim()) {
@@ -1434,6 +1439,56 @@ export function createAuthService(deps: AuthServiceDeps) {
         targetUserId: res.target_user_id,
         status: res.status ?? 'CANCELLED',
       };
+    },
+
+    async transferExamExecution(authCtx: AuthenticatedContext, input: {
+      attemptId: string;
+      targetSessionId: string;
+      expectedOwnerSessionId: string | null;
+      expectedGeneration: number;
+      reason: string;
+      confirmAction: boolean;
+      reauthPassword?: string;
+      idempotencyKey?: string;
+    }): Promise<Record<string, unknown>> {
+      if (authCtx.session.role !== 'ADMIN') throw new AuthServiceError('FORBIDDEN', 403, 'Pemindahan ujian memerlukan Admin Sekolah.');
+      const reason = input.reason.trim();
+      if (!UUID_REGEX.test(input.attemptId) || !UUID_REGEX.test(input.targetSessionId) ||
+          (input.expectedOwnerSessionId !== null && !UUID_REGEX.test(input.expectedOwnerSessionId)) ||
+          !Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 0 || reason.length < 8 || reason.length > 500) {
+        throw new AuthServiceError('INPUT_INVALID', 400, 'Periksa kembali sesi tujuan, upaya dan alasan pemindahan.');
+      }
+      if (!input.confirmAction) throw new AuthServiceError('CONFIRMATION_REQUIRED', 400, 'Konfirmasi pemindahan diperlukan.');
+      const payload = {
+        attempt_id: input.attemptId.toLowerCase(),
+        target_session_id: input.targetSessionId.toLowerCase(),
+        expected_owner_session_id: input.expectedOwnerSessionId?.toLowerCase() ?? null,
+        expected_generation: input.expectedGeneration,
+        reason,
+        confirm_action: true,
+      };
+      const idem = prepareIdempotencyParams(authCtx.session.userId, 'TRANSFER_EXAM_EXECUTION', payload, input.idempotencyKey);
+      if (!idem.idempotencyKeyHash) throw new AuthServiceError('INPUT_INVALID', 400, 'Kunci pemindahan diperlukan. Muat ulang panel dan coba lagi.');
+      const reauthVerifiedByServer = await verifyReauthOrFreshWindow(authCtx, input.reauthPassword);
+      const res = await withInternalAuthRpc<{ ok: boolean; code?: string; idempotent_replay?: boolean; response_body?: Record<string, unknown> }>(
+        pool, 'auth.rpc_internal_session_lifecycle',
+        "SELECT auth.rpc_internal_session_lifecycle('TRANSFER_EXAM_EXECUTION', $1::jsonb) AS result;",
+        [JSON.stringify({
+          ...payload,
+          caller_user_id: authCtx.session.userId,
+          caller_session_id: authCtx.session.sessionId,
+          expected_auth_version: authCtx.session.authVersion,
+          reauth_verified_by_server: reauthVerifiedByServer,
+          idempotency_key_hash: idem.idempotencyKeyHash,
+          request_fingerprint_hash: idem.requestFingerprintHash,
+        })]
+      );
+      if (!res?.ok) {
+        const code = res?.code ?? 'EXAM_TRANSFER_UNAVAILABLE';
+        const status = code === 'FORBIDDEN' ? 403 : code === 'REAUTH_REQUIRED' ? 428 : code === 'INPUT_INVALID' ? 400 : 409;
+        throw new AuthServiceError(code, status, 'Ujian belum dipindahkan. Periksa kembali sesi tujuan, pemilik ujian, dan status upaya.');
+      }
+      return { ...sanitizeIdempotencyMetadata('TRANSFER_EXAM_EXECUTION', res.response_body), idempotentReplay: Boolean(res.idempotent_replay) };
     },
 
     async revokeSessionByAdmin(
@@ -1526,6 +1581,12 @@ export function createAuthService(deps: AuthServiceDeps) {
                 : code === 'IDEMPOTENCY_KEY_REUSE_CONFLICT' || code === 'IDEMPOTENCY_RESERVATION_IN_PROGRESS'
                   ? 409
                   : 403;
+        if (code === 'EXAM_EXECUTION_OR_TRANSFER_ACTIVE' || code === 'EXAM_STATE_UNVERIFIED') {
+          throw new AuthServiceError(code, 409, 'Sesi tidak dicabut. Ujian atau pemindahan masih aktif, atau keadaan ujian belum dapat diverifikasi.');
+        }
+        if (code === 'STUDENT_EXACT_SESSION_REQUIRED') {
+          throw new AuthServiceError(code, 400, 'Pilih satu sesi siswa yang sudah diverifikasi.');
+        }
         throw new AuthServiceError(code, status, 'Gagal mencabut sesi target.');
       }
 

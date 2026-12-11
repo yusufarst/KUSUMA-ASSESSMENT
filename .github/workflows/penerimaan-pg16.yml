@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: kusuma-pg16-main
+  group: kusuma-pg16-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -79,3 +79,62 @@ jobs:
           path: bukti-sl11-rc11-pg16.json
           if-no-files-found: warn
           retention-days: 3
+
+  postgres16-successor:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'yusufarst/KUSUMA-ASSESSMENT' && startsWith(github.ref, 'refs/heads/codex/pg16-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Checkout kandidat sintetis
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Cocokkan commit kandidat dengan commit workflow
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Siapkan Node.js 24
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Pasang dependensi backend
+        working-directory: apps/server
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm run build
+      - name: Pasang dependensi ekspor web
+        working-directory: apps/web
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+      - name: Uji ledger, pemulihan, publikasi, ekspor serta beban SQL dan HTTP skala sekolah
+        run: node scripts/ci/uji-sesi-multiperangkat-pg16.mjs --api --release-gate --school-load --school-http
+      - name: Regresi web lengkap
+        working-directory: apps/web
+        run: npm test
+      - name: Regresi server lengkap dengan klaster historis terisolasi
+        working-directory: apps/server
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = yusufarst/KUSUMA-ASSESSMENT
+          case "$GITHUB_REF" in refs/heads/codex/pg16-*) ;; *) exit 1 ;; esac
+          if docker container inspect mas-v4-sl2-postgres16 >/dev/null 2>&1 ||
+             docker volume inspect mas_v4_sl2_pg16_data >/dev/null 2>&1; then
+            exit 1
+          fi
+          export TZ=Asia/Jakarta
+          export MAS_CLUSTER_ISOLATION_PROVIDER=DOCKER_SL2
+          export MAS_DB_HOST=127.0.0.1 MAS_DB_PORT=55432 MAS_DB_RUNTIME_USER=mas_app_runtime
+          export MAS_PG_DATABASE=mas_v4_sl2_dev MAS_DB_NAME=mas_v4_sl2_dev
+          for key in MAS_PG_BOOTSTRAP_PASSWORD MAS_PG_MIGRATOR_PASSWORD MAS_PG_RUNTIME_PASSWORD MAS_PG_MAINTENANCE_PASSWORD MAS_JWT_SECRET; do
+            value="$(openssl rand -hex 32)"
+            printf '::add-mask::%s\n' "$value"
+            export "$key=$value"
+          done
+          export MAS_DB_RUNTIME_PASSWORD="$MAS_PG_RUNTIME_PASSWORD"
+          trap 'docker compose -f docker-compose.sl2.yml down --volumes --timeout 10' EXIT
+          docker compose -f docker-compose.sl2.yml up -d --wait --wait-timeout 90
+          docker exec mas-v4-sl2-postgres16 createdb -U postgres mas_v4_sl2_test
+          npm run db:migrate -- --database mas_v4_sl2_dev --bootstrap-new-database
+          npm run db:migrate -- --database mas_v4_sl2_test --bootstrap-new-database
+          npm test

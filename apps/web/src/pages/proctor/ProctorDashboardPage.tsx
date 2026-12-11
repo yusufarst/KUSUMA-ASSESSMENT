@@ -11,6 +11,7 @@ import {
   BarChart3,
   CheckCircle2,
   Clock,
+  Filter,
   History,
   KeyRound,
   Monitor,
@@ -32,6 +33,7 @@ import { GuidedEmptyState } from '@/components/patterns/GuidedEmptyState';
 import { HumanReadableErrorAlert } from '@/components/patterns/HumanReadableErrorAlert';
 import { useLiveAnnouncer } from '@/components/patterns/LiveAnnouncer';
 import { PageHeaderWithContext } from '@/components/patterns/PageHeaderWithContext';
+import { DeviceMonitoringHelp } from '@/components/patterns/DeviceMonitoringHelp';
 import { ProctorScheduleHistoryPanel } from '@/components/proctor/ProctorScheduleHistoryPanel';
 import { RevisionNoticeDeliveryPanel } from '@/components/proctor/RevisionNoticeDeliveryPanel';
 import { RoomAdministrationPanel } from '@/components/proctor/RoomAdministrationPanel';
@@ -60,8 +62,15 @@ import {
   makeExamSessionChannelName,
 } from '@/lib/examOutbox';
 import { InsforgeApiError } from '@/lib/insforge';
+import { resolveMonitoringVisualStatus } from '@/lib/monitoringStatusModel';
 import { selectDefaultOfficialSession } from '@/lib/officialSessionSelection';
+import {
+  readScopedUiState,
+  writeScopedUiState,
+  type ScopedUiContextKey,
+} from '@/lib/scrollPreservation';
 import { getAuthoritativeServerNowMs } from '@/lib/serverClock';
+import { openRealtimeStream, type RealtimeStreamStatus } from '@/lib/sl5/realtimeStream';
 import { recordStaffRevisionEvents } from '@/lib/sl5/revisionNoticeDelivery';
 import {
   fetchProctorAssignments,
@@ -104,6 +113,12 @@ interface UnifiedParticipantRow {
   grade_label?: string;
   mapel_label?: string;
   status: ProctorParticipantStatus;
+  attempt_raw_status?: string;
+  pending_reason?: string | null;
+  pending_grace_until?: string | null;
+  is_blocked?: boolean;
+  is_stopped?: boolean;
+  last_heartbeat_at?: string | null;
   violation_count: number;
   violation_tokens_used: number;
   reentry_tokens_used: number;
@@ -113,6 +128,49 @@ interface UnifiedParticipantRow {
   is_completed_selesai: boolean;
   violationHistory: LiveViolationLogEntry[];
 }
+
+/**
+ * Isolated 30-second countdown warning banner so periodic clock ticks never re-render
+ * the parent ProctorDashboardPage, participant table, or seat map.
+ */
+const SessionEndingWarningBanner = React.memo(function SessionEndingWarningBanner({
+  assignment,
+}: {
+  assignment: ProctorOfficialAssignment | null;
+}) {
+  const [nowServerMs, setNowServerMs] = useState<number>(() => getAuthoritativeServerNowMs());
+
+  useEffect(() => {
+    setNowServerMs(getAuthoritativeServerNowMs());
+    const id = window.setInterval(() => {
+      setNowServerMs(getAuthoritativeServerNowMs());
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  if (
+    !assignment ||
+    assignment.session_status !== 'AKTIF' ||
+    !assignment.tanggal ||
+    !assignment.jam_selesai
+  ) {
+    return null;
+  }
+  const rawTime = assignment.jam_selesai.trim();
+  const hms = /^\d{2}:\d{2}$/.test(rawTime) ? `${rawTime}:00` : rawTime;
+  const endMs = Date.parse(`${assignment.tanggal}T${hms}+07:00`);
+  if (Number.isNaN(endMs)) return null;
+  const diffMs = endMs - nowServerMs;
+  if (diffMs <= 0 || diffMs > 10 * 60 * 1000) return null;
+  const minutesLeft = Math.max(1, Math.ceil(diffMs / 60_000));
+
+  return (
+    <Alert variant="warning" title="Waktu Sesi Hampir Berakhir">
+      Sesi {assignment.nama_sesi} berakhir dalam {minutesLeft} menit ({assignment.jam_selesai} WIB).
+      Ingatkan peserta untuk memeriksa kelengkapan dan mengumpulkan jawaban sebelum waktu habis.
+    </Alert>
+  );
+});
 
 function formatStatusLabel(status: ProctorParticipantStatus): {
   label: string;
@@ -154,6 +212,12 @@ function toLiveUnifiedRow(p: LiveProctorParticipantRow): UnifiedParticipantRow {
     grade_label: p.grade_label ?? (p.kelas.match(/^(XII|XI|X)\b/i)?.[1]?.toUpperCase() || '-'),
     mapel_label: p.mapel,
     status: p.status,
+    attempt_raw_status: p.attempt_raw_status,
+    pending_reason: p.pending_reason,
+    pending_grace_until: p.pending_grace_until,
+    is_blocked: p.is_blocked,
+    is_stopped: p.is_stopped,
+    last_heartbeat_at: p.last_heartbeat_at,
     violation_count: p.violation_count,
     violation_tokens_used: p.violation_tokens_used,
     reentry_tokens_used: p.reentry_tokens_used,
@@ -234,15 +298,10 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   const [roomProgressOpen, setRoomProgressOpen] = useState(false);
   const [tokenProjectorOpen, setTokenProjectorOpen] = useState(false);
   const [proctorTab, setProctorTab] = useState<'monitoring' | 'room_admin' | 'schedule'>('monitoring');
-  const [nowServerMs, setNowServerMs] = useState<number>(() => getAuthoritativeServerNowMs());
-
-  useEffect(() => {
-    setNowServerMs(getAuthoritativeServerNowMs());
-    const id = window.setInterval(() => {
-      setNowServerMs(getAuthoritativeServerNowMs());
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [seatCols, setSeatCols] = useState<number>(6);
+  const [seatAnimationsEnabled, setSeatAnimationsEnabled] = useState<boolean>(true);
+  const [sseStreamStatus, setSseStreamStatus] = useState<RealtimeStreamStatus>('CONNECTING');
 
   // Live InsForge state
   const [loadingAssignments, setLoadingAssignments] = useState(false);
@@ -299,18 +358,24 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
-  const [outboxTelemetryView, setOutboxTelemetryView] = useState<{
-    cursorId: number;
-    lastRttMs: number | null;
-  }>({ cursorId: 0, lastRttMs: null });
 
   // Control dialogs & in-flight guards
   const [busyAttemptId, setBusyAttemptId] = useState<string | null>(null);
   const actionInFlightRef = useRef<Set<string>>(new Set());
   const outboxCursorRef = useRef<number>(0);
+  const outboxBarRef = useRef<HTMLDivElement | null>(null);
   const seenOutboxIdsRef = useRef<Set<number>>(new Set());
   const pollFailuresRef = useRef<number>(0);
   const lastRoomReconcileMsRef = useRef<number>(0);
+  const lastWakeReconcileMsRef = useRef<number>(0);
+  const roomSnapshotInFlightRef = useRef<boolean>(false);
+
+  const updateOutboxTelemetryDom = useCallback((cursorId: number, lastRttMs: number | null) => {
+    const el = outboxBarRef.current;
+    if (!el) return;
+    el.setAttribute('data-proctor-outbox-cursor', String(cursorId));
+    el.setAttribute('data-proctor-outbox-rtt-ms', lastRttMs !== null ? String(lastRttMs) : '');
+  }, []);
 
   const [historyTarget, setHistoryTarget] = useState<{
     nama: string;
@@ -474,6 +539,8 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   const loadOfficialRoomSnapshot = useCallback(
     async (sesiId: string, ruangId: string, showSpinner = false) => {
       if (!isLive || !session?.accessToken || !sesiId || !ruangId) return;
+      if (roomSnapshotInFlightRef.current && !showSpinner) return;
+      roomSnapshotInFlightRef.current = true;
       if (showSpinner) setLoadingRoomData(true);
       try {
         const res = await fetchProctorOfficialRoomData(session.accessToken, {
@@ -500,6 +567,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
           );
         }
       } finally {
+        roomSnapshotInFlightRef.current = false;
         if (showSpinner) setLoadingRoomData(false);
       }
     },
@@ -588,7 +656,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
       outboxCursorRef.current = 0;
       seenOutboxIdsRef.current.clear();
       pollFailuresRef.current = 0;
-      setOutboxTelemetryView({ cursorId: 0, lastRttMs: null });
+      updateOutboxTelemetryDom(0, null);
       void loadOfficialRoomSnapshot(selectedSesiId, selectedLiveRoom, true);
     } else if (mode === 'PRACTICE' && activePracticeAssignment) {
       void loadPracticeSnapshot(activePracticeAssignment, true);
@@ -601,9 +669,10 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     mode,
     selectedLiveRoom,
     selectedSesiId,
+    updateOutboxTelemetryDom,
   ]);
 
-  // Cursor-based outbox poller ONLY for active Official rooms (avoids unnecessary polling on inactive sessions or Practice mode)
+  // RC11 Unified Realtime (SSE primary + bounded adaptive fallback polling + anti-storm wake cooldown)
   useEffect(() => {
     if (
       !isLive ||
@@ -614,11 +683,15 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
       !activeOfficialAssignment ||
       activeOfficialAssignment.session_status !== 'AKTIF'
     ) {
+      setSseStreamStatus('CLOSED');
       return;
     }
 
     let cancelled = false;
     let pollTimeoutId: number | null = null;
+    let sseCoalesceTimeoutId: number | null = null;
+    let wakeJitterTimeoutId: number | null = null;
+    let currentSseStatus: RealtimeStreamStatus = 'CONNECTING';
     const pollChannels = Array.from(
       new Set(
         activeOfficialAssignment.companion_ruang_ids &&
@@ -629,6 +702,51 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     );
     const primaryChannel = pollChannels[0]!;
     const channelName = makeExamSessionChannelName(selectedSesiId, primaryChannel);
+
+    const scheduleCoalescedRefresh = () => {
+      if (cancelled || sseCoalesceTimeoutId !== null) return;
+      sseCoalesceTimeoutId = window.setTimeout(() => {
+        sseCoalesceTimeoutId = null;
+        if (!cancelled) {
+          void loadOfficialRoomSnapshot(selectedSesiId, selectedLiveRoom, false);
+        }
+      }, 250);
+    };
+
+    const streamHandle = openRealtimeStream({
+      channel: channelName,
+      getAccessToken: () => session.accessToken ?? null,
+      onStatus: (nextStatus) => {
+        if (cancelled) return;
+        currentSseStatus = nextStatus;
+        setSseStreamStatus(nextStatus);
+        if (nextStatus === 'OPEN') {
+          pollFailuresRef.current = 0;
+          setOutboxStaleWarning(null);
+        }
+      },
+      onEvent: (evt) => {
+        if (cancelled) return;
+        if (evt.id && /^\d+$/.test(evt.id)) {
+          const idNum = Number(evt.id);
+          if (idNum > outboxCursorRef.current) {
+            outboxCursorRef.current = idNum;
+            updateOutboxTelemetryDom(idNum, null);
+          }
+        }
+        if (evt.event === 'connected') return;
+        if (evt.event === 'question_revised_staff' && evt.data && typeof evt.data === 'object') {
+          recordStaffRevisionEvents([
+            {
+              event_name: evt.event,
+              payload: evt.data as Record<string, unknown>,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+        }
+        scheduleCoalescedRefresh();
+      },
+    });
 
     const runOutboxTick = async (forceReconcile = false) => {
       if (cancelled || !session?.accessToken) return;
@@ -655,10 +773,10 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
         if (evalRes.nextCursorId > outboxCursorRef.current) {
           outboxCursorRef.current = evalRes.nextCursorId;
         }
-        setOutboxTelemetryView({
-          cursorId: outboxCursorRef.current,
-          lastRttMs: typeof res.measuredLatencyMs === 'number' ? res.measuredLatencyMs : null,
-        });
+        updateOutboxTelemetryDom(
+          outboxCursorRef.current,
+          typeof res.measuredLatencyMs === 'number' ? res.measuredLatencyMs : null
+        );
         setOutboxStaleWarning(null);
 
         const elapsedSinceRefresh = Date.now() - lastRoomReconcileMsRef.current;
@@ -684,14 +802,14 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
       }
 
       if (!cancelled) {
+        const isHidden = typeof document !== 'undefined' ? document.hidden : false;
+        const sseHealthy = currentSseStatus === 'OPEN';
         const nextDelayMs = computeNextPollDelayMs({
           consecutiveFailures: pollFailuresRef.current,
-          isHidden: typeof document !== 'undefined' ? document.hidden : false,
-          config: {
-            baseIntervalMs: 9_000,
-            hiddenIntervalMs: 20_000,
-            maxBackoffMs: 45_000,
-          },
+          isHidden,
+          config: sseHealthy
+            ? { baseIntervalMs: 45_000, hiddenIntervalMs: 60_000, maxBackoffMs: 60_000 }
+            : { baseIntervalMs: 9_000, hiddenIntervalMs: 25_000, maxBackoffMs: 45_000 },
         });
         pollTimeoutId = window.setTimeout(() => {
           void runOutboxTick(false);
@@ -702,16 +820,27 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     const initialDelay = computeNextPollDelayMs({
       consecutiveFailures: 0,
       isHidden: typeof document !== 'undefined' ? document.hidden : false,
-      config: { baseIntervalMs: 9_000, hiddenIntervalMs: 20_000, maxBackoffMs: 45_000 },
+      config: { baseIntervalMs: 9_000, hiddenIntervalMs: 25_000, maxBackoffMs: 45_000 },
     });
     pollTimeoutId = window.setTimeout(() => {
       void runOutboxTick(false);
     }, initialDelay);
 
+    // Anti-storm wake/focus reconcile: 8s cooldown + small jitter
     const onWakeReconcile = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      if (pollTimeoutId !== null) window.clearTimeout(pollTimeoutId);
-      void runOutboxTick(true);
+      const now = Date.now();
+      if (now - lastWakeReconcileMsRef.current < 8_000) return;
+      lastWakeReconcileMsRef.current = now;
+      streamHandle.nudge();
+      if (wakeJitterTimeoutId !== null) window.clearTimeout(wakeJitterTimeoutId);
+      const jitterMs = Math.floor(Math.random() * 600);
+      wakeJitterTimeoutId = window.setTimeout(() => {
+        wakeJitterTimeoutId = null;
+        if (cancelled) return;
+        if (pollTimeoutId !== null) window.clearTimeout(pollTimeoutId);
+        void runOutboxTick(true);
+      }, jitterMs);
     };
 
     document.addEventListener('visibilitychange', onWakeReconcile);
@@ -719,7 +848,10 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
 
     return () => {
       cancelled = true;
+      streamHandle.close();
       if (pollTimeoutId !== null) window.clearTimeout(pollTimeoutId);
+      if (sseCoalesceTimeoutId !== null) window.clearTimeout(sseCoalesceTimeoutId);
+      if (wakeJitterTimeoutId !== null) window.clearTimeout(wakeJitterTimeoutId);
       document.removeEventListener('visibilitychange', onWakeReconcile);
       window.removeEventListener('focus', onWakeReconcile);
     };
@@ -732,6 +864,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     selectedLiveRoom,
     selectedSesiId,
     session?.accessToken,
+    updateOutboxTelemetryDom,
   ]);
 
   const activeRoomId = selectedLiveRoom;
@@ -740,18 +873,96 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     () => liveParticipants.map(toLiveUnifiedRow),
     [liveParticipants]
   );
-  // SL6 F02: seat order = official canonical order of the already-loaded room snapshot (no extra requests).
+  // SL6 F02 + RC11: seat order = official canonical order with stable 1-based physical seat numbers (never renumbered).
   const [roomView, setRoomView] = useState<'LIST' | 'SEATS'>('LIST');
-  const seatCells: SeatCell[] = useMemo(
-    () =>
-      [...currentRoomParticipants]
-        .sort((a, b) => compareStudentsCanonically({ kelas: a.kelas, nama: a.nama, nis: a.nis }, { kelas: b.kelas, nama: b.nama, nis: b.nis }))
-        .map((p) => {
-          const meta = formatStatusLabel(p.status);
-          return { key: p.rowKey, nama: p.nama, kelas: p.kelas, groupLabel: p.nama_ruang_kelompok ?? p.ruang_id, statusLabel: meta.label, tone: meta.variant };
-        }),
-    [currentRoomParticipants]
+
+  // RC11 Scoped UI & scroll preservation (cleared on logout/role-switch/401/403)
+  const uiScopeCtx: ScopedUiContextKey = useMemo(
+    () => ({
+      userId: session?.userId ?? null,
+      role: session?.role ?? null,
+      routeKey: section === 'tokens' ? 'proctor-tokens' : 'proctor-dashboard',
+      sessionId: selectedSesiId || null,
+      roomId: selectedLiveRoom || null,
+    }),
+    [section, selectedLiveRoom, selectedSesiId, session?.role, session?.userId]
   );
+
+  useEffect(() => {
+    const saved = readScopedUiState(uiScopeCtx);
+    if (!saved) return;
+    if (saved.viewMode === 'list') setRoomView('LIST');
+    else if (saved.viewMode === 'seat') setRoomView('SEATS');
+    if (typeof saved.seatCols === 'number') setSeatCols(saved.seatCols);
+    if (typeof saved.animationsEnabled === 'boolean') setSeatAnimationsEnabled(saved.animationsEnabled);
+    if (typeof saved.scrollY === 'number' && saved.scrollY > 0 && typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: saved.scrollY!, behavior: 'auto' });
+      });
+    }
+  }, [uiScopeCtx]);
+
+  useEffect(() => {
+    writeScopedUiState(uiScopeCtx, {
+      viewMode: roomView === 'SEATS' ? 'seat' : 'list',
+      seatCols,
+      animationsEnabled: seatAnimationsEnabled,
+    });
+  }, [roomView, seatAnimationsEnabled, seatCols, uiScopeCtx]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let rafId: number | null = null;
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        writeScopedUiState(uiScopeCtx, { scrollY: window.scrollY });
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [uiScopeCtx]);
+
+  const seatCells: SeatCell[] = useMemo(() => {
+    const nowMs = getAuthoritativeServerNowMs();
+    return [...currentRoomParticipants]
+      .sort((a, b) =>
+        compareStudentsCanonically(
+          { kelas: a.kelas, nama: a.nama, nis: a.nis },
+          { kelas: b.kelas, nama: b.nama, nis: b.nis }
+        )
+      )
+      .map((p, idx) => {
+        const meta = formatStatusLabel(p.status);
+        const resolved = resolveMonitoringVisualStatus({
+          status: p.status,
+          attemptStatus: p.attempt_raw_status,
+          isBlocked: p.is_blocked,
+          isStopped: p.is_stopped,
+          pendingReason: p.pending_reason,
+          pendingGraceUntil: p.pending_grace_until,
+          violationCount: p.violation_count,
+          lastHeartbeatAt: p.last_heartbeat_at,
+          serverNowMs: nowMs,
+          clientDataStale: Boolean(outboxStaleWarning || !isOnline),
+        });
+        return {
+          key: p.rowKey,
+          seatNumber: idx + 1,
+          nama: p.nama,
+          kelas: p.kelas,
+          groupLabel: p.nama_ruang_kelompok ?? p.ruang_id,
+          statusLabel: meta.label,
+          tone: meta.variant,
+          resolved,
+          violationCount: p.violation_count,
+        };
+      });
+  }, [currentRoomParticipants, isOnline, outboxStaleWarning]);
 
   const needsAttentionCount = useMemo(
     () =>
@@ -786,24 +997,6 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
       ).length,
     [currentRoomParticipants]
   );
-
-  const activeSessionEndingMinutesLeft = useMemo(() => {
-    if (
-      !activeOfficialAssignment ||
-      activeOfficialAssignment.session_status !== 'AKTIF' ||
-      !activeOfficialAssignment.tanggal ||
-      !activeOfficialAssignment.jam_selesai
-    ) {
-      return null;
-    }
-    const rawTime = activeOfficialAssignment.jam_selesai.trim();
-    const hms = /^\d{2}:\d{2}$/.test(rawTime) ? `${rawTime}:00` : rawTime;
-    const endMs = Date.parse(`${activeOfficialAssignment.tanggal}T${hms}+07:00`);
-    if (Number.isNaN(endMs)) return null;
-    const diffMs = endMs - nowServerMs;
-    if (diffMs <= 0 || diffMs > 10 * 60 * 1000) return null;
-    return Math.max(1, Math.ceil(diffMs / 60_000));
-  }, [activeOfficialAssignment, nowServerMs]);
 
   const completionPct =
     currentRoomParticipants.length > 0
@@ -1094,7 +1287,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
   };
 
   const handleManualRefresh = () => {
-    if (!isLive) return;
+    if (!isLive || loadingAssignments || loadingRoomData) return;
     setActionError(null);
     setActionNotice(null);
     if (mode === 'OFFICIAL' && selectedSesiId && selectedLiveRoom) {
@@ -1106,6 +1299,13 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
     }
   };
 
+  const activeFilterCount =
+    (groupFilter !== 'ALL' ? 1 : 0) +
+    (gradeFilter !== 'ALL' ? 1 : 0) +
+    (rombelFilter !== 'ALL' ? 1 : 0) +
+    (mapelFilter !== 'ALL' ? 1 : 0) +
+    (statusFilter !== 'ALL' ? 1 : 0);
+
   return (
     <RoleShell>
       <div className="space-y-4">
@@ -1115,11 +1315,11 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
           title={section === 'tokens' ? 'Kode Pengawas & Tindak Lanjut' : t.proctor.title}
           whatCanIDoHere={
             section === 'tokens'
-              ? 'Berikan Kode Masuk Lagi (re-entry) atau Kode Buka Blokir (maks. 3×) kepada peserta yang membutuhkan bantuan.'
+              ? 'Bantu peserta dengan Kode Masuk Lagi atau Kode Buka Blokir. Buka blokir paling banyak tiga kali.'
               : t.proctor.desc
           }
-          secondaryActions={
-            <div className="flex flex-col items-start gap-2 sm:items-end">
+          actionBar={
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <AccessibleTabs
                 ariaLabel="Pilih mode pengawasan"
                 activeTab={mode}
@@ -1134,16 +1334,18 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                   { id: 'PRACTICE', label: t.proctor.modePractice },
                 ]}
               />
-              <div className="flex min-h-[34px] flex-wrap items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {mode === 'OFFICIAL' && isLive && activeOfficialAssignment?.session_status === 'AKTIF' && (
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setTokenProjectorOpen(true)}
+                    title="Proyeksikan Token Sesi"
+                    aria-label="Proyeksikan Token"
                     className="whitespace-nowrap shrink-0"
                   >
                     <Monitor className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
-                    <span>Proyeksikan Token</span>
+                    <span>Token</span>
                   </Button>
                 )}
                 {mode === 'OFFICIAL' && (
@@ -1151,20 +1353,23 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                     variant="outline"
                     size="sm"
                     onClick={() => setRoomProgressOpen(true)}
+                    title="Lihat Progres Ruang"
+                    aria-label="Progres Ruang"
                     className="whitespace-nowrap shrink-0"
                   >
                     <BarChart3 className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
-                    <span>Progres Ruang</span>
+                    <span>Progres</span>
                   </Button>
                 )}
                 {isLive && (
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={loadingAssignments || loadingRoomData}
                     aria-busy={loadingAssignments || loadingRoomData}
+                    aria-label="Muat Ulang"
+                    title="Muat ulang data pengawasan"
                     onClick={handleManualRefresh}
-                    className="whitespace-nowrap shrink-0"
+                    className="whitespace-nowrap shrink-0 px-2.5"
                   >
                     <RefreshCw
                       className={cn(
@@ -1173,7 +1378,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                       )}
                       aria-hidden="true"
                     />
-                    <span>Muat Ulang</span>
+                    <span className="sr-only">Muat Ulang</span>
                   </Button>
                 )}
               </div>
@@ -1216,11 +1421,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
 
         <AnnouncementBanner />
 
-        {activeSessionEndingMinutesLeft !== null && (
-          <Alert variant="warning" title="Waktu Sesi Hampir Berakhir">
-            Sesi {activeOfficialAssignment?.nama_sesi} berakhir dalam {activeSessionEndingMinutesLeft} menit ({activeOfficialAssignment?.jam_selesai} WIB). Ingatkan peserta untuk memeriksa kelengkapan dan mengumpulkan jawaban sebelum waktu habis.
-          </Alert>
-        )}
+        <SessionEndingWarningBanner assignment={activeOfficialAssignment} />
 
         <RevisionNoticeDeliveryPanel accessToken={session.accessToken} enabled={isLive && mode === 'OFFICIAL'} />
 
@@ -1530,9 +1731,11 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
               </details>
               <div className="space-y-3">
               <div
+                ref={outboxBarRef}
                 className="flex flex-wrap items-center justify-between gap-2"
-                data-proctor-outbox-cursor={outboxTelemetryView.cursorId}
-                data-proctor-outbox-rtt-ms={outboxTelemetryView.lastRttMs ?? ''}
+                data-proctor-outbox-cursor="0"
+                data-proctor-outbox-rtt-ms=""
+                data-proctor-sse-status={sseStreamStatus}
               >
                 <div
                   className="flex flex-wrap items-center gap-2"
@@ -1604,7 +1807,9 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                 {isLive && (
                   <p className="text-xs tabular-nums text-[var(--fg-muted)]">
                     {activeOfficialAssignment?.session_status === 'AKTIF'
-                      ? 'Pembaruan otomatis aktif'
+                      ? sseStreamStatus === 'OPEN'
+                        ? 'Pembaruan langsung aktif'
+                        : 'Pembaruan otomatis aktif'
                       : `Sesi ${activeOfficialAssignment?.session_status ?? ''}`}
                     {lastSyncedWib ? ` • Diperbarui ${lastSyncedWib}` : ''}
                   </p>
@@ -1642,96 +1847,115 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                 </p>
               </div>
 
-              {/* Integrated Search & Multi-Dimensional Filter Toolbar */}
-              <div className="grid grid-cols-1 gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3 sm:grid-cols-12 sm:px-5">
-                <div role="search" className="relative sm:col-span-4">
-                  <Label htmlFor={searchInputId} className="sr-only">
-                    Cari Nama atau NIS
-                  </Label>
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]"
-                    aria-hidden="true"
-                  />
-                  <Input
-                    id={searchInputId}
-                    type="search"
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Cari nama peserta, NIS, kelas, atau mata pelajaran..."
-                    className="pl-9"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <Select
-                    aria-label="Filter kelompok penempatan"
-                    value={groupFilter}
-                    onChange={(e) => setGroupFilter(e.target.value)}
+              {/* RC11 Integrated Search & Single-Row Desktop Filter Bar (Cari → Kelompok → Jenjang → Rombel → Mapel → Status) */}
+              <div className="space-y-2.5 border-b border-[var(--border-subtle)] px-4 py-3 sm:px-5">
+                <div className="flex items-center gap-2 lg:hidden">
+                  <div role="search" className="relative flex-1">
+                    <Label htmlFor={`${searchInputId}-mobile`} className="sr-only">
+                      Cari Nama atau NIS
+                    </Label>
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      id={`${searchInputId}-mobile`}
+                      type="search"
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                      placeholder="Cari nama, NIS, kelas, mapel..."
+                      className="pl-9"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={mobileFiltersOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
+                    aria-expanded={mobileFiltersOpen}
+                    aria-label="Tampilkan atau sembunyikan filter peserta"
+                    onClick={() => setMobileFiltersOpen((v) => !v)}
+                    className="shrink-0"
                   >
-                    <option value="ALL">Semua Kelompok</option>
-                    {availableGroupFilters.map(([gid, gname]) => (
-                      <option key={gid} value={gid}>
-                        {gname}
-                      </option>
-                    ))}
-                  </Select>
+                    <Filter className="h-4 w-4" aria-hidden="true" />
+                    <span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+                  </Button>
                 </div>
-                <div className="sm:col-span-2">
-                  <Select
-                    aria-label="Filter jenjang peserta"
-                    value={gradeFilter}
-                    onChange={(e) => {
-                      setGradeFilter(e.target.value);
-                      setRombelFilter('ALL');
-                    }}
-                  >
-                    <option value="ALL">Semua Jenjang</option>
-                    {availableGradeFilters.map((g) => (
-                      <option key={g} value={g}>
-                        Kelas {g}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                <div className="sm:col-span-2">
-                  <Select
-                    aria-label="Filter rombel atau mapel"
-                    value={rombelFilter}
-                    onChange={(e) => setRombelFilter(e.target.value)}
-                  >
-                    <option value="ALL">Semua Rombel</option>
-                    {availableRombelFilters.map((rb) => (
-                      <option key={rb} value={rb}>
-                        {rb}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                <div className="sm:col-span-2">
-                  <Label htmlFor={statusSelectId} className="sr-only">
-                    Filter Status Peserta
-                  </Label>
-                  <Select
-                    id={statusSelectId}
-                    aria-label="Filter status peserta"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as StatusQuickFilter)}
-                  >
-                    <option value="ALL">Semua Status</option>
-                    <option value="NEED_HELP">Butuh Bantuan</option>
-                    <option value="IN_PROGRESS">Sedang Mengerjakan</option>
-                    <option value="NOT_STARTED">Belum Mulai</option>
-                    <option value="SUBMITTED">Sudah Selesai</option>
-                    <option value="STOPPED">Dihentikan</option>
-                  </Select>
-                </div>
-                {availableMapelFilters.length > 1 && (
-                  <div className="sm:col-span-4">
+
+                <div
+                  className={cn(
+                    'grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid lg:grid-cols-12 lg:items-center',
+                    mobileFiltersOpen ? 'grid' : 'hidden'
+                  )}
+                >
+                  <div role="search" className="relative hidden lg:col-span-3 lg:block">
+                    <Label htmlFor={searchInputId} className="sr-only">
+                      Cari Nama atau NIS
+                    </Label>
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      id={searchInputId}
+                      type="search"
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                      placeholder="Cari peserta, NIS, kelas..."
+                      className="pl-9"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <Select
+                      aria-label="Filter kelompok penempatan"
+                      value={groupFilter}
+                      onChange={(e) => setGroupFilter(e.target.value)}
+                    >
+                      <option value="ALL">Semua Kelompok</option>
+                      {availableGroupFilters.map(([gid, gname]) => (
+                        <option key={gid} value={gid}>
+                          {gname}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="lg:col-span-1">
+                    <Select
+                      aria-label="Filter jenjang peserta"
+                      value={gradeFilter}
+                      onChange={(e) => {
+                        setGradeFilter(e.target.value);
+                        setRombelFilter('ALL');
+                      }}
+                    >
+                      <option value="ALL">Jenjang</option>
+                      {availableGradeFilters.map((g) => (
+                        <option key={g} value={g}>
+                          Kelas {g}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="lg:col-span-2">
+                    <Select
+                      aria-label="Filter rombel peserta"
+                      value={rombelFilter}
+                      onChange={(e) => setRombelFilter(e.target.value)}
+                    >
+                      <option value="ALL">Semua Rombel</option>
+                      {availableRombelFilters.map((rb) => (
+                        <option key={rb} value={rb}>
+                          {rb}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="lg:col-span-2">
                     <Select
                       aria-label="Filter mata pelajaran ruang fisik"
                       value={mapelFilter}
                       onChange={(e) => setMapelFilter(e.target.value)}
                     >
-                      <option value="ALL">Semua Mapel ({availableMapelFilters.length})</option>
+                      <option value="ALL">Semua Mapel</option>
                       {availableMapelFilters.map((m) => (
                         <option key={m} value={m}>
                           {m}
@@ -1739,7 +1963,25 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                       ))}
                     </Select>
                   </div>
-                )}
+                  <div className="lg:col-span-2">
+                    <Label htmlFor={statusSelectId} className="sr-only">
+                      Filter Status Peserta
+                    </Label>
+                    <Select
+                      id={statusSelectId}
+                      aria-label="Filter status peserta"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value as StatusQuickFilter)}
+                    >
+                      <option value="ALL">Semua Status</option>
+                      <option value="NEED_HELP">Butuh Bantuan</option>
+                      <option value="IN_PROGRESS">Sedang Mengerjakan</option>
+                      <option value="NOT_STARTED">Belum Mulai</option>
+                      <option value="SUBMITTED">Sudah Selesai</option>
+                      <option value="STOPPED">Dihentikan</option>
+                    </Select>
+                  </div>
+                </div>
               </div>
 
               {isLive && (
@@ -1791,10 +2033,26 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
               {isLive && roomView === 'SEATS' && seatCells.length > 0 ? (
                 <SeatingLayoutGrid
                   seats={seatCells}
+                  cols={seatCols}
+                  onColsChange={setSeatCols}
+                  animationsEnabled={seatAnimationsEnabled}
+                  onAnimationsChange={setSeatAnimationsEnabled}
+                  clientDataStale={Boolean(outboxStaleWarning || !isOnline)}
+                  lastUpdatedLabel={lastSyncedWib}
                   onSelect={(key) => {
                     const row = currentRoomParticipants.find((r) => r.rowKey === key);
-                    if (row) setSearchText(row.nama);
-                    setRoomView('LIST');
+                    if (!row) return;
+                    if (row.attempt_id) {
+                      setGovernanceTarget({
+                        attemptId: row.attempt_id,
+                        idSiswa: row.id_siswa,
+                        studentName: row.nama,
+                        ruangId: row.ruang_id,
+                      });
+                    } else {
+                      setSearchText(row.nama);
+                      setRoomView('LIST');
+                    }
                   }}
                 />
               ) : loadingRoomData && currentRoomParticipants.length === 0 ? (
@@ -1869,10 +2127,20 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                       key: 'status',
                       header: 'Status',
                       render: (p) => {
-                        const st = formatStatusLabel(p.status);
+                        const resolved = resolveMonitoringVisualStatus({
+                          status: p.status,
+                          attemptStatus: p.attempt_raw_status,
+                          isBlocked: p.is_blocked,
+                          isStopped: p.is_stopped,
+                          pendingReason: p.pending_reason,
+                          pendingGraceUntil: p.pending_grace_until,
+                          violationCount: p.violation_count,
+                          lastHeartbeatAt: p.last_heartbeat_at,
+                          clientDataStale: Boolean(outboxStaleWarning || !isOnline),
+                        });
                         return (
-                          <Badge variant={st.variant} dot>
-                            {st.label}
+                          <Badge variant={resolved.tone} dot>
+                            {resolved.label}
                           </Badge>
                         );
                       },
@@ -1980,7 +2248,7 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
                                 size="xs"
                                 triggerLabel={`Tindakan untuk ${p.nama}`}
                                 items={[
-                                  ...(isLive && p.attempt_id && !p.is_completed_selesai
+                                  ...(session.role === 'ADMIN' && isLive && p.attempt_id && !p.is_completed_selesai
                                     ? [
                                         {
                                           id: 'device-recovery',
@@ -2250,6 +2518,8 @@ export const ProctorDashboardPage: React.FC<ProctorDashboardPageProps> = ({
         riskTone="destructive"
         onConfirm={() => handleConfirmStop()}
       />
+
+      {section !== 'tokens' && <DeviceMonitoringHelp />}
 
       {session?.accessToken && (
         <AttemptGovernanceDialog

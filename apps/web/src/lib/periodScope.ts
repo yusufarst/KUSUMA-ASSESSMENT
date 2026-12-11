@@ -327,10 +327,11 @@ export async function fetchAllExamPeriods(
   accessToken: string
 ): Promise<ActiveExamPeriodMeta[]> {
   try {
-    return await queryInsforgeRecords<ActiveExamPeriodMeta>(
-      'exam_periods?select=period_id,nama_periode,academic_year,semester,exam_type,start_date,end_date,is_current,status&order=is_current.desc,start_date.desc,period_id.asc',
+    const periods = await queryInsforgeRecords<ActiveExamPeriodMeta>(
+      'exam_periods?select=period_id,nama_periode,academic_year,semester,exam_type,start_date,end_date,is_current,status&order=start_date.desc,period_id.asc',
       accessToken
     );
+    return [...periods].sort((a, b) => Number(b.is_current) - Number(a.is_current));
   } catch {
     return [];
   }

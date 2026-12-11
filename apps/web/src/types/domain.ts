@@ -128,7 +128,14 @@ export interface QuestionAnswerState {
   isDoubt: boolean;
 }
 
-export type OverallSaveStatus = 'IDLE' | 'LOCAL_SAVED' | 'SYNCING' | 'SERVER_CONFIRMED' | 'SYNC_DELAYED';
+export type OverallSaveStatus =
+  | 'IDLE'
+  | 'LOCAL_SAVED'
+  | 'SYNCING'
+  | 'SERVER_CONFIRMED'
+  | 'PARTIAL_CONFIRMED'
+  | 'SYNC_DELAYED'
+  | 'CONFLICT_RECONCILE';
 
 export interface LiveOfficialAssignment {
   pesertaId: string;

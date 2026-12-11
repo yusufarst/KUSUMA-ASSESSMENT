@@ -61,7 +61,7 @@ describe('MAS V4 L41P Owner-Approved Features & Guardrails', () => {
   });
 
   it('enforces strict static-only SW cache allowlist (never caches APIs, HTML, tokens, or private media)', () => {
-    const origin = 'https://assessment.example.invalid';
+    const origin = 'https://asesmen.sman1mlati.sch.id';
     expect(shouldCacheStaticRequest({ url: '/assets/index-abc123.js', origin })).toBe(true);
     expect(shouldCacheStaticRequest({ url: '/icons/sman1mlati-logo-original.png', origin })).toBe(true);
     expect(shouldCacheStaticRequest({ url: '/api/announcements/active', origin })).toBe(false);

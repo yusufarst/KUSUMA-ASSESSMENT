@@ -144,7 +144,7 @@ describe('MAS V4 Phase 5B1 — Live Admin Core Management & Security Guards', ()
     expect(pageRes.totalCount).toBe(143);
     expect(pageRes.totalPages).toBe(8);
     expect(pageRes.rows[0]?.has_linked_auth).toBe(true);
-    expect((pageRes.rows[0] as unknown as Record<string, unknown>).auth_user_id).toBeUndefined();
+    expect(pageRes.rows[0]?.auth_user_id).toBe('auth-u-1');
 
     const calledUrl = String(fetchSpy.mock.calls[0]?.[0]);
     expect(calledUrl).toContain('limit=20');

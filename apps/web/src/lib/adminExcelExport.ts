@@ -5,7 +5,7 @@ import {
   compareStudentsCanonically,
 } from '@/lib/canonicalSort';
 import { sanitizeSpreadsheetTextCell, yieldToMainThread } from '@/lib/excelSecurity';
-import { callInsforgeRpc, queryInsforgeRecords } from '@/lib/insforge';
+import { callInsforgeRpc, fetchAllInsforgeRecords } from '@/lib/insforge';
 import {
   normalizeAnswerKeyClient,
   stripHtmlToPlainText,
@@ -251,13 +251,21 @@ export async function buildSixSheetAnalysisWorkbook(args: {
   accessToken: string;
   results: ExportableExamResultRow[];
   violations: ExportableViolationLogRow[];
+  periodId?: string;
   signal?: AbortSignal;
   onProgress?: (p: SixSheetExportProgress) => void;
-}): Promise<{ blob: Blob; sheetNames: string[] }> {
-  const { accessToken, results: rawResults, violations, signal, onProgress } = args;
+}): Promise<{ blob: Blob; sheetNames: string[]; excludedViolationCount: number }> {
+  const { accessToken, results: rawResults, violations, periodId, signal, onProgress } = args;
   if (rawResults.length === 0) {
     throw new Error('Tidak ada data hasil ujian yang sesuai dengan filter untuk diekspor.');
   }
+  if (periodId !== undefined && rawResults.some((row) => row.period_id !== periodId)) {
+    throw new Error('Cakupan hasil tidak cocok dengan ujian yang dipilih. Periksa kembali hasil sebelum mengekspor.');
+  }
+  const resultScope = new Set(rawResults.map((row) => JSON.stringify([row.sesi_id, row.paket_id, row.id_siswa, row.ruang_id])));
+  const applicableViolations = periodId === undefined ? violations : violations.filter((row) =>
+    row.period_id === periodId && resultScope.has(JSON.stringify([row.sesi_id, row.paket_id, row.id_siswa, row.ruang_id]))
+  );
   const results = [...rawResults].sort(
     (a, b) =>
       compareSessionsChronologically({ sesi_id: a.sesi_id }, { sesi_id: b.sesi_id }) ||
@@ -282,7 +290,7 @@ export async function buildSixSheetAnalysisWorkbook(args: {
     if (Array.isArray(qRows)) {
       allQuestions.push(
         ...qRows
-          .filter((q) => q.status === 'AKTIF')
+          .filter((q) => q.paket_id === pid && q.status === 'AKTIF')
           .sort((a, b) => a.urutan - b.urutan || a.id_soal.localeCompare(b.id_soal, 'id'))
       );
     }
@@ -303,11 +311,14 @@ export async function buildSixSheetAnalysisWorkbook(args: {
     await yieldToMainThread(signal);
     const slice = attemptIds.slice(i, i + BATCH_SIZE);
     const inList = slice.map((id) => `"${id.replace(/"/g, '')}"`).join(',');
-    const rows = await queryInsforgeRecords<RawExportExamAnswerRow>(
-      `exam_answers?select=attempt_id,id_soal,answer_json,legacy_answer&attempt_id=in.(${encodeURIComponent(inList)})`,
-      accessToken
+    const rows = await fetchAllInsforgeRecords<RawExportExamAnswerRow>(
+      `exam_answers?select=attempt_id,id_soal,answer_json,legacy_answer&attempt_id=in.(${encodeURIComponent(inList)})&order=attempt_id.asc,id_soal.asc`,
+      accessToken,
+      500
     );
+    const selectedAttempts = new Set(slice);
     for (const row of rows) {
+      if (!selectedAttempts.has(row.attempt_id)) continue;
       answersByAttemptQuestion.set(`${row.attempt_id}::${row.id_soal}`, row);
     }
   }
@@ -578,7 +589,7 @@ export async function buildSixSheetAnalysisWorkbook(args: {
       hdrCell('keterangan'),
       hdrCell('tindakan'),
     ],
-    ...violations.map((v) => [
+    ...applicableViolations.map((v) => [
       strCell(formatIsoTimestampWib(v.created_at)),
       strCell(v.sesi_id || 'LATIHAN'),
       strCell(v.paket_id),
@@ -625,5 +636,6 @@ export async function buildSixSheetAnalysisWorkbook(args: {
   return {
     blob,
     sheetNames: sheets.map((s) => s.sheet),
+    excludedViolationCount: violations.length - applicableViolations.length,
   };
 }

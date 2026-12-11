@@ -11,6 +11,8 @@ import {
   switchMyStaffRoleViaInsforge,
 } from '@/lib/insforge';
 import { clearInFlightAdminReadinessRequests } from '@/lib/adminReadinessRequests';
+import { clearActiveAnnouncementsCache } from '@/lib/l41Api';
+import { clearAllScopedUiStates } from '@/lib/scrollPreservation';
 import type { ActiveAttemptSelection, AuthLifecycleState, AuthSession } from '@/types/domain';
 
 export const SESSION_STORAGE_KEY = 'mas-v4-auth-session-v1';
@@ -98,6 +100,8 @@ function persistSession(sess: AuthSession | null): void {
 function clearLocalCachesOnSignOut(): void {
   clearInFlightReadRequests();
   clearInFlightAdminReadinessRequests();
+  clearActiveAnnouncementsCache();
+  clearAllScopedUiStates();
   void import('../../lib/examMedia')
     .then((mod) => mod.clearAllMediaCache())
     .catch(() => undefined);

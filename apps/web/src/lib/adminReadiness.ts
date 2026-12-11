@@ -1,4 +1,5 @@
-import type { AdminReadinessSummary } from '@/lib/adminApi';
+import type { AdminDashboardReadinessSummary, AdminReadinessSummary } from '@/lib/adminApi';
+import type { DashboardReadinessReport } from '@/lib/adminReadinessRequests';
 import type {
   AuthoritativeGradeReadiness,
   AuthoritativeReadinessIssue,
@@ -30,7 +31,7 @@ export interface ComputedPrepReadiness {
   summaryText: string;
   nextStep: ReadinessStepView | null;
   capacityWarning: string | null;
-  authoritative: AuthoritativeReadinessReport | null;
+  authoritative: AuthoritativeReadinessReport | DashboardReadinessReport | null;
   day1SummaryText: string | null;
   gradeCards: AuthoritativeGradeReadiness[];
   topIssues: AuthoritativeReadinessIssue[];
@@ -41,7 +42,7 @@ export interface ComputedPrepReadiness {
  * available (`rpc_admin_exam_readiness`), never rounding incomplete states up to 100%.
  */
 export function computeAdminPrepReadiness(
-  summary: AdminReadinessSummary | null
+  summary: AdminReadinessSummary | AdminDashboardReadinessSummary | null
 ): ComputedPrepReadiness {
   if (!summary) {
     return {
@@ -62,44 +63,45 @@ export function computeAdminPrepReadiness(
   }
 
   const auth = summary.authoritative && summary.authoritative.available ? summary.authoritative : null;
+  const legacy = 'activeStudentsCount' in summary ? summary : null;
   const ov = auth?.overall;
   const day1 = auth?.first_day;
 
   const accountsReady = ov
     ? ov.expected_accounts > 0 && ov.actual_accounts >= ov.expected_accounts
-    : summary.activeStudentsCount > 0 && summary.activeProctorsCount > 0;
+    : !!legacy && legacy.activeStudentsCount > 0 && legacy.activeProctorsCount > 0;
   const packagesReady = ov
     ? ov.expected_packages > 0 && ov.actual_packages >= ov.expected_packages && summary.activeQuestionsCount > 0
-    : summary.activePackagesCount > 0 && summary.activeQuestionsCount > 0;
+    : !!legacy && legacy.activePackagesCount > 0 && legacy.activeQuestionsCount > 0;
   const roomsReady = ov
     ? summary.activeRoomsCount > 0 && summary.totalRoomCapacity > 0 && ov.capacity_violations === 0
     : summary.activeRoomsCount > 0 && summary.totalRoomCapacity > 0;
   const sessionsReady = ov
     ? ov.expected_sessions > 0 && ov.actual_sessions >= ov.expected_sessions
-    : summary.activeSessionsCount > 0;
+    : !!legacy && legacy.activeSessionsCount > 0;
   const capacityExceeded =
     (ov ? ov.capacity_violations > 0 : false) ||
-    (!ov && roomsReady && summary.activeSessionsCount <= 1 && summary.activeParticipantsCount > summary.totalRoomCapacity);
+    (!ov && !!legacy && roomsReady && legacy.activeSessionsCount <= 1 && legacy.activeParticipantsCount > summary.totalRoomCapacity);
   const participantsReady = ov
     ? ov.expected_participants > 0 && ov.actual_participants >= ov.expected_participants
-    : summary.activeParticipantsCount > 0;
+    : !!legacy && legacy.activeParticipantsCount > 0;
   const proctorsReady = ov
     ? ov.expected_proctor_slots > 0 && ov.actual_proctor_slots >= ov.expected_proctor_slots && ov.schedule_conflicts === 0
-    : summary.activeProctorAssignmentsCount > 0;
+    : !!legacy && legacy.activeProctorAssignmentsCount > 0;
 
   const sessionDetail = ov
     ? `${ov.actual_sessions}/${ov.expected_sessions} sesi wajib terjadwal`
-    : !sessionsReady
+    : !sessionsReady || !legacy
       ? 'Belum ada jadwal sesi aktif/draft'
-      : summary.readyActiveSessionsCount > 0
-        ? `${summary.readyActiveSessionsCount} sesi aktif${
-            summary.draftSessionsCount > 0 ? ` · ${summary.draftSessionsCount} draft` : ''
+      : legacy.readyActiveSessionsCount > 0
+        ? `${legacy.readyActiveSessionsCount} sesi aktif${
+            legacy.draftSessionsCount > 0 ? ` · ${legacy.draftSessionsCount} draft` : ''
           }`
-        : `${summary.draftSessionsCount} sesi masih draft`;
+        : `${legacy.draftSessionsCount} sesi masih draft`;
 
   const hasPhysicalArchitecture = typeof ov?.physical_rooms_count === 'number';
-  const physicalRoomCount = ov?.physical_rooms_count ?? summary.physicalRoomsCount ?? 0;
-  const placementGroupCount = ov?.placement_groups_count ?? summary.placementGroupsCount ?? summary.activeRoomsCount;
+  const physicalRoomCount = ov?.physical_rooms_count ?? legacy?.physicalRoomsCount ?? 0;
+  const placementGroupCount = ov?.placement_groups_count ?? legacy?.placementGroupsCount ?? summary.activeRoomsCount;
   const effectivePhysicalCapacity = ov?.total_physical_capacity ?? summary.totalRoomCapacity;
 
   const steps: ReadinessStepView[] = [
@@ -109,7 +111,7 @@ export function computeAdminPrepReadiness(
       title: 'Akun Sekolah',
       metricText: ov
         ? `${ov.actual_accounts}/${ov.expected_accounts} siswa siap · ${summary.activeStaffCount} staf`
-        : `${summary.activeStudentsCount} siswa · ${summary.activeTeachersCount} guru · ${summary.activeProctorsCount} pengawas`,
+        : `${legacy?.activeStudentsCount ?? 0} siswa · ${legacy?.activeTeachersCount ?? 0} guru · ${legacy?.activeProctorsCount ?? 0} pengawas`,
       missingHint: 'Pastikan data akun siswa dan pengawas aktif tersedia dan aktif.',
       ready: accountsReady,
       actionLabel: 'Kelola Pengguna',
@@ -122,7 +124,7 @@ export function computeAdminPrepReadiness(
       metricText: ov
         ? `${ov.actual_packages}/${ov.expected_packages} paket wajib · ${summary.activeQuestionsCount} soal`
         : packagesReady
-          ? `${summary.activePackagesCount} paket aktif · ${summary.activeQuestionsCount} soal`
+          ? `${legacy?.activePackagesCount} paket aktif · ${summary.activeQuestionsCount} soal`
           : 'Belum ada paket soal aktif berisi soal',
       missingHint: 'Pastikan seluruh paket wajib tiap jenjang aktif dan memiliki butir soal.',
       ready: packagesReady,
@@ -156,7 +158,7 @@ export function computeAdminPrepReadiness(
       missingHint: 'Jadwalkan seluruh sesi ujian dan konfigurasi kode masuk siswa.',
       ready: sessionsReady,
       warning:
-        !ov && sessionsReady && summary.readyActiveSessionsCount === 0
+        !ov && sessionsReady && legacy?.readyActiveSessionsCount === 0
           ? 'Sesi masih berstatus Draft — aktifkan menjelang ujian.'
           : null,
       actionLabel: 'Atur Sesi',
@@ -170,14 +172,14 @@ export function computeAdminPrepReadiness(
       metricText: ov
         ? `${ov.actual_participants}/${ov.expected_participants} penempatan lintas sesi · ${ov.unique_students_placed ?? ov.actual_accounts} siswa${typeof ov.rombel_count === 'number' ? ` (${ov.rombel_count} rombel)` : ''} · Hari 1: ${day1?.actual_participants ?? 0}/${day1?.expected_participants ?? 0}`
         : participantsReady
-          ? `${summary.activeParticipantsCount} penempatan peserta`
+          ? `${legacy?.activeParticipantsCount} penempatan peserta`
           : 'Belum ada peserta ditempatkan',
       missingHint: 'Lengkapi penempatan peserta pada setiap rombel, sesi, paket soal, dan kelompok.',
       ready: participantsReady,
       warning: capacityExceeded
         ? ov
           ? `Terdapat ${ov.capacity_violations} pelanggaran kapasitas fisik atau alokasi kursi per sesi-ruang.`
-          : `Jumlah penempatan (${summary.activeParticipantsCount}) melebihi total kursi aktif (${summary.totalRoomCapacity}).`
+          : `Jumlah penempatan (${legacy?.activeParticipantsCount}) melebihi total kursi aktif (${summary.totalRoomCapacity}).`
         : null,
       actionLabel: 'Atur Peserta',
       to: '/admin/peserta',
@@ -192,7 +194,7 @@ export function computeAdminPrepReadiness(
           ? `${ov.actual_proctor_slots}/${ov.expected_proctor_slots} slot ruang fisik terawasi${typeof ov.unused_physical_room_slots === 'number' && ov.unused_physical_room_slots > 0 ? ` (${ov.unused_physical_room_slots} slot khusus nonaktif)` : ''}`
           : `${ov.actual_proctor_slots}/${ov.expected_proctor_slots} slot ruang-sesi wajib`
         : proctorsReady
-          ? `${summary.activeProctorAssignmentsCount} penugasan pengawas aktif`
+          ? `${legacy?.activeProctorAssignmentsCount} penugasan pengawas aktif`
           : 'Belum ada pengawas ditugaskan ke ruang',
       missingHint: 'Tugaskan pengawas ke tiap ruang fisik terisi per tanggal dan sesi.',
       ready: proctorsReady,
@@ -252,11 +254,11 @@ export function computeAdminPrepReadiness(
     capacityWarning: capacityExceeded
       ? ov
         ? `Perhatian: ditemukan ${ov.capacity_violations} slot ruang melebihi kapasitas maksimal.`
-        : `Perhatian: ${summary.activeParticipantsCount} penempatan melebihi ${summary.totalRoomCapacity} kursi aktif.`
+        : `Perhatian: ${legacy?.activeParticipantsCount} penempatan melebihi ${summary.totalRoomCapacity} kursi aktif.`
       : null,
     authoritative: auth,
     day1SummaryText,
-    gradeCards: auth?.by_grade ?? [],
+    gradeCards: legacy?.authoritative?.by_grade ?? [],
     topIssues,
   };
 }

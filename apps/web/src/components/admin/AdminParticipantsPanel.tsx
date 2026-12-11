@@ -35,6 +35,7 @@ import {
   listAdminPracticeAssignments,
   listAdminRooms,
   listAdminSessions,
+  listAdminScheduleSummaries,
   listAdminStudents,
   listAllAdminStudentsForActivation,
   listFilteredParticipantTargets,
@@ -58,11 +59,13 @@ import { formatCanonicalRoomOptionLabel } from '@/lib/canonicalSort';
 
 interface AdminParticipantsPanelProps {
   accessToken: string;
+  periodId?: string;
   onDataMutated?: () => void;
 }
 
 export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
   accessToken,
+  periodId,
   onDataMutated,
 }) => {
   const [searchParams] = useSearchParams();
@@ -73,7 +76,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [filters, updateFilters] = useSessionFilterState('admin-participants', {
+  const [filters, updateFilters] = useSessionFilterState(periodId ? `admin-participants-${periodId}` : 'admin-participants', {
     filterSesiId: 'ALL',
     filterPhysicalRoomId: 'ALL',
     filterRuangId: 'ALL',
@@ -219,19 +222,20 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
           search,
           page,
           pageSize: 20,
+          periodId,
         }),
-        listAdminSessions(accessToken),
-        listAdminPhysicalRooms(accessToken),
-        listAdminRooms(accessToken),
-        listAdminPackages(accessToken),
-        listAdminExpectedExamRequirements(accessToken),
+        periodId === undefined ? listAdminSessions(accessToken) : listAdminScheduleSummaries(accessToken, periodId),
+        listAdminPhysicalRooms(accessToken, { periodId }),
+        listAdminRooms(accessToken, { periodId }),
+        listAdminPackages(accessToken, { periodId }),
+        listAdminExpectedExamRequirements(accessToken, periodId),
         fetchAdminStudentClasses(accessToken),
         listAllAdminStudentsForActivation(accessToken)
           .then((all) => all.filter((s) => s.status === 'AKTIF'))
           .catch(() =>
             listAdminStudents(accessToken, { status: 'AKTIF', page: 1, pageSize: 500 }).then((r) => r.rows)
           ),
-        listAdminPracticeAssignments(accessToken),
+        periodId === undefined ? listAdminPracticeAssignments(accessToken) : Promise.resolve([]),
       ]);
 
       setParticipants(partPage.rows);
@@ -276,7 +280,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [accessToken, filterSesiId, filterPhysicalRoomId, filterRuangId, filterKelas, search, page]);
+  }, [accessToken, filterSesiId, filterPhysicalRoomId, filterRuangId, filterKelas, search, page, periodId]);
 
   useEffect(() => {
     void loadLookupsAndData();
@@ -426,6 +430,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
         id_siswa: spStudent,
         paket_id: spPaket,
         ruang_id: spRuang,
+        period_id: periodId,
       });
       setFeedbackSuccess(`Siswa "${spStudent}" berhasil ditempatkan pada sesi "${spSesi}".`);
       setSingleOpen(false);
@@ -449,6 +454,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
         kelas: bkKelas,
         paket_id: bkPaket,
         ruang_id: bkRuang,
+        period_id: periodId,
       });
       setBulkPreview(preview);
     } catch (err) {
@@ -469,6 +475,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
         kelas: bkKelas,
         paket_id: bkPaket,
         ruang_id: bkRuang,
+        period_id: periodId,
       });
       setFeedbackSuccess(
         `Penempatan kelas "${bkKelas}" selesai: ${res.insertedCount} siswa ditambahkan${
@@ -530,6 +537,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
         physical_room_id: filterPhysicalRoomId,
         kelas: filterKelas,
         search,
+        periodId,
       });
       setSelectedStudentMap((prev) => {
         const next = { ...prev };
@@ -564,6 +572,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
         studentIds: selectedUniqueStudentIds,
         targetRuangId: bulkMoveTargetRuangId,
         onlyFutureSessions: bulkMoveOnlyFuture,
+        periodId,
       });
       setFeedbackSuccess(
         `Koreksi penempatan stabil selesai: ${res.moved_students} siswa (${res.updated_placements} penempatan sesi) dipindahkan ke ${res.target_physical_room_name} / kelompok ${res.target_ruang_id}.`
@@ -588,6 +597,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
       const res = await bulkUpdateParticipantsPackage(accessToken, {
         pesertaIds: Array.from(selection.selectedKeys),
         targetPaketId: bulkTargetPaketId,
+        periodId,
       });
       setFeedbackSuccess(
         `Paket soal untuk ${res.updatedCount} penempatan diubah ke ${bulkTargetPaketId}${
@@ -614,6 +624,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
     try {
       const res = await bulkRemoveParticipantsSafely(accessToken, {
         pesertaIds: Array.from(selection.selectedKeys),
+        periodId,
       });
       setFeedbackSuccess(
         `${res.deletedCount} penempatan peserta dilepas${
@@ -646,7 +657,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <AccessibleTabs
+        {periodId === undefined ? <AccessibleTabs
           ariaLabel="Mode penugasan peserta"
           activeTab={subMode}
           onTabChange={setSubMode}
@@ -654,7 +665,7 @@ export const AdminParticipantsPanel: React.FC<AdminParticipantsPanelProps> = ({
             { id: 'OFFICIAL', label: `Peserta Ujian Resmi (${totalCount})` },
             { id: 'PRACTICE', label: `Penugasan Latihan Mandiri (${practiceRows.length})` },
           ]}
-        />
+        /> : <p className="text-sm font-medium">Peserta Ujian Resmi ({totalCount})</p>}
         <LiveRefreshButton loading={loading} onClick={() => void loadLookupsAndData()} />
       </div>
 

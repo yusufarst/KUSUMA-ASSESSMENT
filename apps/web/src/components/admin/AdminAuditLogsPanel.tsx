@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Download, History, ShieldAlert } from 'lucide-react';
 import { AdminFeedbackBanner, LiveRefreshButton } from '@/components/admin/AdminSharedHelpers';
 import { GuidedEmptyState } from '@/components/patterns/GuidedEmptyState';
@@ -11,6 +11,8 @@ import { Card } from '@/components/ui/card';
 import { Input, Label, Select } from '@/components/ui/input';
 import { AccessibleTabs } from '@/components/ui/tabs';
 import { useSessionFilterState } from '@/hooks/useSessionFilterState';
+import { runWithStaffConfirmation } from '@/lib/acx/acxClient';
+import { callInsforgeRpc } from '@/lib/insforge';
 import {
   extractAdminErrorInfo,
   listAdminAuditLogsRpc,
@@ -60,6 +62,13 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({ access
   const [loadingMore, setLoadingMore] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [feedbackError, setFeedbackError] = useState<{ title: string; hint: string } | null>(null);
+  const [auditView, setAuditView] = useState<'operational' | 'diagnostic' | 'all'>('operational');
+  const [showDiagnostic, setShowDiagnostic] = useState(false);
+  const [eventId, setEventId] = useState('');
+  const [reason, setReason] = useState('');
+  const [preview, setPreview] = useState<{ event_id: string; event_type?: string; eligible: boolean; classified: boolean }>();
+  const [checkingDiagnostic, setCheckingDiagnostic] = useState(false);
+  const [classified, setClassified] = useState<number | null>(null);
 
   const [filters, updateFilters] = useSessionFilterState(
     'admin-audit-logs',
@@ -79,51 +88,67 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({ access
   const category = filters.category as AuditLogCategory;
   const roleFilter = filters.role;
   const search = filters.search;
+  const [querySearch, setQuerySearch] = useState(search);
+  const requestRef = useRef(0);
   const fromDate = filters.fromDate;
   const toDate = filters.toDate;
 
   const baseId = useId();
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuerySearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const buildQueryParams = useCallback(
     (cursorAt?: string | null, cursorId?: string | null, limit = 100) => ({
       category,
       role: roleFilter,
-      search,
+      search: querySearch,
       from: fromDate ? new Date(`${fromDate}T00:00:00+07:00`).toISOString() : null,
       to: toDate ? new Date(`${toDate}T23:59:59+07:00`).toISOString() : null,
       cursorAt: cursorAt ?? null,
       cursorId: cursorId ?? null,
       limit,
+      auditView,
     }),
-    [category, fromDate, roleFilter, search, toDate]
+    [auditView, category, fromDate, roleFilter, querySearch, toDate]
   );
 
   const loadLogs = useCallback(async () => {
+    const generation = ++requestRef.current;
     setLoading(true);
+    setLoadingMore(false);
+    setHasMore(false);
+    setNextCursorAt(null);
+    setNextCursorId(null);
     setFeedbackError(null);
     try {
       const res = await listAdminAuditLogsRpc(accessToken, buildQueryParams(null, null, 100));
+      if (generation !== requestRef.current) return;
       setItems(res.items);
       setHasMore(res.has_more);
       setNextCursorAt(res.next_cursor_at);
       setNextCursorId(res.next_cursor_id);
       setPolicyNotice(res.shared_admin_attribution_policy);
     } catch (err) {
-      setFeedbackError(extractAdminErrorInfo(err));
+      if (generation === requestRef.current) setFeedbackError(extractAdminErrorInfo(err));
     } finally {
-      setLoading(false);
+      if (generation === requestRef.current) setLoading(false);
     }
   }, [accessToken, buildQueryParams]);
 
   useEffect(() => {
     void loadLogs();
+    return () => { requestRef.current += 1; };
   }, [loadLogs]);
 
   const handleLoadMore = async () => {
-    if (!hasMore || !nextCursorAt || loadingMore) return;
+    if (loading || !hasMore || !nextCursorAt || loadingMore) return;
+    const generation = requestRef.current;
     setLoadingMore(true);
     try {
       const res = await listAdminAuditLogsRpc(accessToken, buildQueryParams(nextCursorAt, nextCursorId, 100));
+      if (generation !== requestRef.current) return;
       setItems((prev) => {
         const seen = new Set(prev.map((x) => `${x.category}:${x.id}`));
         const appended = res.items.filter((x) => !seen.has(`${x.category}:${x.id}`));
@@ -133,9 +158,9 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({ access
       setNextCursorAt(res.next_cursor_at);
       setNextCursorId(res.next_cursor_id);
     } catch (err) {
-      setFeedbackError(extractAdminErrorInfo(err));
+      if (generation === requestRef.current) setFeedbackError(extractAdminErrorInfo(err));
     } finally {
-      setLoadingMore(false);
+      if (generation === requestRef.current) setLoadingMore(false);
     }
   };
 
@@ -198,6 +223,35 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({ access
     }
   };
 
+  async function inspectDiagnostic() {
+    setCheckingDiagnostic(true);
+    setClassified(null);
+    setPreview(undefined);
+    try {
+      const data = await callInsforgeRpc<NonNullable<typeof preview>>('rpc_admin_preview_audit_diagnostic', accessToken, { p_event_id: eventId.trim() });
+      setPreview(data);
+    } catch (err) { setFeedbackError(extractAdminErrorInfo(err)); }
+    finally { setCheckingDiagnostic(false); }
+  }
+
+  async function classifyDiagnostic() {
+    if (!preview?.eligible || preview.classified || preview.event_id !== eventId.trim().toLowerCase()) return;
+    const selected = preview.event_id;
+    setCheckingDiagnostic(true);
+    try {
+      const outcome = await runWithStaffConfirmation({ kind: 'STATUS', action: 'Tandai sebagai diagnostik terverifikasi', target: selected,
+        consequences: ['Peristiwa asli tetap tersimpan dan tersedia di tampilan Seluruh Riwayat.'] }, () =>
+        callInsforgeRpc<{ affected_records: number }>('rpc_admin_classify_audit_diagnostic', accessToken, { p_event_id: selected, p_reason: reason.trim() }));
+      if (outcome.ran && outcome.value) {
+        setClassified(outcome.value.affected_records);
+        setPreview(undefined);
+        setReason('');
+        await loadLogs();
+      }
+    } catch (err) { setFeedbackError(extractAdminErrorInfo(err)); }
+    finally { setCheckingDiagnostic(false); }
+  }
+
   return (
     <div className="space-y-4">
       <AdminFeedbackBanner
@@ -224,6 +278,7 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({ access
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" type="button" onClick={() => setShowDiagnostic(!showDiagnostic)}>Tinjau Diagnostik</Button>
             <Button
               type="button"
               size="sm"
@@ -238,6 +293,22 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({ access
             <LiveRefreshButton loading={loading} onClick={() => void loadLogs()} />
           </div>
         </div>
+
+        {showDiagnostic && <form className="grid gap-2 border-b px-4 py-3 text-sm" onSubmit={(event) => { event.preventDefault(); void inspectDiagnostic(); }}>
+          <Label htmlFor={`${baseId}-diagnostic-id`}>ID Peristiwa Audit</Label>
+          <Input id={`${baseId}-diagnostic-id`} value={eventId} disabled={checkingDiagnostic} required
+            pattern="[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"
+            onChange={(event) => { setEventId(event.target.value); setPreview(undefined); setClassified(null); }} />
+          <Button type="submit" variant="outline" loading={checkingDiagnostic}>Periksa Bukti</Button>
+          {preview && <p role="status">{preview.classified ? 'Sudah diklasifikasikan.' : preview.eligible ? 'Terhubung ke sesi simulasi. Pratinjau mencakup 1 peristiwa.' : 'Bukti simulasi tidak tersedia. Pratinjau mencakup 0 peristiwa.'}</p>}
+          {preview?.eligible && !preview.classified && <>
+            <Label htmlFor={`${baseId}-diagnostic-reason`}>Alasan klasifikasi</Label>
+            <Input id={`${baseId}-diagnostic-reason`} value={reason} minLength={8} maxLength={500} disabled={checkingDiagnostic}
+              onChange={(event) => setReason(event.target.value)} />
+            <Button type="button" disabled={checkingDiagnostic || reason.trim().length < 8} onClick={() => void classifyDiagnostic()}>Tandai Diagnostik</Button>
+          </>}
+          {classified !== null && <p role="status">{classified} peristiwa ditandai. Riwayat asli tetap utuh.</p>}
+        </form>}
 
         <ResponsiveToolbar
           ariaLabel="Alat pencarian catatan audit"
@@ -265,6 +336,14 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({ access
         />
 
         <div className="grid grid-cols-1 gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-4 py-3 text-xs sm:grid-cols-3 sm:px-5">
+          <div className="space-y-1">
+            <Label htmlFor={`${baseId}-view`}>Tampilan audit</Label>
+            <Select id={`${baseId}-view`} value={auditView} onChange={(event) => setAuditView(event.target.value as typeof auditView)}>
+              <option value="operational">Kegiatan operasional</option>
+              <option value="diagnostic">Diagnostik terverifikasi</option>
+              <option value="all">Seluruh riwayat</option>
+            </Select>
+          </div>
           <div className="space-y-1">
             <Label htmlFor={`${baseId}-role`}>Peran Aktor</Label>
             <Select

@@ -4,9 +4,7 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
-  KeyRound,
   Lock,
-  MonitorCheck,
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
@@ -14,7 +12,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { HumanReadableErrorAlert } from '@/components/patterns/HumanReadableErrorAlert';
 import { SkipLink } from '@/components/patterns/SkipLink';
 import { PwaInstallControl } from '@/components/pwa/PwaInstallControl';
-import { LazyDeviceReadinessPanel as DeviceReadinessPanel, LazyUnlockQrScanner as UnlockQrScanner } from '@/components/sl6/LazySl6';
+import { OptionalDeviceReadiness } from '@/components/sl6/LazySl6';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -30,7 +28,6 @@ import {
   probeInsforgePublicConfig,
   type BackendPublicConfigStatus,
 } from '@/lib/insforge';
-import { normalizeTransferTicket } from '@/lib/sl6/recoveryApi';
 import { resolvePostLoginDestination } from '@/lib/lastNonExamRoute';
 import { attachLoginNonInputProtection } from '@/lib/contentProtection';
 import { cn } from '@/lib/utils';
@@ -60,10 +57,6 @@ export const LoginPage: React.FC = () => {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [deviceReadinessOpened, setDeviceReadinessOpened] = useState(false);
-
-  const [transferMode, setTransferMode] = useState(false);
-  const [transferInput, setTransferInput] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [loginStatusText, setLoginStatusText] = useState<string | null>(null);
@@ -79,7 +72,6 @@ export const LoginPage: React.FC = () => {
   const identifierRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const loginMainRef = useRef<HTMLElement>(null);
-  const transferId = useId();
   const submittingRef = useRef(false);
 
   const currentHostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
@@ -104,7 +96,8 @@ export const LoginPage: React.FC = () => {
     const probe = () => probeInsforgePublicConfig().then((status) => {
       if (active) setBackendStatus(status);
     });
-    void probe();
+    // The connectivity banner is advisory. Give the login form its first paint before probing.
+    const initialProbe = window.setTimeout(probe, 500);
     window.addEventListener('online', probe);
     if (isLegacyOrigin) {
       checkLocalPendingOriginState().then((originState) => {
@@ -113,6 +106,7 @@ export const LoginPage: React.FC = () => {
     }
     return () => {
       active = false;
+      window.clearTimeout(initialProbe);
       window.removeEventListener('online', probe);
     };
   }, [hasStoredSession, isLegacyOrigin, restoringSession]);
@@ -143,8 +137,6 @@ export const LoginPage: React.FC = () => {
     setDoor(nextDoor);
     setShowPass(false);
     setAuthError(null);
-    setTransferMode(false);
-    setTransferInput('');
     setTouchedIdent(false);
     setTouchedPass(false);
     setPassword('');
@@ -188,25 +180,6 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    let normalizedTicket: string | null = null;
-    if (door === 'student' && transferMode) {
-      if (!transferInput.trim()) {
-        setAuthError({
-          title: 'Kode pindah perangkat belum diisi.',
-          recovery: 'Pindai QR atau ketik kode pindah perangkat yang diterbitkan Pengawas Ruang.',
-        });
-        return;
-      }
-      normalizedTicket = normalizeTransferTicket(transferInput);
-      if (!normalizedTicket) {
-        setAuthError({
-          title: 'Format kode pindah perangkat tidak valid.',
-          recovery: 'Pastikan Anda memindai QR pindah perangkat yang benar atau menyalin kode persis tanpa karakter asing.',
-        });
-        return;
-      }
-    }
-
     submittingRef.current = true;
     setSubmitting(true);
     setLoginStatusText(null);
@@ -216,7 +189,6 @@ export const LoginPage: React.FC = () => {
         identifier: trimmedIdent,
         password,
         roleHint: door === 'student' ? 'SISWA' : 'STAFF',
-        transferTicket: door === 'student' ? normalizedTicket : null,
         onProgress: (info) => {
           setLoginStatusText(info.phase === 'BACKOFF_WAITING' ? info.message : null);
         },
@@ -224,11 +196,10 @@ export const LoginPage: React.FC = () => {
 
       if (!res.ok) {
         if (res.code === 'ACTIVE_SESSION_EXISTS' && door === 'student') {
-          setTransferMode(true);
           setAuthError({
-            title: transferMode && transferInput ? 'Kode pindah perangkat tidak diterima.' : res.message,
+            title: res.message,
             recovery:
-              'Minta Pengawas Ruang membuka menu Pindah Perangkat, lalu pindai QR atau ketik kodenya di bawah dan tekan Masuk.',
+              'Hubungi Admin Sekolah untuk memeriksa sesi yang masih aktif. Jika sedang ujian, minta bantuan pindah perangkat.',
           });
         } else {
           setAuthError({
@@ -244,8 +215,6 @@ export const LoginPage: React.FC = () => {
 
       // Clear sensitive credentials before routing into role workspace
       setPassword('');
-      setTransferInput('');
-      setTransferMode(false);
       setLiveSession({
         ...res.session,
         pendingSessionToken: null,
@@ -453,59 +422,7 @@ export const LoginPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Supervised Device Transfer Recovery — strictly triggered only on student 409 ACTIVE_SESSION_EXISTS */}
-                  {door === 'student' && transferMode && (
-                    <div
-                      className="space-y-3 rounded-xl border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3.5"
-                      data-testid="student-transfer-recovery"
-                    >
-                      <div className="space-y-1">
-                        <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-                          <KeyRound className="h-4 w-4 shrink-0 text-[var(--status-warning)]" aria-hidden="true" />
-                          <span>Izin Pindah Perangkat dari Pengawas Ruang</span>
-                        </p>
-                        <p className="text-[11px] leading-relaxed text-[var(--fg-secondary)]">
-                          Akun Anda masih aktif di perangkat sebelumnya. Minta Pengawas Ruang mengizinkan perpindahan lalu pindai QR atau ketik kode pindah perangkat di bawah.
-                        </p>
-                      </div>
-                      <UnlockQrScanner
-                        disabled={submitting}
-                        parsePayload={normalizeTransferTicket}
-                        buttonLabel="Pindai QR Pindah Perangkat"
-                        wrongCodeMessage="QR Code terbaca, tetapi bukan QR pindah perangkat KUSUMA ASSESSMENT."
-                        onPayload={(ticket) => setTransferInput(ticket)}
-                      />
-                      <div className="space-y-1">
-                        <Label htmlFor={transferId} requiredMark>
-                          Kode Pindah Perangkat
-                        </Label>
-                        <Input
-                          id={transferId}
-                          type="text"
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          value={transferInput}
-                          onChange={(e) => setTransferInput(e.target.value)}
-                          placeholder="Contoh: MGT1.xxxx atau kode teks"
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => {
-                          setTransferMode(false);
-                          setTransferInput('');
-                          setAuthError(null);
-                        }}
-                      >
-                        Batalkan Pindah Perangkat
-                      </Button>
-                    </div>
-                  )}
-
-                  {door === 'student' && !transferMode && (
+                  {door === 'student' && (
                     <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
                       Token dari Pengawas hanya diperlukan saat memasuki ujian resmi.
                     </p>
@@ -539,20 +456,7 @@ export const LoginPage: React.FC = () => {
             </Alert>
           )}
 
-          <details
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3.5 text-xs"
-            onToggle={(event) => {
-              if (event.currentTarget.open) setDeviceReadinessOpened(true);
-            }}
-          >
-            <summary className="min-h-11 cursor-pointer py-3 font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
-              <span className="inline-flex items-center gap-1.5">
-                <MonitorCheck className="h-3.5 w-3.5 text-[var(--brand-primary)]" aria-hidden="true" />
-                <span>Periksa Kesiapan Perangkat (Opsional)</span>
-              </span>
-            </summary>
-            {deviceReadinessOpened && <div className="pb-3 pt-1"><DeviceReadinessPanel /></div>}
-          </details>
+          <OptionalDeviceReadiness />
 
           <PwaInstallControl variant="compact" className="min-h-11 w-full justify-center rounded-xl sm:min-h-8" />
           <details className="rounded-lg border border-[var(--border)] px-3 text-sm lg:hidden">

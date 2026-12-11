@@ -1,13 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, FileText, RefreshCw } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AdminPackagesPanel } from '@/components/admin/AdminPackagesPanel';
-import { AdminQuestionBankPanel } from '@/components/admin/AdminQuestionBankPanel';
-import { HierarchicalPackageSelector } from '@/components/admin/HierarchicalPackageSelector';
 import { AnnouncementBanner } from '@/components/announcements/AnnouncementBanner';
 import { RoleShell } from '@/components/layout/RoleShell';
-import { LiveCorrectionPanel } from '@/components/lcr/LiveCorrectionPanel';
-import { ReassessmentPanel } from '@/components/lcr/ReassessmentPanel';
 import { GuidedEmptyState } from '@/components/patterns/GuidedEmptyState';
 import { HumanReadableErrorAlert } from '@/components/patterns/HumanReadableErrorAlert';
 import { PageHeaderWithContext } from '@/components/patterns/PageHeaderWithContext';
@@ -33,6 +28,11 @@ type TeacherTool = 'bank' | 'koreksi' | 'penilaian';
 const LazyTeacherResultsAndAnalysisPanel = React.lazy(
   () => import('@/components/teacher/TeacherResultsAndAnalysisPanel')
 );
+const AdminPackagesPanel = React.lazy(() => import('@/components/admin/AdminPackagesPanel').then((m) => ({ default: m.AdminPackagesPanel })));
+const AdminQuestionBankPanel = React.lazy(() => import('@/components/admin/AdminQuestionBankPanel').then((m) => ({ default: m.AdminQuestionBankPanel })));
+const HierarchicalPackageSelector = React.lazy(() => import('@/components/admin/HierarchicalPackageSelector').then((m) => ({ default: m.HierarchicalPackageSelector })));
+const LiveCorrectionPanel = React.lazy(() => import('@/components/lcr/LiveCorrectionPanel').then((m) => ({ default: m.LiveCorrectionPanel })));
+const ReassessmentPanel = React.lazy(() => import('@/components/lcr/ReassessmentPanel').then((m) => ({ default: m.ReassessmentPanel })));
 
 function parseTeacherTool(raw: string | null): TeacherTool {
   return raw === 'koreksi' || raw === 'penilaian' ? raw : 'bank';
@@ -59,7 +59,7 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
   const [packagesError, setPackagesError] = useState<{ title: string; hint: string } | null>(null);
 
   const loadTeacherPackages = useCallback(async () => {
-    if (!session?.accessToken || viewMode !== 'questions') return;
+    if (!session?.accessToken || viewMode !== 'questions' || activeTool !== 'bank') return;
     setLoadingPkgs(true);
     setPackagesError(null);
     try {
@@ -71,7 +71,7 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
     } finally {
       setLoadingPkgs(false);
     }
-  }, [session?.accessToken, viewMode]);
+  }, [session?.accessToken, viewMode, activeTool]);
 
   useEffect(() => {
     void loadTeacherPackages();
@@ -120,10 +120,10 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
           title={pageTitle}
           whatCanIDoHere={
             viewMode === 'results'
-              ? `Pantau hasil ujian mapel (${scopeLabel}), jalankan analisis butir, dan siapkan daftar/draf remedial.`
+              ? 'Tinjau hasil ujian, analisis soal, dan siapkan remedial.'
               : viewMode === 'questions'
-                ? `Kelola butir soal untuk mata pelajaran (${scopeLabel}) lengkap dengan editor rumus dan pratinjau.`
-                : `Kelola paket soal mata pelajaran (${scopeLabel}), impor butir soal dari Word/Excel, lalu aktifkan paket bila siap.`
+                ? 'Kelola dan tinjau soal.'
+                : 'Siapkan paket soal dan aktifkan saat siap.'
           }
           secondaryActions={
             <div className="flex flex-wrap items-center gap-2">
@@ -171,6 +171,7 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
               ]}
             />
 
+            <React.Suspense fallback={<p role="status" className="p-4 text-sm">Memuat alat guru…</p>}>
             {activeTool === 'koreksi' && (
           <LiveCorrectionPanel
             accessToken={session.accessToken}
@@ -197,6 +198,7 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
+                <Link className="self-center text-sm underline" to="/guru/paket-soal">Buka Paket Soal</Link>
                 <Link to="/guru/bank-soal">
                   <Button type="button" variant="outline" size="sm">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -209,7 +211,7 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
           </Card>
         )}
 
-        {activeTool !== 'bank' ? null : viewMode !== 'questions' ? (
+        {activeTool !== 'bank' || viewMode === 'home' ? null : viewMode === 'packages' ? (
           <AdminPackagesPanel
             accessToken={session.accessToken}
             onOpenQuestionBank={(paketId) =>
@@ -220,7 +222,7 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
               assignedMapel,
             }}
           />
-        ) : loadingPkgs && packages.length === 0 ? (
+        ) : loadingPkgs && packages.length === 0 && !paramPaket ? (
           <Card className="p-5 text-sm text-[var(--fg-secondary)]">
             Memuat daftar paket soal Anda...
           </Card>
@@ -246,12 +248,12 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
           />
         ) : (
           <div className="space-y-4">
-            <HierarchicalPackageSelector
+            {loadingPkgs && packages.length === 0 ? <p role="status">Memuat daftar paket soal Anda...</p> : <HierarchicalPackageSelector
               packages={packages}
               activePaketId={activePaketId}
               packageLabel="Paket Soal Guru"
               onSelectPaket={(next) => setSearchParams({ paket: next }, { replace: true })}
-            />
+            />}
 
             {activePaketId && (
               <AdminQuestionBankPanel
@@ -266,6 +268,7 @@ export const TeacherWorkspacePage: React.FC<TeacherWorkspacePageProps> = ({
             )}
           </div>
         )}
+          </React.Suspense>
           </>
         )}
       </div>

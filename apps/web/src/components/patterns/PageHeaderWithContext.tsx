@@ -18,6 +18,8 @@ export interface PageHeaderWithContextProps {
     disabled?: boolean;
   };
   secondaryActions?: React.ReactNode;
+  /** Optional dedicated full-width compact toolbar strip rendered cleanly below the title row on desktop. */
+  actionBar?: React.ReactNode;
   className?: string;
 }
 
@@ -36,6 +38,7 @@ export const PageHeaderWithContext: React.FC<PageHeaderWithContextProps> = ({
   backTo,
   primaryAction,
   secondaryActions,
+  actionBar,
   className,
 }) => {
   return (
@@ -97,6 +100,12 @@ export const PageHeaderWithContext: React.FC<PageHeaderWithContextProps> = ({
           </div>
         )}
       </div>
+
+      {actionBar && (
+        <div className="min-w-0 pt-0.5">
+          {actionBar}
+        </div>
+      )}
     </section>
   );
 };

@@ -23,13 +23,13 @@ export function compareClientBuildVersions(actual: string, minimum: string): num
   return actual.localeCompare(minimum);
 }
 
-const DEFAULT_STAGING_URL = 'http://localhost:3100';
+const DEFAULT_STAGING_URL = 'https://fudiyc57.ap-southeast.insforge.app';
 
-export const CANONICAL_PRODUCTION_SITE_URL = 'https://assessment.example.invalid';
-export const LEGACY_PRODUCTION_SITE_HOST = 'legacy-assessment.example.invalid';
+export const CANONICAL_PRODUCTION_SITE_URL = 'https://asesmen.sman1mlati.sch.id';
+export const LEGACY_PRODUCTION_SITE_HOST = 'fudiyc57.insforge.site';
 export const LEGACY_PRODUCTION_SITE_HOSTS = [
-  'legacy-assessment.example.invalid',
-  'legacy-assessment.example.invalid',
+  'fudiyc57.insforge.site',
+  'mlati-asesmen.insforge.site',
 ] as const;
 
 export const INSFORGE_PUBLIC_CONFIG = {
@@ -114,6 +114,11 @@ function decodeJwtPayload(token: string | null | undefined): Record<string, unkn
 export function decodeJwtExpMs(token: string | null | undefined): number | null {
   const exp = decodeJwtPayload(token)?.exp;
   return typeof exp === 'number' && Number.isFinite(exp) && exp > 0 ? exp * 1000 : null;
+}
+
+export function decodeJwtSessionId(token: string): string | null {
+  const sessionId = decodeJwtPayload(token)?.sid;
+  return typeof sessionId === 'string' ? sessionId : null;
 }
 
 const APP_ROLES: ReadonlySet<string> = new Set(['ADMIN', 'GURU', 'PENGAWAS', 'SISWA']);

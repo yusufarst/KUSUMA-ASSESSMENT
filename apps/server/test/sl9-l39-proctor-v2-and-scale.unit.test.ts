@@ -41,7 +41,7 @@ function makeConfig(): ServerConfig {
     host: '127.0.0.1',
     port: 3310,
     trustProxy: false,
-    corsAllowedOrigins: ['https://assessment.example.invalid'],
+    corsAllowedOrigins: ['https://asesmen.sman1mlati.sch.id'],
     database: {
       host: '127.0.0.1',
       port: 55432,
@@ -289,7 +289,7 @@ describe('SL9 ledger 39 (L39P) - covering indexes, OR-join elimination, plan-pre
       NODE_ENV: 'production',
       MAS_SERVER_HOST: '127.0.0.1',
       MAS_SERVER_PORT: '3100',
-      MAS_PUBLIC_ORIGIN: 'https://assessment.example.invalid',
+      MAS_PUBLIC_ORIGIN: 'https://asesmen.sman1mlati.sch.id',
       MAS_DB_HOST: '127.0.0.1',
       MAS_DB_PORT: '5432',
       MAS_DB_NAME: 'mas_v4_prod',

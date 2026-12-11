@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AdminLiveResultsPanel } from '@/components/admin/AdminLiveResultsPanel';
 import { RoleShell } from '@/components/layout/RoleShell';
 import { LiveCorrectionPanel } from '@/components/lcr/LiveCorrectionPanel';
@@ -35,10 +35,12 @@ export const AdminResultsSettingsPage: React.FC<AdminResultsSettingsPageProps> =
   const { session } = useAuth();
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
+  const periodId = searchParams.get('ujian') ?? undefined;
+  const invalidPeriod = periodId !== undefined && !/^[A-Z0-9._-]{3,64}$/.test(periodId);
 
   const isExport = section === 'exports';
   const title = isExport ? 'Ekspor Buku Kerja Excel (6-Sheet)' : 'Hasil & Analisis Nilai';
-  const activeTool = isExport ? 'hasil' : parseAdminResultsTool(searchParams.get('alat'));
+  const activeTool = isExport || periodId !== undefined ? 'hasil' : parseAdminResultsTool(searchParams.get('alat'));
   const selectTool = (tool: AdminResultsTool) => {
     const next = new URLSearchParams(searchParams);
     if (tool === 'hasil') next.delete('alat');
@@ -66,8 +68,9 @@ export const AdminResultsSettingsPage: React.FC<AdminResultsSettingsPageProps> =
               ? 'Khusus mengunduh buku kerja arsip Excel resmi 6 lembar per periode ujian untuk pelaporan tata usaha dan kurikulum.'
               : 'Pantau nilai langsung siswa, jalankan analisis butir & kandidat remedial, koreksi soal live, atau hitung ulang skor.'
           }
+          secondaryActions={periodId && !invalidPeriod ? <Link className="text-sm underline" to={'/admin/ujian/' + encodeURIComponent(periodId)}>Ujian {periodId}</Link> : undefined}
         />
-        {!isExport && (
+        {!isExport && periodId === undefined && (
           <AccessibleTabs<AdminResultsTool>
             ariaLabel="Alat hasil dan penilaian"
             activeTab={activeTool}
@@ -80,7 +83,9 @@ export const AdminResultsSettingsPage: React.FC<AdminResultsSettingsPageProps> =
             ]}
           />
         )}
-        {activeTool === 'hasil' && <AdminLiveResultsPanel accessToken={session.accessToken} section={section} />}
+        {invalidPeriod && <p role="alert">Kode ujian tidak valid. Pilih kembali dari Daftar Ujian.</p>}
+        {activeTool === 'hasil' && !invalidPeriod && <AdminLiveResultsPanel key={periodId ?? 'berjalan'}
+          accessToken={session.accessToken} section={section} periodId={periodId} />}
         {activeTool === 'analisis' && !isExport && (
           <React.Suspense
             fallback={<p className="p-4 text-xs text-[var(--fg-muted)]">Memuat analisis butir &amp; remedial...</p>}

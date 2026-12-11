@@ -27,6 +27,7 @@ import { formatViolationPolicyDisplay } from '@/lib/violationPolicy';
 
 interface AdminPrintDocumentsPanelProps {
   accessToken: string;
+  periodId?: string;
 }
 
 type DocType = 'KARTU_PESERTA' | 'KARTU_PENGAWAS' | 'DAFTAR_HADIR' | 'BERITA_ACARA';
@@ -54,7 +55,7 @@ function formatCredentialStatusLabel(state: string): string {
   }
 }
 
-export const AdminPrintDocumentsPanel: React.FC<AdminPrintDocumentsPanelProps> = ({ accessToken }) => {
+export const AdminPrintDocumentsPanel: React.FC<AdminPrintDocumentsPanelProps> = ({ accessToken, periodId }) => {
   const [bundle, setBundle] = useState<OfficialPrintBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [feedbackError, setFeedbackError] = useState<{ title: string; hint: string } | null>(null);
@@ -85,17 +86,15 @@ export const AdminPrintDocumentsPanel: React.FC<AdminPrintDocumentsPanelProps> =
     setLoading(true);
     setFeedbackError(null);
     try {
-      const data = await fetchAdminOfficialPrintBundle(accessToken);
+      const data = await fetchAdminOfficialPrintBundle(accessToken, periodId);
       setBundle(data);
-      if (data.sessions.length > 0 && !data.sessions.some((s) => s.sesi_id === sesiFilter)) {
-        setSesiFilter(data.sessions[0].sesi_id);
-      }
+      setSesiFilter((selected) => data.sessions.some((s) => s.sesi_id === selected) ? selected : data.sessions[0]?.sesi_id ?? '');
     } catch (err) {
       setFeedbackError(extractAdminErrorInfo(err));
     } finally {
       setLoading(false);
     }
-  }, [accessToken, sesiFilter]);
+  }, [accessToken, periodId]);
 
   useEffect(() => {
     void loadBundle();

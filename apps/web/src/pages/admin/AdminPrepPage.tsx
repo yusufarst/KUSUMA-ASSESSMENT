@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -6,11 +6,7 @@ import {
   ChevronRight,
   FolderKanban,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { AdminParticipantsPanel } from '@/components/admin/AdminParticipantsPanel';
-import { AdminProctorsPanel } from '@/components/admin/AdminProctorsPanel';
-import { AdminReadinessInsights } from '@/components/admin/AdminReadinessInsights';
-import { AdminRoomsAndSessionsPanel } from '@/components/admin/AdminRoomsAndSessionsPanel';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { DismissibleNotice } from '@/components/admin/AdminSharedHelpers';
 import { AnnouncementBanner } from '@/components/announcements/AnnouncementBanner';
 import { RoleShell } from '@/components/layout/RoleShell';
@@ -21,11 +17,28 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useI18n } from '@/i18n/I18nContext';
-import { fetchAdminReadinessSummary, type AdminReadinessSummary } from '@/lib/adminApi';
+import { fetchAdminDashboardReadiness, fetchAdminReadinessSummary, type AdminDashboardReadinessSummary, type AdminReadinessSummary } from '@/lib/adminApi';
 import { computeAdminPrepReadiness } from '@/lib/adminReadiness';
 import { cn } from '@/lib/utils';
 
 export type AdminPrepSection = 'readiness' | 'dashboard' | 'rooms' | 'sessions' | 'participants' | 'proctors';
+
+const AdminParticipantsPanel = lazy(() => import('@/components/admin/AdminParticipantsPanel').then((module) => ({ default: module.AdminParticipantsPanel })));
+const AdminProctorsPanel = lazy(() => import('@/components/admin/AdminProctorsPanel').then((module) => ({ default: module.AdminProctorsPanel })));
+const AdminReadinessInsights = lazy(() => import('@/components/admin/AdminReadinessInsights').then((module) => ({ default: module.AdminReadinessInsights })));
+const AdminRoomsAndSessionsPanel = lazy(() => import('@/components/admin/AdminRoomsAndSessionsPanel').then((module) => ({ default: module.AdminRoomsAndSessionsPanel })));
+
+function ScopedSchedule({ accessToken }: { accessToken: string }) {
+  const [params] = useSearchParams();
+  const period = params.get('ujian') ?? undefined;
+  if (period !== undefined && !/^[A-Z0-9._-]{3,64}$/.test(period)) {
+    return <Alert variant="warning" title="Kode ujian tidak valid">Pilih kembali ujian dari Daftar Ujian.</Alert>;
+  }
+  return <>
+    {period && <p className="mb-3 text-sm"><Link className="underline" to={'/admin/ujian/' + encodeURIComponent(period)}>Ujian {period}</Link></p>}
+    <AdminRoomsAndSessionsPanel key={period ?? 'berjalan'} accessToken={accessToken} section="sessions" periodId={period} />
+  </>;
+}
 
 interface AdminPrepPageProps {
   section?: AdminPrepSection;
@@ -66,7 +79,10 @@ const SECTION_META: Record<
 export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboard' }) => {
   const { session } = useAuth();
   const { t } = useI18n();
-  const [readinessSummary, setReadinessSummary] = useState<AdminReadinessSummary | null>(null);
+  const [readinessResult, setReadinessResult] = useState<{
+    scope: string;
+    summary: AdminDashboardReadinessSummary | AdminReadinessSummary;
+  } | null>(null);
   const [readinessError, setReadinessError] = useState(false);
   const [stepsExpandedOverride, setStepsExpandedOverride] = useState<boolean | null>(null);
   const accessToken = session?.accessToken ?? '';
@@ -76,11 +92,15 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
   const hasAccessToken = Boolean(accessToken);
   const sessionUserId = session?.userId ?? '';
   const sessionRole = session?.role ?? '';
+  const [selectedParams] = useSearchParams();
+  const periodId = selectedParams.get('ujian') ?? undefined;
+  const validPeriod = periodId === undefined || /^[A-Z0-9._-]{3,64}$/.test(periodId);
   const sessionEntityId = session?.linkedEntityId ?? '';
 
   const sessionIdentityKey = hasAccessToken
-    ? `${sessionUserId}::${sessionRole}::${sessionEntityId}`
+    ? JSON.stringify([sessionUserId, sessionRole, sessionEntityId, session?.refreshDeviceId, section])
     : '';
+  const readinessSummary = readinessResult?.scope === sessionIdentityKey ? readinessResult.summary : null;
   const requestSeqRef = useRef(0);
   const activeIdentityRef = useRef(sessionIdentityKey);
   if (activeIdentityRef.current !== sessionIdentityKey) {
@@ -88,30 +108,24 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
     requestSeqRef.current += 1;
   }
 
-  useEffect(() => {
-    if (!sessionIdentityKey) {
-      setReadinessSummary(null);
-      return;
-    }
-    setReadinessSummary(null);
-  }, [sessionIdentityKey]);
-
   const loadReadiness = useCallback(async () => {
     const token = accessTokenRef.current;
-    if (!token || !sessionIdentityKey || (section !== 'dashboard' && section !== 'readiness')) return;
+    if (!token || !sessionIdentityKey || sessionRole !== 'ADMIN' || periodId !== undefined || (section !== 'dashboard' && section !== 'readiness')) return;
     const reqId = ++requestSeqRef.current;
     setReadinessError(false);
     const expectedIdentity = sessionIdentityKey;
     try {
-      const next = await fetchAdminReadinessSummary(token);
+      const next = section === 'dashboard'
+        ? await fetchAdminDashboardReadiness(token)
+        : await fetchAdminReadinessSummary(token);
       if (reqId !== requestSeqRef.current || activeIdentityRef.current !== expectedIdentity) {
         return;
       }
-      setReadinessSummary(next);
+      setReadinessResult({ scope: expectedIdentity, summary: next });
     } catch {
       if (reqId === requestSeqRef.current && activeIdentityRef.current === expectedIdentity) setReadinessError(true);
     }
-  }, [sessionIdentityKey, section]);
+  }, [sessionIdentityKey, sessionRole, section, periodId]);
 
   const meta = SECTION_META[section];
 
@@ -120,14 +134,20 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
   }, [meta.title, t.appName]);
 
   useEffect(() => {
+    setReadinessResult(null);
     void loadReadiness();
+    return () => { requestSeqRef.current += 1; };
   }, [loadReadiness]);
 
+  const readiness = useMemo(() => computeAdminPrepReadiness(readinessSummary), [readinessSummary]);
   if (!session || session.mode !== 'INSFORGE_LIVE' || session.role !== 'ADMIN' || !session.accessToken) {
     return null;
   }
+  if (!validPeriod) return <Alert variant="warning" title="Kode ujian tidak valid">Pilih kembali ujian dari Daftar Ujian.</Alert>;
+  if (periodId && (section === 'dashboard' || section === 'readiness' || section === 'proctors')) {
+    return <Navigate replace to={'/admin/ujian/' + encodeURIComponent(periodId) + (section === 'proctors' ? '#persiapan-proctors' : '')} />;
+  }
 
-  const readiness = computeAdminPrepReadiness(readinessSummary);
   const activePeriodLabel =
     readiness.authoritative?.period?.period_id ?? readinessSummary?.currentPeriodId ?? null;
   const showStepsGrid =
@@ -161,11 +181,13 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
           }
         />
 
-        {(section === 'dashboard' || section === 'readiness') && !readinessSummary && !readinessError && <p role="status">Memuat kesiapan ujian…</p>}
+        {section === 'dashboard' && <AnnouncementBanner />}
+        {(section === 'dashboard' || section === 'readiness') && !readinessSummary && !readinessError && (
+          <Card className="p-4 text-sm text-[var(--fg-secondary)]" aria-busy="true"><p role="status">Memuat kesiapan ujian…</p></Card>
+        )}
         {readinessError && <div role="alert" className="space-y-2"><p>Data kesiapan belum dapat diperbarui.</p><Button onClick={() => void loadReadiness()}>Coba lagi</Button></div>}
         {section === 'dashboard' && readinessSummary && (
           <>
-            <AnnouncementBanner />
             {/* 2. Overall readiness status and progress (with collapsible 6-step checklist) */}
             <Card className="p-3.5 sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -326,9 +348,10 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
               )}
             </Card>
 
-            <Link className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold" to="/admin/kesiapan">Lihat matriks kesiapan ujian</Link>
           </>
         )}
+        {section === 'dashboard' && <Link className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold" to="/admin/kesiapan">Lihat matriks kesiapan ujian</Link>}
+        <Suspense fallback={<p role="status" className="p-4 text-sm text-[var(--fg-secondary)]">Memuat bagian halaman…</p>}>
         {section === 'readiness' && readinessSummary && (
           <>
             {/* 3. Dismissible first-day readiness notice (non-dismissible if Day 1 blocker exists) */}
@@ -351,14 +374,14 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
               ))}
 
             {/* 4-7. Unified Operational Summary, Grade->Rombel, Issues & Interactive Matrix */}
-            {readiness.authoritative && (
+            {readiness.authoritative && 'by_grade' in readiness.authoritative && (
               <AdminReadinessInsights
                 key={`${session.userId}:${activePeriodLabel}`}
                 storageScope={`${session.userId}:${session.role}`}
                 auth={readiness.authoritative}
                 accessToken={session.accessToken}
                 operationalCounts={
-                  readinessSummary
+                  'activeTeachersCount' in readinessSummary
                     ? {
                         activeStaffCount: readinessSummary.activeStaffCount,
                         activeTeachersCount: readinessSummary.activeTeachersCount,
@@ -376,23 +399,21 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
 
         {section === 'rooms' && (
           <AdminRoomsAndSessionsPanel
+            key={periodId ?? ''}
             accessToken={session.accessToken}
             section="rooms"
+            periodId={periodId}
             onDataMutated={() => void loadReadiness()}
           />
         )}
 
-        {section === 'sessions' && (
-          <AdminRoomsAndSessionsPanel
-            accessToken={session.accessToken}
-            section="sessions"
-            onDataMutated={() => void loadReadiness()}
-          />
-        )}
+        {section === 'sessions' && <ScopedSchedule accessToken={session.accessToken} />}
 
         {section === 'participants' && (
           <AdminParticipantsPanel
+            key={periodId ?? ''}
             accessToken={session.accessToken}
+            periodId={periodId}
             onDataMutated={() => void loadReadiness()}
           />
         )}
@@ -404,6 +425,7 @@ export const AdminPrepPage: React.FC<AdminPrepPageProps> = ({ section = 'dashboa
             onDataMutated={() => void loadReadiness()}
           />
         )}
+        </Suspense>
       </div>
     </RoleShell>
   );

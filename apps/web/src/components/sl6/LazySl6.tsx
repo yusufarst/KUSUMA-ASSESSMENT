@@ -1,4 +1,5 @@
-import { Suspense, lazy, type ComponentProps } from 'react';
+import { Suspense, lazy, useState, type ComponentProps } from 'react';
+import { MonitorCheck } from 'lucide-react';
 
 /**
  * Lazy entry points for SL6 additions that live on eagerly loaded pages (login, student pages, settings), so the
@@ -20,11 +21,23 @@ export function LazyUnlockQrScanner(props: ScannerProps) {
   );
 }
 
-export function LazyDeviceReadinessPanel(props: ReadinessProps) {
+export function OptionalDeviceReadiness(props: ReadinessProps) {
+  const [opened, setOpened] = useState(false);
   return (
-    <Suspense fallback={<p className="text-xs text-[var(--fg-secondary)]">Memeriksa perangkat…</p>}>
-      <DeviceReadinessPanelLazy {...props} />
-    </Suspense>
+    <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3.5 text-xs"
+      onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
+      <summary className="min-h-11 cursor-pointer py-3 font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
+        <span className="inline-flex items-center gap-1.5">
+          <MonitorCheck className="h-3.5 w-3.5 text-[var(--brand-primary)]" aria-hidden="true" />
+          Kesiapan Perangkat (opsional)
+        </span>
+      </summary>
+      {opened && <div className="pb-3 pt-1">
+        <Suspense fallback={<p role="status" className="text-xs text-[var(--fg-secondary)]">Memeriksa perangkat…</p>}>
+          <DeviceReadinessPanelLazy {...props} />
+        </Suspense>
+      </div>}
+    </details>
   );
 }
 

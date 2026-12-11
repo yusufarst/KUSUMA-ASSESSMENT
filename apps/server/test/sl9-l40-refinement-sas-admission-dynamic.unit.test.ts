@@ -143,7 +143,7 @@ describe('SL9 ledger 40 (L40P) - student-only SAS, multi-session staff, decouple
     ).not.toThrow();
   });
 
-  it('exposes multi-session staff role lists in public auth config and enforces entry-token rate limiter + 409 PATCH OCC', async () => {
+  it('exposes ordinary multi-session roles and enforces entry-token rate limiting and PATCH revision conflicts', async () => {
     const limiter = new EntryTokenRateLimiter({ maxFailures: 3, windowMs: 60_000, cooldownMs: 120_000 });
     expect(limiter.check('u1', '127.0.0.1').allowed).toBe(true);
     expect(limiter.recordFailure('u1', '127.0.0.1').allowed).toBe(true);
@@ -260,8 +260,8 @@ describe('SL9 ledger 40 (L40P) - student-only SAS, multi-session staff, decouple
       mediaStore: null,
     });
     expect(authService.getPublicConfig()).toMatchObject({
-      singleActiveSessionRoles: ['SISWA'],
-      multiSessionRoles: ['ADMIN', 'GURU', 'PENGAWAS'],
+      singleActiveSessionRoles: [],
+      multiSessionRoles: ['ADMIN', 'GURU', 'PENGAWAS', 'SISWA'],
     });
 
     const admToken = signAccessToken(

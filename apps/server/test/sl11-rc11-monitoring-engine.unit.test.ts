@@ -19,19 +19,26 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 describe('SL11-RC11 Unified Monitoring Engine & Migration 49 Contracts', () => {
-  it('verifies 49-step staging and production migration manifests against filesystem byte-for-byte', () => {
-    expect(APPROVED_MIGRATION_MANIFEST).toHaveLength(49);
-    expect(PRODUCTION_MIGRATION_MANIFEST).toHaveLength(49);
+  it('verifies the appended migration against both manifests and preserves the sealed RC11 step', () => {
+    expect(APPROVED_MIGRATION_MANIFEST).toHaveLength(54);
+    expect(PRODUCTION_MIGRATION_MANIFEST).toHaveLength(54);
     const step49 = APPROVED_MIGRATION_MANIFEST[48]!;
-    expect(step49.seqNo).toBe(49);
-    expect(step49.migrationName).toBe('0029_sl11_rc11_unified_monitoring_projections.sql');
+    expect(step49).toMatchObject({
+      seqNo: 49,
+      migrationName: '0029_sl11_rc11_unified_monitoring_projections.sql',
+      sha256: '890c28e47197fd2dc181c32709f7f150cabbbcf73db9a980ffcedc4f58109556',
+    });
+    expect(APPROVED_MIGRATION_MANIFEST[49]).toMatchObject({
+      seqNo: 50,
+      migrationName: '0030_rc11_successor_scoped_admin_reads_and_session_guards.sql',
+    });
 
     const loadedStaging = verifyFilesystemMigrationsAgainstManifest({
       migrationsDir: path.join(REPO_ROOT, 'migrations'),
       standaloneMigrationsDir: path.join(REPO_ROOT, 'apps/server/db/standalone-migrations'),
       manifest: APPROVED_MIGRATION_MANIFEST,
     });
-    expect(loadedStaging).toHaveLength(49);
+    expect(loadedStaging).toHaveLength(54);
 
     const loadedProd = verifyFilesystemMigrationsAgainstManifest({
       migrationsDir: path.join(REPO_ROOT, 'migrations'),
@@ -39,7 +46,7 @@ describe('SL11-RC11 Unified Monitoring Engine & Migration 49 Contracts', () => {
       productionMigrationsDir: path.join(REPO_ROOT, 'apps/server/db/production-migrations'),
       manifest: PRODUCTION_MIGRATION_MANIFEST,
     });
-    expect(loadedProd).toHaveLength(49);
+    expect(loadedProd).toHaveLength(54);
   });
 
   it('registers RC11 monitoring RPCs with strict role guards and blocks internal scope verifier from direct RPC calls', () => {
@@ -47,6 +54,10 @@ describe('SL11-RC11 Unified Monitoring Engine & Migration 49 Contracts', () => {
     expect(adminRpc).toBeDefined();
     expect(adminRpc?.allowedRoles).toEqual(['ADMIN']);
     expect(adminRpc?.isMutation).toBe(false);
+
+    for (const name of ['rpc_admin_exam_readiness_summary', 'rpc_admin_list_exam_session_summaries']) {
+      expect(RPC_REGISTRY[name]).toMatchObject({ allowedRoles: ['ADMIN'], isMutation: false });
+    }
 
     const histRpc = RPC_REGISTRY.rpc_get_attempt_violation_history;
     expect(histRpc).toBeDefined();

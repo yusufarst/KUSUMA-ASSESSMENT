@@ -32,7 +32,7 @@ function stampServiceWorkerVersionPlugin(): Plugin {
       if (!fs.existsSync(swPath)) return;
       const swTemplate = fs.readFileSync(swPath, 'utf8');
       const relFiles = collectFilesSorted(outDir);
-      const hash = crypto.createHash('sha256').update('mlatigrade-rc8:');
+      const hash = crypto.createHash('sha256').update('mlatigrade-rc11:');
       for (const rel of relFiles) {
         if (rel === 'sw.js') {
           const tplSha = crypto.createHash('sha256').update(swTemplate, 'utf8').digest('hex');
@@ -46,7 +46,7 @@ function stampServiceWorkerVersionPlugin(): Plugin {
         hash.update(`|${rel}:${fileSha}`);
       }
       const versionHash = hash.digest('hex').slice(0, 16);
-      const stamped = swTemplate.replace(/__MLATIGRADE_SW_VERSION__/g, `rc8-${versionHash}`);
+      const stamped = swTemplate.replace(/__MLATIGRADE_SW_VERSION__/g, `rc11-${versionHash}`);
       fs.writeFileSync(swPath, stamped, 'utf8');
     },
   };

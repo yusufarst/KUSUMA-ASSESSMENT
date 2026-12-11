@@ -15,7 +15,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { usePwaInstall } from '@/hooks/usePwaInstall';
 import { useI18n } from '@/i18n/I18nContext';
 import {
-  fetchStudentDashboardBundle,
+  fetchSelectedOfficialAssignment,
   redeemProctorTokenRpc,
   resolvedSessionToAssignment,
   resolveStudentSessionTokenRpc,
@@ -25,7 +25,7 @@ import {
 } from '@/lib/examApi';
 import { redeemExamUnlockQrRpc } from '@/lib/sl6/unlockApi';
 import { LazyUnlockQrScanner as UnlockQrScanner } from '@/components/sl6/LazySl6';
-import { LazyDeviceReadinessPanel as DeviceReadinessPanel } from '@/components/sl6/LazySl6';
+import { OptionalDeviceReadiness } from '@/components/sl6/LazySl6';
 import {
   clearPendingHandshakeNonce,
   getContinuityNonce,
@@ -268,13 +268,9 @@ export const PreExamReadinessPage: React.FC = () => {
         session.activeAttemptSelection.sesiId &&
         session.activeAttemptSelection.paketId
       ) {
-        const bundle = await fetchStudentDashboardBundle(session.accessToken, { officialOnly: true });
-        const exactMatch =
-          bundle.officialAssignments.find(
-            (a) =>
-              a.sesiId === session.activeAttemptSelection?.sesiId &&
-              a.paketId === session.activeAttemptSelection?.paketId
-          ) ?? null;
+        const exactMatch = await fetchSelectedOfficialAssignment(
+          session.accessToken, session.activeAttemptSelection.sesiId, session.activeAttemptSelection.paketId
+        );
         setSelectedAssignment(exactMatch);
         setResolvedTokenInfo(null);
         setVerifiedTokenValue('');
@@ -386,8 +382,7 @@ export const PreExamReadinessPage: React.FC = () => {
         selectedAssignment &&
         selectedAssignment.attemptStatus === 'IN_PROGRESS' &&
         !selectedAssignment.isBlocked &&
-        !selectedAssignment.isStopped &&
-        existingLocalNonce
+        !selectedAssignment.isStopped
     );
 
     if (!cleanToken && !useTokenlessResume) {
@@ -408,12 +403,14 @@ export const PreExamReadinessPage: React.FC = () => {
       let res: Awaited<ReturnType<typeof startOfficialExamRpc>>;
       let effectiveNonceToSend: string | null = existingLocalNonce;
 
-      if (useTokenlessResume && targetAssignment && existingLocalNonce) {
+      if (useTokenlessResume && targetAssignment) {
         void requestExamFullscreen();
         res = await resumeOfficialExamRpc(session.accessToken, {
           sesiId: targetAssignment.sesiId,
           paketId: targetAssignment.paketId,
-          continuityNonce: existingLocalNonce,
+          continuityNonce: existingLocalNonce ?? getOrCreatePendingHandshakeNonce(
+            session.linkedEntityId, targetAssignment.sesiId, targetAssignment.paketId
+          ),
         });
       } else {
         // Authoritatively resolve token to exact session/package if not yet verified for this exact token
@@ -717,7 +714,7 @@ export const PreExamReadinessPage: React.FC = () => {
           <Alert variant="warning" title="Versi Aplikasi Perlu Diperbarui">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span>
-                Versi peramban ({CLIENT_BUILD_VERSION}) lebih lama daripada syarat minimal server ({outdatedMinBuild}). Muat ulang halaman sebelum memulai ujian.
+                Muat ulang aplikasi sebelum memulai ujian.
               </span>
               <Button type="button" size="sm" variant="outline" onClick={() => window.location.reload()}>
                 Muat Ulang Halaman
@@ -725,7 +722,7 @@ export const PreExamReadinessPage: React.FC = () => {
             </div>
           </Alert>
         )}
-        <DeviceReadinessPanel />
+        <OptionalDeviceReadiness />
 
         {!loadingAssignments && !selectedAssignment && (
           <Card className="space-y-4 overflow-hidden border-t-[3px] border-t-[var(--brand-primary)] p-5">
@@ -903,7 +900,7 @@ export const PreExamReadinessPage: React.FC = () => {
                 <li className="flex items-start gap-2.5">
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-primary)]" aria-hidden="true" />
                   <span>
-                    Jika berganti perangkat atau browser tertutup di tengah sesi, minta Kode Masuk Lagi (6 angka) dari Pengawas Ruang.
+                    Jika perlu berganti perangkat saat ujian, hubungi Admin Sekolah untuk memindahkan akses. Setelah dipindahkan, lanjutkan ujian yang sama.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
@@ -1105,9 +1102,9 @@ export const PreExamReadinessPage: React.FC = () => {
             </p>
           </div>
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
-            <p className="text-xs font-semibold">3. Pindah Perangkat (Kode Masuk Lagi)</p>
+            <p className="text-xs font-semibold">3. Masuk Lagi dan Pindah Perangkat</p>
             <p className="mt-1 text-xs leading-relaxed text-[var(--fg-secondary)]">
-              Apabila perlu berpindah komputer atau browser tertutup paksa, minta Kode Masuk Lagi (6 angka) ke Pengawas Ruang. Kode ini tidak mengurangi jatah blokir pelanggaran Anda.
+              Hubungi Admin Sekolah jika perlu pindah perangkat saat ujian berlangsung. Jika perlu membuka kembali ujian di perangkat yang sama, ikuti petunjuk Pengawas Ruang untuk masuk lagi.
             </p>
           </div>
           <div className="flex justify-end pt-1">

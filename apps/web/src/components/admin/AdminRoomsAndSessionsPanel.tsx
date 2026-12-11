@@ -25,6 +25,7 @@ import {
   listAdminPhysicalRooms,
   listAdminRooms,
   listAdminSessions,
+  listAdminScheduleSummaries,
   rotateAdminSessionToken,
   saveAdminPhysicalRoomSessionAllocation,
   saveAdminRoom,
@@ -48,6 +49,7 @@ import {
 import { cn } from '@/lib/utils';
 
 interface AdminRoomsAndSessionsPanelProps {
+  periodId?: string;
   accessToken: string;
   section?: 'all' | 'rooms' | 'sessions';
   onDataMutated?: () => void;
@@ -80,6 +82,7 @@ function generateRandomSessionToken(): string {
 }
 
 export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProps> = ({
+  periodId,
   accessToken,
   section = 'all',
   onDataMutated,
@@ -109,6 +112,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
   const [createPhysOpen, setCreatePhysOpen] = useState(false);
   const [cpCode, setCpCode] = useState('');
   const [cpName, setCpName] = useState('');
+  const [cpNumber, setCpNumber] = useState('');
   const [cpCap, setCpCap] = useState('36');
   const [cpGroups, setCpGroups] = useState('2');
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -200,7 +204,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
   const [conflictsOpen, setConflictsOpen] = useState(false);
   accessTokenRef.current = accessToken;
   const tokenIdentityKey = getTokenSubjectKey(accessToken);
-  const activeScopeKey = `${section}::${tokenIdentityKey}`;
+  const activeScopeKey = `${section}::${tokenIdentityKey}::${periodId ?? ''}`;
   const requestSeqRef = useRef(0);
   const activeScopeRef = useRef(activeScopeKey);
   if (activeScopeRef.current !== activeScopeKey) {
@@ -224,11 +228,11 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
     const token = accessTokenRef.current;
     if (!tokenIdentityKey || !token) return;
     const reqId = ++requestSeqRef.current;
-    const expectedScope = `${section}::${tokenIdentityKey}`;
+    const expectedScope = `${section}::${tokenIdentityKey}::${periodId ?? ''}`;
     setLoading(true);
     try {
       if (section === 'sessions') {
-        const sessData = await listAdminSessions(token);
+        const sessData = await listAdminScheduleSummaries(token, periodId);
         if (reqId !== requestSeqRef.current || activeScopeRef.current !== expectedScope) return;
         setSessions(sessData);
         setRooms([]);
@@ -239,10 +243,10 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
         return;
       }
       const [roomData, physRoomData, sessData, readinessData] = await Promise.all([
-        listAdminRooms(token),
-        listAdminPhysicalRooms(token),
-        listAdminSessions(token),
-        fetchAdminRoomSessionReadiness(token),
+        listAdminRooms(token, { periodId }),
+        listAdminPhysicalRooms(token, { periodId }),
+        periodId === undefined ? listAdminSessions(token) : listAdminScheduleSummaries(token, periodId),
+        fetchAdminRoomSessionReadiness(token, periodId),
       ]);
       if (reqId !== requestSeqRef.current || activeScopeRef.current !== expectedScope) return;
       setRooms(roomData);
@@ -259,7 +263,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
         setLoading(false);
       }
     }
-  }, [section, tokenIdentityKey]);
+  }, [section, tokenIdentityKey, periodId]);
 
   useEffect(() => {
     void loadData();
@@ -279,6 +283,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
         nama_ruang: quickRoomName,
         kapasitas: quickRoomCap.trim() === '' ? 36 : Number(quickRoomCap),
         status: 'AKTIF',
+        period_id: periodId,
       });
       setFeedbackSuccess(`Ruang ujian "${quickRoomName.trim()}" (${resolvedRoomId}) berhasil disimpan.`);
       setQuickRoomId('');
@@ -384,6 +389,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
         token: sToken,
         show_score_after_submit: sShowScore,
         status: sStatus,
+        ...(periodId === undefined ? {} : { period_id: periodId }),
       });
       setFeedbackSuccess(`Jadwal sesi "${sNama.trim()}" (${resolvedSesiId}) berhasil disimpan.`);
       setSessionModalOpen(false);
@@ -404,11 +410,13 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
     try {
       const code = cpCode.trim().toUpperCase();
       await createAdminPhysicalRoom(accessToken, {
-        physical_room_id: code,
+        physical_room_id: periodId === undefined ? code : `${periodId}-${code}`,
         kode_ruang_fisik: code,
         nama_ruang_fisik: cpName.trim(),
+        room_number: Number(cpNumber),
         kapasitas_fisik: Number(cpCap) || 36,
         group_count: Math.min(6, Math.max(1, Number(cpGroups) || 2)),
+        period_id: periodId,
       });
       setFeedbackSuccess(`Ruang fisik "${cpName.trim()}" (${code}) berhasil dibuat.`);
       setCreatePhysOpen(false);
@@ -450,6 +458,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
         nama_ruang: cgNamaRuang.trim(),
         group_slot: cgSlot.trim().toUpperCase() || null,
         kapasitas: Number(cgCap) || 18,
+        period_id: periodId,
       });
       setFeedbackSuccess(`Kelompok penempatan "${cgNamaRuang.trim()}" berhasil ditambahkan.`);
       setCreateGroupOpen(false);
@@ -478,9 +487,8 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
     }
   };
 
-  const handleToggleSessionStatus = async (s: AdminExamSessionRecord) => {
+  const handleSessionStatus = async (s: AdminExamSessionRecord, nextStatus: 'AKTIF' | 'NONAKTIF' | 'SELESAI') => {
     if (submitting) return;
-    const nextStatus = s.status === 'AKTIF' ? 'NONAKTIF' : 'AKTIF';
     setSubmitting(true);
     setFeedbackError(null);
     try {
@@ -515,6 +523,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
         allocated_seats: mode === 'MANUAL' ? parsedSeats : null,
         mode,
         notes: slotNotes,
+        period_id: periodId,
       });
       setFeedbackSuccess(
         mode === 'AUTO'
@@ -579,6 +588,7 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
         allocated_seats: mode === 'MANUAL' ? parsedSeats : null,
         mode,
         notes: physSlotNotes,
+        period_id: periodId,
       });
       setFeedbackSuccess(
         mode === 'AUTO'
@@ -1526,11 +1536,21 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
                         disabled={submitting}
                         onClick={confirmedStaffHandler(
                           { kind: 'STATUS', action: `${s.status === 'AKTIF' ? 'Nonaktifkan' : 'Aktifkan'} sesi ujian`, target: s.nama_sesi },
-                          () => handleToggleSessionStatus(s)
+                          () => handleSessionStatus(s, s.status === 'AKTIF' ? 'NONAKTIF' : 'AKTIF')
                         )}
                       >
                         <Power className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{s.status === 'AKTIF' ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                      </Button>
+                    )}
+                    {(s.status === 'AKTIF' || s.status === 'NONAKTIF') && s.active_attempt_count === 0 && (
+                      <Button type="button" size="xs" variant="outline" disabled={submitting}
+                        aria-label={`Selesaikan sesi ${s.nama_sesi}`}
+                        onClick={confirmedStaffHandler({
+                          kind: 'STATUS', action: 'Selesaikan sesi ujian', target: s.nama_sesi,
+                          consequences: ['Jadwal dikunci dan sesi tidak dapat dibuka kembali.'],
+                        }, () => handleSessionStatus(s, 'SELESAI'))}>
+                        Selesaikan
                       </Button>
                     )}
                   </TableActionGroup>
@@ -1980,6 +2000,8 @@ export const AdminRoomsAndSessionsPanel: React.FC<AdminRoomsAndSessionsPanelProp
             <div className="space-y-1">
               <Label htmlFor={`${searchRoomId}-cpname`} requiredMark>Nama Ruang Fisik</Label>
               <Input id={`${searchRoomId}-cpname`} required value={cpName} onChange={(e) => setCpName(e.target.value)} />
+              <Label htmlFor={`${searchRoomId}-cpnumber`} requiredMark>Nomor Ruang</Label>
+              <Input id={`${searchRoomId}-cpnumber`} type="number" min={1} max={9999} required value={cpNumber} onChange={(e) => setCpNumber(e.target.value)} />
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

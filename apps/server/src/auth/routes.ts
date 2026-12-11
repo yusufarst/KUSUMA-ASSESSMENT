@@ -137,11 +137,6 @@ export function registerAuthRoutes(app: FastifyInstance, options: RegisterAuthRo
     allowMustChangePassword: false,
     lockForMutation: true,
   });
-  const requireTransferSupervisor = createAuthPreHandler(authService, config, {
-    requiredRoles: ['ADMIN', 'PENGAWAS'],
-    allowMustChangePassword: false,
-    lockForMutation: true,
-  });
   const requireStaff = createAuthPreHandler(authService, config, {
     requiredRoles: ['GURU', 'PENGAWAS'],
     allowMustChangePassword: false,
@@ -345,7 +340,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: RegisterAuthRo
     }
   });
 
-  app.post('/api/auth/sessions/transfer', { preHandler: [requireTransferSupervisor] }, async (request, reply) => {
+  app.post('/api/auth/sessions/transfer', { preHandler: [requireAdmin] }, async (request, reply) => {
     try {
       const body = asObjectBody(request.body);
       const idemHdr = typeof request.headers['idempotency-key'] === 'string' ? request.headers['idempotency-key'] : undefined;
@@ -367,7 +362,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: RegisterAuthRo
     }
   });
 
-  app.post('/api/auth/sessions/transfer/cancel', { preHandler: [requireTransferSupervisor] }, async (request, reply) => {
+  app.post('/api/auth/sessions/transfer/cancel', { preHandler: [requireAdmin] }, async (request, reply) => {
     try {
       const body = asObjectBody(request.body);
       const idemHdr = typeof request.headers['idempotency-key'] === 'string' ? request.headers['idempotency-key'] : undefined;
@@ -381,6 +376,25 @@ export function registerAuthRoutes(app: FastifyInstance, options: RegisterAuthRo
           : idemHdr
             ? { idempotencyKey: idemHdr }
             : {}),
+      });
+      return reply.code(200).send(out);
+    } catch (err) {
+      return sendAuthError(reply, err, request.id);
+    }
+  });
+
+  app.post('/api/auth/sessions/exam-transfer', { preHandler: [requireAdmin] }, async (request, reply) => {
+    try {
+      const body = asObjectBody(request.body);
+      const out = await authService.transferExamExecution(request.auth!, {
+        attemptId: String(body.attempt_id ?? ''),
+        targetSessionId: String(body.target_session_id ?? ''),
+        expectedOwnerSessionId: typeof body.expected_owner_session_id === 'string' ? body.expected_owner_session_id : null,
+        expectedGeneration: typeof body.expected_generation === 'number' ? body.expected_generation : NaN,
+        reason: String(body.reason ?? ''),
+        confirmAction: body.confirm_action === true,
+        ...readReauthPassword(request, body),
+        ...(typeof request.headers['idempotency-key'] === 'string' ? { idempotencyKey: request.headers['idempotency-key'] } : {}),
       });
       return reply.code(200).send(out);
     } catch (err) {

@@ -9,6 +9,7 @@ export interface RpcParamBinding {
   readonly pgCast: 'text' | 'uuid' | 'int' | 'bigint' | 'boolean' | 'timestamptz' | 'date' | 'jsonb' | 'text[]';
   readonly hasDefault: boolean;
   readonly defaultValue?: unknown;
+  readonly omitWhenAbsent?: boolean;
 }
 
 export interface RpcContractSpec {
@@ -141,8 +142,16 @@ function optParam(name: string, pgCast: RpcParamBinding['pgCast'], defaultValue:
   return { name, pgCast, hasDefault: true, defaultValue };
 }
 
-export function buildRpcSql(spec: RpcContractSpec): string {
-  const placeholders = spec.paramsOrder.map((p, idx) => `$${idx + 1}::${p.pgCast}`).join(', ');
+const selectedExamPeriod = { ...optParam('p_period_id', 'text', null), omitWhenAbsent: true };
+const selectedExamPeriodSchema = z.string().regex(/^[A-Z0-9._-]{3,64}$/).nullable().optional();
+
+function rpcBindings(spec: RpcContractSpec, parsedParams: Record<string, unknown>) {
+  const trailing = spec.paramsOrder.at(-1);
+  return trailing?.omitWhenAbsent && parsedParams[trailing.name] == null ? spec.paramsOrder.slice(0, -1) : spec.paramsOrder;
+}
+
+export function buildRpcSql(spec: RpcContractSpec, parsedParams: Record<string, unknown> = {}): string {
+  const placeholders = rpcBindings(spec, parsedParams).map((p, idx) => `$${idx + 1}::${p.pgCast}`).join(', ');
   if (spec.returnMode === 'rows') {
     return `SELECT * FROM public.${spec.rpcName}(${placeholders});`;
   }
@@ -153,7 +162,7 @@ export function buildRpcParamValues(
   spec: RpcContractSpec,
   parsedParams: Record<string, unknown>
 ): unknown[] {
-  return spec.paramsOrder.map((binding) => {
+  return rpcBindings(spec, parsedParams).map((binding) => {
     const hasOwn =
       Object.prototype.hasOwnProperty.call(parsedParams, binding.name) &&
       parsedParams[binding.name] !== undefined;
@@ -628,6 +637,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       optParam('p_search', 'text', null),
       optParam('p_limit', 'int', 100),
       optParam('p_offset', 'int', 0),
+      selectedExamPeriod,
     ],
     paramsSchema: z
       .object({
@@ -638,6 +648,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_search: optNullableText(128),
         p_limit: optNullableInt(1, 250),
         p_offset: optNullableInt(0, 100_000),
+        p_period_id: selectedExamPeriodSchema,
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_GET_ADMIN_MONITORING_SNAPSHOT'),
@@ -811,6 +822,58 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
     resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_EXAM_READINESS'),
   },
 
+  rpc_teacher_exam_workspace: {
+    rpcName: 'rpc_teacher_exam_workspace',
+    allowedRoles: ['GURU'],
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 5_000,
+    paramsOrder: [optParam('p_period_id', 'text', null), optParam('p_offset', 'int', 0)],
+    paramsSchema: z.object({ p_period_id: optNullableText(64), p_offset: optNullableInt(0, 50_000) }).strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_TEACHER_EXAM_WORKSPACE'),
+  },
+
+  rpc_admin_exam_device_context: {
+    rpcName: 'rpc_admin_exam_device_context',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 5_000,
+    paramsOrder: [reqParam('p_target_user_id', 'uuid')],
+    paramsSchema: z.object({ p_target_user_id: UUID_STRING }).strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_EXAM_DEVICE_CONTEXT'),
+  },
+
+  rpc_admin_exam_readiness_summary: {
+    rpcName: 'rpc_admin_exam_readiness_summary',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 12_000,
+    paramsOrder: [optParam('p_period_id', 'text', null)],
+    paramsSchema: z.object({ p_period_id: optNullableText(128) }).strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_EXAM_READINESS_SUMMARY'),
+  },
+
+  rpc_admin_list_exam_session_summaries: {
+    rpcName: 'rpc_admin_list_exam_session_summaries',
+    allowedRoles: ADMIN_ONLY,
+    allowMustChangePassword: false,
+    isMutation: false,
+    returnMode: 'jsonb',
+    statementTimeoutMs: 10_000,
+    paramsOrder: [optParam('p_period_id', 'text', null), optParam('p_search', 'text', null), optParam('p_status', 'text', null)],
+    paramsSchema: z.object({
+      p_period_id: optNullableText(128),
+      p_search: optNullableText(128),
+      p_status: z.enum(['DRAFT', 'AKTIF', 'NONAKTIF', 'SELESAI']).nullish(),
+    }).strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_LIST_EXAM_SESSION_SUMMARIES'),
+  },
+
   rpc_admin_list_participants: {
     rpcName: 'rpc_admin_list_participants',
     allowedRoles: ADMIN_ONLY,
@@ -826,6 +889,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       optParam('p_search', 'text', ''),
       optParam('p_page', 'int', 1),
       optParam('p_page_size', 'int', 20),
+      selectedExamPeriod,
     ],
     paramsSchema: z
       .object({
@@ -836,6 +900,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_search: optNullableText(128),
         p_page: optNullableInt(1, 10_000),
         p_page_size: optNullableInt(1, 200),
+        p_period_id: selectedExamPeriodSchema,
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_LIST_PARTICIPANTS'),
@@ -901,6 +966,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       reqParam('p_target_ruang_id', 'text'),
       optParam('p_only_future_sessions', 'boolean', true),
       optParam('p_allow_overcapacity', 'boolean', false),
+      selectedExamPeriod,
     ],
     paramsSchema: z
       .object({
@@ -908,6 +974,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_target_ruang_id: nonEmptyText(128),
         p_only_future_sessions: optNullableBool(),
         p_allow_overcapacity: optNullableBool(),
+        p_period_id: selectedExamPeriodSchema,
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -1058,6 +1125,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       optParam('p_allocated_seats', 'int', null),
       optParam('p_mode', 'text', 'MANUAL'),
       optParam('p_notes', 'text', null),
+      selectedExamPeriod,
     ],
     paramsSchema: z
       .object({
@@ -1066,6 +1134,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_allocated_seats: optNullableInt(0, 500),
         p_mode: optNullableText(32),
         p_notes: optNullableText(512),
+        p_period_id: selectedExamPeriodSchema,
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -1090,6 +1159,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       optParam('p_allocated_seats', 'int', null),
       optParam('p_mode', 'text', 'MANUAL'),
       optParam('p_notes', 'text', null),
+      selectedExamPeriod,
     ],
     paramsSchema: z
       .object({
@@ -1098,6 +1168,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_allocated_seats: optNullableInt(0, 500),
         p_mode: optNullableText(32),
         p_notes: optNullableText(512),
+        p_period_id: selectedExamPeriodSchema,
       })
       .strict(),
     resolveAcxPolicy: staticAcx({
@@ -1502,6 +1573,26 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
   },
 
   // 42-49: Dynamic Operational Config CRUD RPCs (SL9 L40P / Migration 0020)
+  rpc_admin_exam_publication_issues: {
+    rpcName: 'rpc_admin_exam_publication_issues', allowedRoles: ADMIN_ONLY, isMutation: false,
+    allowMustChangePassword: false, returnMode: 'jsonb', statementTimeoutMs: 8_000,
+    paramsOrder: [reqParam('p_period_id', 'text')],
+    paramsSchema: z.object({ p_period_id: nonEmptyText(64) }).strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_EXAM_PUBLICATION_ISSUES'),
+  },
+
+  rpc_admin_add_exam_requirement: {
+    rpcName: 'rpc_admin_add_exam_requirement', allowedRoles: ADMIN_ONLY, isMutation: true,
+    allowMustChangePassword: false, returnMode: 'jsonb', statementTimeoutMs: 8_000,
+    paramsOrder: [reqParam('p_period_id', 'text'), reqParam('p_sesi_id', 'text'), reqParam('p_paket_id', 'text'),
+      reqParam('p_grade', 'text'), reqParam('p_rombel', 'text')],
+    paramsSchema: z.object({ p_period_id: nonEmptyText(64), p_sesi_id: nonEmptyText(128), p_paket_id: nonEmptyText(128),
+      p_grade: z.enum(['X', 'XI', 'XII']), p_rombel: nonEmptyText(100) }).strict(),
+    resolveAcxPolicy: staticAcx({ actionName: 'ADMIN_ADD_EXAM_REQUIREMENT', requiresConfirmationForStaff: true,
+      requiresReauth: false, blockedDuringActiveExam: false }),
+    extractTargetId: (p) => String(p.p_period_id ?? ''),
+  },
+
   rpc_admin_create_exam_period: {
     rpcName: 'rpc_admin_create_exam_period',
     allowedRoles: ADMIN_ONLY,
@@ -2105,7 +2196,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
   },
 
   rpc_admin_list_audit_logs: {
-    rpcName: 'rpc_admin_list_audit_logs',
+    rpcName: 'rpc_admin_list_audit_logs_by_view',
     allowedRoles: ADMIN_ONLY,
     allowMustChangePassword: false,
     isMutation: false,
@@ -2122,6 +2213,7 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
       optParam('p_cursor_at', 'timestamptz', null),
       optParam('p_cursor_id', 'uuid', null),
       optParam('p_limit', 'int', 100),
+      optParam('p_audit_view', 'text', 'operational'),
     ],
     paramsSchema: z
       .object({
@@ -2135,9 +2227,28 @@ export const RPC_REGISTRY: Readonly<Record<string, RpcContractSpec>> = Object.fr
         p_cursor_at: z.string().datetime({ offset: true }).nullable().optional(),
         p_cursor_id: UUID_STRING.nullable().optional(),
         p_limit: optNullableInt(1, 200),
+        p_audit_view: z.enum(['operational', 'diagnostic', 'all']).optional(),
       })
       .strict(),
     resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_LIST_AUDIT_LOGS'),
+  },
+
+  rpc_admin_preview_audit_diagnostic: {
+    rpcName: 'rpc_admin_preview_audit_diagnostic', allowedRoles: ADMIN_ONLY, isMutation: false,
+    allowMustChangePassword: false, returnMode: 'jsonb', statementTimeoutMs: 5_000,
+    paramsOrder: [reqParam('p_event_id', 'uuid')],
+    paramsSchema: z.object({ p_event_id: UUID_STRING }).strict(),
+    resolveAcxPolicy: readOnlyPolicy('RPC_ADMIN_PREVIEW_AUDIT_DIAGNOSTIC'),
+  },
+
+  rpc_admin_classify_audit_diagnostic: {
+    rpcName: 'rpc_admin_classify_audit_diagnostic', allowedRoles: ADMIN_ONLY, isMutation: true,
+    allowMustChangePassword: false, returnMode: 'jsonb', statementTimeoutMs: 5_000,
+    paramsOrder: [reqParam('p_event_id', 'uuid'), reqParam('p_reason', 'text')],
+    paramsSchema: z.object({ p_event_id: UUID_STRING, p_reason: z.string().trim().min(8).max(500) }).strict(),
+    resolveAcxPolicy: staticAcx({ actionName: 'ADMIN_CLASSIFY_AUDIT_DIAGNOSTIC', requiresConfirmationForStaff: true,
+      requiresReauth: false, blockedDuringActiveExam: false }),
+    extractTargetId: (p) => String(p.p_event_id ?? ''),
   },
 
   // --------------------------------------------------------------------------

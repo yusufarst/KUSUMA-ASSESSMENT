@@ -74,12 +74,13 @@ import {
 } from '@/lib/examIncidentController';
 import { createExamDwellTracker, type ExamDwellTracker } from '@/lib/examDwellTracker';
 import { createExamTabLeaseManager, type ExamTabLeaseManager } from '@/lib/examTabLease';
+import { sameOptionalIsoInstant, type ValidatedSaveBatchOutcome } from '@/lib/answerAckContract';
 import {
   acknowledgeBatchSaved,
+  atomicQuarantineAndClearAttempt,
   broadcastExamTabMessage,
   buildRpcAnswerPayload,
   chunkAnswerBatch,
-  clearAttemptData,
   createBlankAnswerValue,
   deleteIncidentJournalEntry,
   formatCanonicalLegacyAnswer,
@@ -87,23 +88,29 @@ import {
   getAttemptIncidentJournal,
   getAttemptMeta,
   getContinuityNonce,
+  getQuarantineDegradedState,
   getStorageHealthStatus,
   isStudentAnswerFilled,
   markBatchSyncDelayed,
   markBatchSyncing,
+  mergeMonotonicAnswerSnapshots,
   purgeAttemptLocalArtifacts,
   putLocalAnswerEdit,
   getCachedAttemptQuestions,
   saveCachedAttemptQuestions,
   saveIncidentJournalEntry,
   reconcileServerAndLocalAnswers,
+  retryQuarantineAndClearAttempt,
   saveAttemptMeta,
   saveContinuityNonce,
   subscribeExamTabMessages,
+  subscribeQuarantineDegraded,
   subscribeStorageHealth,
   updateAttemptOutboxCursor,
   updateAttemptPendingSubmit,
+  type ActiveGenerationGuard,
   type LocalAnswerRecord,
+  type QuarantineDegradedState,
   type StorageHealthStatus,
 } from '@/lib/examStorage';
 import {
@@ -174,7 +181,10 @@ function makeClientOperationUuid(): string {
 
 const AUTHORITATIVE_CONFLICT_CODES = new Set([
   'RESET_GENERATION_MISMATCH',
+  'RESET_GENERATION_REQUIRED',
+  'STALE_BEFORE_RESET',
   'STALE_CONTINUITY_NONCE',
+  'CONTINUITY_NONCE_MISMATCH',
   'WRITER_LEASE_MISMATCH',
   'EQUAL_REVISION_CONFLICT',
   'ATTEMPT_BLOCKED',
@@ -198,12 +208,20 @@ function computeOverallSaveStatus(
 ): OverallSaveStatus {
   const list = Object.values(records);
   if (isSyncingNow) return 'SYNCING';
+  const hasConflict = list.some(
+    (r) => r.revision > r.serverConfirmedRevision && r.syncState === 'CONFLICT_RECONCILE'
+  );
+  if (hasConflict) return 'CONFLICT_RECONCILE';
   const hasUnsynced = list.some((r) => r.revision > r.serverConfirmedRevision);
-  if (!hasUnsynced) return list.some((record) => isStudentAnswerFilled(record.answer)) ? 'SERVER_CONFIRMED' : 'IDLE';
+  if (!hasUnsynced) {
+    return list.some((record) => isStudentAnswerFilled(record.answer)) ? 'SERVER_CONFIRMED' : 'IDLE';
+  }
+  const hasConfirmed = list.some((r) => r.serverConfirmedRevision > 0);
   const hasDelayed = list.some(
     (r) => r.revision > r.serverConfirmedRevision && r.syncState === 'SYNC_DELAYED'
   );
   if (!isOnline || hasDelayed) return 'SYNC_DELAYED';
+  if (hasConfirmed) return 'PARTIAL_CONFIRMED';
   return 'LOCAL_SAVED';
 }
 
@@ -308,6 +326,8 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   const [isFullscreenActive, setIsFullscreenActive] = useState<boolean>(() => isCurrentlyFullscreen());
   const [isStandalone, setIsStandalone] = useState<boolean>(() => isStandaloneDisplayMode());
   const [storageHealth, setStorageHealth] = useState<StorageHealthStatus>(() => getStorageHealthStatus());
+  const [quarantineDegradedState, setQuarantineDegradedState] = useState<QuarantineDegradedState | null>(null);
+  const [retryingQuarantine, setRetryingQuarantine] = useState(false);
   const [siblingTabDetected, setSiblingTabDetected] = useState(false);
   const [siblingTabDismissed, setSiblingTabDismissed] = useState(false);
   const [watermarkCode, setWatermarkCode] = useState<string | null>(null);
@@ -316,6 +336,8 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   const [tabLeaseFrozen, setTabLeaseFrozen] = useState(false);
   const [tabLeaseNotice, setTabLeaseNotice] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [lastAutosaveSuccessMs, setLastAutosaveSuccessMs] = useState<number>(0);
+  const [lastHeartbeatSuccessMs, setLastHeartbeatSuccessMs] = useState<number>(0);
   const [helpDialogOpen, setHelpDialogOpen] = useState(false);
   const [helpCategory, setHelpCategory] = useState<HelpRequestCategory>('TEKNIS');
   const [helpMessage, setHelpMessage] = useState('');
@@ -378,6 +400,10 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   const consecutivePollFailuresRef = useRef<number>(0);
   const lastAuthoritativeReconcileMsRef = useRef<number>(0);
   const lastAutosaveSuccessMsRef = useRef<number>(0);
+  const lastHeartbeatSuccessMsRef = useRef<number>(0);
+  const activeAttemptIdRef = useRef<string | null>(liveAttemptId);
+  const attemptGenerationSeqRef = useRef<number>(0);
+  const attemptModeRef = useRef<'OFFICIAL' | 'PRACTICE'>(attemptMode);
   const reloadAttemptRef = useRef<(() => Promise<void>) | null>(null);
   const flushDebounceRef = useRef<number | null>(null);
   const isFlushingRef = useRef(false);
@@ -426,6 +452,77 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!liveAttemptId) {
+      setQuarantineDegradedState(null);
+      return;
+    }
+    setQuarantineDegradedState(getQuarantineDegradedState(liveAttemptId));
+    return subscribeQuarantineDegraded(() => {
+      setQuarantineDegradedState(getQuarantineDegradedState(liveAttemptId));
+    });
+  }, [liveAttemptId]);
+
+  const isRequestContextCurrent = useCallback(
+    (
+      reqAttemptId: string,
+      reqGenSeq: number,
+      expectedResetCount: number,
+      expectedResetAt: string | null,
+      expectedLeaseEpoch?: number
+    ): boolean => {
+      if (tabLeaseFrozenRef.current) return false;
+      if (activeAttemptIdRef.current !== reqAttemptId) return false;
+      if (attemptGenerationSeqRef.current !== reqGenSeq) return false;
+      if (resetCountRef.current !== expectedResetCount) return false;
+      if (!sameOptionalIsoInstant(answerResetAtRef.current, expectedResetAt)) return false;
+      if (
+        typeof expectedLeaseEpoch === 'number' &&
+        writerLeaseEpochRef.current !== expectedLeaseEpoch
+      ) {
+        return false;
+      }
+      return true;
+    },
+    []
+  );
+
+  const handleRetryQuarantineRecovery = useCallback(async () => {
+    if (!liveAttemptId || retryingQuarantine) return;
+    setRetryingQuarantine(true);
+    try {
+      const res = await retryQuarantineAndClearAttempt(liveAttemptId, {
+        activeGen: {
+          attemptId: liveAttemptId,
+          answerResetAt: answerResetAtRef.current,
+          resetCount: resetCountRef.current,
+        },
+        clearMetaAndQuestions: attemptStatusRef.current === 'NOT_STARTED',
+      });
+      setQuarantineDegradedState(getQuarantineDegradedState(liveAttemptId));
+      if (res.ok) {
+        setSyncErrorNotice(null);
+        setConflictNotice(null);
+        if (attemptStatusRef.current === 'NOT_STARTED') {
+          setLiveLoadError({
+            title:
+              resetCountRef.current > 0
+                ? 'Ujian telah diulang dari awal (reset) oleh pengawas.'
+                : 'Sesi ujian Anda belum dimulai.',
+            recovery:
+              'Seluruh draf jawaban sebelumnya kini telah dipindahkan secara aman ke karantina IndexedDB. Silakan kembali ke Halaman Persiapan Ujian untuk memulai kembali.',
+          });
+        } else {
+          void reloadAttemptRef.current?.();
+        }
+      } else if (res.degradedState) {
+        setSyncErrorNotice(res.degradedState.message);
+      }
+    } finally {
+      setRetryingQuarantine(false);
+    }
+  }, [liveAttemptId, retryingQuarantine]);
+
+  useEffect(() => {
     document.title = `${t.student.examBreadcrumb} | ${t.appName}`;
   }, [t.appName, t.student.examBreadcrumb]);
 
@@ -448,6 +545,17 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     };
   }, [liveAttemptId]);
 
+  useEffect(() => {
+    attemptModeRef.current = attemptMode;
+  }, [attemptMode]);
+
+  useEffect(() => {
+    if (activeAttemptIdRef.current !== liveAttemptId) {
+      activeAttemptIdRef.current = liveAttemptId;
+      attemptGenerationSeqRef.current += 1;
+    }
+  }, [liveAttemptId]);
+
   const setConcealedImmediate = useCallback((concealed: boolean) => {
     isConcealedRef.current = concealed;
     setIsConcealed(concealed);
@@ -459,6 +567,131 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       }
     }
   }, []);
+
+  const verifyAuthoritativeStateAndReconcile = useCallback(
+    async (
+      reqAttemptId: string,
+      reqGenSeq: number,
+      expectedResetCount: number,
+      expectedResetAt: string | null,
+      forceFetchAnswers: boolean
+    ) => {
+      if (!isLive || !session?.accessToken) return;
+      if (activeAttemptIdRef.current !== reqAttemptId || attemptGenerationSeqRef.current !== reqGenSeq) {
+        return;
+      }
+      try {
+        const state = await getAttemptStateRpc(session.accessToken, reqAttemptId);
+        if (activeAttemptIdRef.current !== reqAttemptId || attemptGenerationSeqRef.current !== reqGenSeq) {
+          return;
+        }
+        lastAuthoritativeReconcileMsRef.current = Date.now();
+        const confirmedReset =
+          (state.reset_count ?? 0) > expectedResetCount ||
+          (Boolean(state.answer_reset_at) &&
+            !sameOptionalIsoInstant(state.answer_reset_at, expectedResetAt));
+        if (confirmedReset) {
+          const qRes = await atomicQuarantineAndClearAttempt(reqAttemptId, 'RESET_DETECTED', {
+            clearMetaAndQuestions: true,
+            activeGen: {
+              attemptId: reqAttemptId,
+              answerResetAt: state.answer_reset_at ?? null,
+              resetCount: state.reset_count ?? 0,
+            },
+          });
+          outboxCursorRef.current = 0;
+          seenOutboxIdsRef.current.clear();
+          attemptGenerationSeqRef.current += 1;
+          if (!qRes.ok && qRes.degradedState) {
+            setSyncErrorNotice(qRes.degradedState.message);
+          }
+          void reloadAttemptRef.current?.();
+          return;
+        }
+        if (
+          state.status === 'SUBMITTED' ||
+          state.status === 'STOPPED' ||
+          state.status === 'TIMED_OUT' ||
+          state.violation_state.is_stopped ||
+          state.violation_state.is_blocked
+        ) {
+          void reloadAttemptRef.current?.();
+          return;
+        }
+        if (forceFetchAnswers) {
+          const qData = await getAttemptQuestionsRpc(session.accessToken, reqAttemptId);
+          if (
+            tabLeaseFrozenRef.current ||
+            activeAttemptIdRef.current !== reqAttemptId ||
+            attemptGenerationSeqRef.current !== reqGenSeq
+          ) {
+            return;
+          }
+          const qResetAt = qData.answer_reset_at ?? null;
+          const qResetCount = qData.reset_count ?? 0;
+          if (
+            qResetCount > expectedResetCount ||
+            (Boolean(qResetAt) && !sameOptionalIsoInstant(qResetAt, expectedResetAt))
+          ) {
+            const qRes = await atomicQuarantineAndClearAttempt(reqAttemptId, 'RESET_DETECTED', {
+              clearMetaAndQuestions: true,
+              activeGen: {
+                attemptId: reqAttemptId,
+                answerResetAt: qResetAt,
+                resetCount: qResetCount,
+              },
+            });
+            outboxCursorRef.current = 0;
+            seenOutboxIdsRef.current.clear();
+            attemptGenerationSeqRef.current += 1;
+            if (!qRes.ok && qRes.degradedState) {
+              setSyncErrorNotice(qRes.degradedState.message);
+            }
+            void reloadAttemptRef.current?.();
+            return;
+          }
+          const stmtCounts = qData.questions.map((q) => ({
+            id_soal: q.id_soal,
+            jenis_soal: q.jenis_soal,
+            statementCount: q.jenis_soal === 'BS' ? Math.max(1, extractStatementTexts(q).length) : 3,
+          }));
+          const recOut = await reconcileServerAndLocalAnswers({
+            attemptId: reqAttemptId,
+            questions: stmtCounts,
+            serverSavedAnswers: qData.saved_answers,
+            serverAnswerResetAt: qResetAt,
+            serverResetCount: qResetCount,
+          });
+          if (
+            tabLeaseFrozenRef.current ||
+            activeAttemptIdRef.current !== reqAttemptId ||
+            attemptGenerationSeqRef.current !== reqGenSeq
+          ) {
+            return;
+          }
+          const activeGenGuard: ActiveGenerationGuard = {
+            attemptId: reqAttemptId,
+            answerResetAt: qResetAt,
+            resetCount: qResetCount,
+          };
+          setLiveAnswersById((prev) => {
+            const next = mergeMonotonicAnswerSnapshots(prev, recOut.recordsBySoal, activeGenGuard, {
+              replaceForReset: recOut.resetDetected,
+            });
+            latestAnswersRef.current = next;
+            return next;
+          });
+          if (!recOut.quarantineDurable && recOut.quarantineDegradedState) {
+            setSyncErrorNotice(recOut.quarantineDegradedState.message);
+          }
+          setConflictNotice(null);
+        }
+      } catch {
+        // Keep local unconfirmed drafts intact; periodic outbox/reconcile will retry safely
+      }
+    },
+    [isLive, session?.accessToken]
+  );
 
   const flushDirtyAnswers = useCallback(
     async (options?: { keepalive?: boolean }) => {
@@ -477,15 +710,23 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         return;
       }
 
-      const currentSnapshot = latestAnswersRef.current;
-      const dirtyItems = buildRpcAnswerPayload(currentSnapshot, 'CLIENT_AUTOSAVE', true);
-      if (dirtyItems.length === 0) return;
-
-      const sentMeta = dirtyItems.map((d) => ({ idSoal: d.id_soal, sentRevision: d.revision }));
+      const reqAttemptId = liveAttemptId;
+      const reqGenSeq = attemptGenerationSeqRef.current;
       const batchResetAt = answerResetAtRef.current;
       const batchResetCount = resetCountRef.current;
       const batchNonce = continuityNonceRef.current;
       const batchLeaseEpoch = writerLeaseEpochRef.current;
+      const batchMode = attemptModeRef.current;
+      const batchGenGuard: ActiveGenerationGuard = {
+        attemptId: reqAttemptId,
+        answerResetAt: batchResetAt,
+        resetCount: batchResetCount,
+      };
+      const currentSnapshot = latestAnswersRef.current;
+      const dirtyItems = buildRpcAnswerPayload(currentSnapshot, 'CLIENT_AUTOSAVE', true, batchGenGuard);
+      if (dirtyItems.length === 0) return;
+
+      const sentMeta = dirtyItems.map((d) => ({ idSoal: d.id_soal, sentRevision: d.revision }));
       const chunks = options?.keepalive ? [dirtyItems.slice(0, 40)] : chunkAnswerBatch(dirtyItems, 250);
 
       isFlushingRef.current = true;
@@ -498,18 +739,31 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       try {
         if (options?.keepalive) {
           // For pagehide/visibility-hidden keepalive, dispatch fetch synchronously before awaiting IDB
-          void markBatchSyncing(liveAttemptId, sentMeta.slice(0, chunks[0]?.length ?? 0));
+          void markBatchSyncing(reqAttemptId, sentMeta.slice(0, chunks[0]?.length ?? 0), batchGenGuard);
         } else {
-          const syncingMap = await markBatchSyncing(liveAttemptId, sentMeta);
-          setLiveAnswersById((prev) => ({ ...prev, ...syncingMap }));
+          const syncingMap = await markBatchSyncing(reqAttemptId, sentMeta, batchGenGuard);
+          if (
+            isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+          ) {
+            setLiveAnswersById((prev) => {
+              const next = mergeMonotonicAnswerSnapshots(prev, syncingMap, batchGenGuard);
+              latestAnswersRef.current = next;
+              return next;
+            });
+          }
         }
 
         for (const chunk of chunks) {
-          if (tabLeaseFrozenRef.current) break;
+          if (
+            !isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+          ) {
+            break;
+          }
           const chunkMeta = chunk.map((d) => ({ idSoal: d.id_soal, sentRevision: d.revision }));
           const opId = makeClientOperationUuid();
           const res = await saveAnswerBatchRpc(session.accessToken, {
-            attemptId: liveAttemptId,
+            attemptId: reqAttemptId,
+            mode: batchMode,
             answers: chunk,
             heartbeat: true,
             keepalive: options?.keepalive,
@@ -520,47 +774,136 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             writerLeaseEpoch: batchLeaseEpoch > 0 ? batchLeaseEpoch : undefined,
           });
 
-          const serverResetAt = res.answer_reset_at ?? null;
-          const resetCountMismatch =
-            typeof res.reset_count === 'number' && res.reset_count !== batchResetCount;
-          if (serverResetAt !== (batchResetAt ?? null) || resetCountMismatch) {
-            await clearAttemptData(liveAttemptId);
-            outboxCursorRef.current = 0;
-            seenOutboxIdsRef.current.clear();
-            void reloadAttemptRef.current?.();
+          // Late response from a superseded attempt/reset/lease/tab MUST NOT mutate active state
+          if (
+            !isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+          ) {
             return;
           }
 
-          if (res.saved) {
+          const v: ValidatedSaveBatchOutcome = res.validation;
+
+          if (v.kind === 'ALL_CONFIRMED') {
             setConflictNotice(null);
-            const savedAtMs = Date.now();
-            lastAutosaveSuccessMsRef.current = savedAtMs;
-            lastAuthoritativeReconcileMsRef.current = savedAtMs;
-            const ackMap = await acknowledgeBatchSaved(liveAttemptId, chunkMeta, {
+            const ackMap = await acknowledgeBatchSaved(reqAttemptId, chunkMeta, {
               expectedAnswerResetAt: batchResetAt,
-              serverAnswerResetAt: serverResetAt,
               expectedResetCount: batchResetCount,
-              ...(typeof res.reset_count === 'number' ? { serverResetCount: res.reset_count } : {}),
-              ...(Array.isArray(res.item_acks) ? { itemAcks: res.item_acks } : {}),
+              expectedWriterLeaseEpoch: batchLeaseEpoch > 0 ? batchLeaseEpoch : 0,
+              expectedOperationId: opId,
+              validatedEnvelope: v,
             });
+            if (
+              !isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+            ) {
+              return;
+            }
+            const nextMerged = mergeMonotonicAnswerSnapshots(latestAnswersRef.current, ackMap, batchGenGuard);
+            latestAnswersRef.current = nextMerged;
             setLiveAnswersById((prev) => {
-              const next = { ...prev, ...ackMap };
+              const next = mergeMonotonicAnswerSnapshots(prev, ackMap, batchGenGuard);
               latestAnswersRef.current = next;
               return next;
             });
+            const allConfirmedNow =
+              Object.keys(nextMerged).length > 0 &&
+              Object.values(nextMerged).every(
+                (r) => r.revision <= r.serverConfirmedRevision && r.syncState === 'SERVER_CONFIRMED'
+              );
+            const savedAtMs = Date.now();
+            lastAuthoritativeReconcileMsRef.current = savedAtMs;
+            if (allConfirmedNow) {
+              lastAutosaveSuccessMsRef.current = savedAtMs;
+              setLastAutosaveSuccessMs(savedAtMs);
+            }
             broadcastExamTabMessage({
               type: 'ANSWERS_UPDATED',
-              attemptId: liveAttemptId,
+              attemptId: reqAttemptId,
               senderTabId: tabIdRef.current,
-              timestampMs: Date.now(),
+              timestampMs: savedAtMs,
             });
-          } else {
-            const delayed = await markBatchSyncDelayed(
-              liveAttemptId,
-              chunkMeta.map((s) => s.idSoal)
-            );
+          } else if (v.kind === 'PARTIAL_CONFLICT') {
+            const ackMap = await acknowledgeBatchSaved(reqAttemptId, chunkMeta, {
+              expectedAnswerResetAt: batchResetAt,
+              expectedResetCount: batchResetCount,
+              expectedWriterLeaseEpoch: batchLeaseEpoch > 0 ? batchLeaseEpoch : 0,
+              expectedOperationId: opId,
+              validatedEnvelope: v,
+            });
+            if (
+              !isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+            ) {
+              return;
+            }
             setLiveAnswersById((prev) => {
-              const next = { ...prev, ...delayed };
+              const next = mergeMonotonicAnswerSnapshots(prev, ackMap, batchGenGuard);
+              latestAnswersRef.current = next;
+              return next;
+            });
+            setConflictNotice(
+              'Sebagian jawaban berbeda dengan revisi terbaru di server. Memeriksa data resmi tanpa menghapus draf lokal...'
+            );
+            void verifyAuthoritativeStateAndReconcile(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, true);
+            return;
+          } else if (v.kind === 'CONTEXT_MISMATCH') {
+            const delayed = await markBatchSyncDelayed(
+              reqAttemptId,
+              chunkMeta,
+              'SYNC_DELAYED',
+              batchGenGuard
+            );
+            if (
+              !isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+            ) {
+              return;
+            }
+            setLiveAnswersById((prev) => {
+              const next = mergeMonotonicAnswerSnapshots(prev, delayed, batchGenGuard);
+              latestAnswersRef.current = next;
+              return next;
+            });
+            setConflictNotice(
+              'Terdeteksi pembaruan sesi atau generasi reset dari server. Memverifikasi status resmi sebelum menyinkronkan...'
+            );
+            void verifyAuthoritativeStateAndReconcile(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, false);
+            return;
+          } else if (v.kind === 'MALFORMED' || v.kind === 'HEARTBEAT_ACCEPTED') {
+            const delayed = await markBatchSyncDelayed(
+              reqAttemptId,
+              chunkMeta,
+              'SYNC_DELAYED',
+              batchGenGuard
+            );
+            if (
+              !isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+            ) {
+              return;
+            }
+            setLiveAnswersById((prev) => {
+              const next = mergeMonotonicAnswerSnapshots(prev, delayed, batchGenGuard);
+              latestAnswersRef.current = next;
+              return next;
+            });
+            setSyncErrorNotice(
+              'Respons server belum lengkap untuk mengonfirmasi seluruh butir. Jawaban tetap aman di perangkat.'
+            );
+            return;
+          } else {
+            // DOMAIN_REJECTED (saved: false)
+            const targetState =
+              res.error_code === 'EQUAL_REVISION_CONFLICT' ? 'CONFLICT_RECONCILE' : 'SYNC_DELAYED';
+            const delayed = await markBatchSyncDelayed(
+              reqAttemptId,
+              chunkMeta,
+              targetState,
+              batchGenGuard
+            );
+            if (
+              !isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+            ) {
+              return;
+            }
+            setLiveAnswersById((prev) => {
+              const next = mergeMonotonicAnswerSnapshots(prev, delayed, batchGenGuard);
               latestAnswersRef.current = next;
               return next;
             });
@@ -569,13 +912,22 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
               setSyncErrorNotice('Waktu ujian telah berakhir pada server; mengumpulkan jawaban akhir...');
             } else if (res.reason === 'BLOCKED' || res.reason === 'STOPPED') {
               setSyncErrorNotice('Sesi dikunci atau dihentikan pengawas. Memeriksa status terbaru...');
-              void reloadAttemptRef.current?.();
+              void verifyAuthoritativeStateAndReconcile(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, false);
               return;
-            } else if (res.error_code && AUTHORITATIVE_CONFLICT_CODES.has(res.error_code)) {
+            } else if (
+              (res.error_code && AUTHORITATIVE_CONFLICT_CODES.has(res.error_code)) ||
+              (res.reason && AUTHORITATIVE_CONFLICT_CODES.has(res.reason))
+            ) {
               setConflictNotice(
-                'Status sesi ujian diperbarui oleh server atau pengawas. Memuat ulang kondisi terbaru...'
+                'Status sesi ujian diperbarui oleh server atau pengawas. Memeriksa kondisi resmi terbaru...'
               );
-              void reloadAttemptRef.current?.();
+              void verifyAuthoritativeStateAndReconcile(
+                reqAttemptId,
+                reqGenSeq,
+                batchResetCount,
+                batchResetAt,
+                res.error_code === 'EQUAL_REVISION_CONFLICT'
+              );
               return;
             } else {
               setSyncErrorNotice('Jawaban aman di perangkat dan menunggu konfirmasi server.');
@@ -588,18 +940,30 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           return;
         }
         const delayed = await markBatchSyncDelayed(
-          liveAttemptId,
-          sentMeta.map((s) => s.idSoal)
+          reqAttemptId,
+          sentMeta,
+          'SYNC_DELAYED',
+          batchGenGuard
         );
-        setLiveAnswersById((prev) => {
-          const next = { ...prev, ...delayed };
-          latestAnswersRef.current = next;
-          return next;
-        });
+        if (
+          isRequestContextCurrent(reqAttemptId, reqGenSeq, batchResetCount, batchResetAt, batchLeaseEpoch)
+        ) {
+          setLiveAnswersById((prev) => {
+            const next = mergeMonotonicAnswerSnapshots(prev, delayed, batchGenGuard);
+            latestAnswersRef.current = next;
+            return next;
+          });
+        }
         if (err instanceof InsforgeApiError && AUTHORITATIVE_CONFLICT_CODES.has(err.code)) {
           setConflictNotice(err.userMessage);
           setSyncErrorNotice(err.userMessage);
-          void reloadAttemptRef.current?.();
+          void verifyAuthoritativeStateAndReconcile(
+            reqAttemptId,
+            reqGenSeq,
+            batchResetCount,
+            batchResetAt,
+            err.code === 'EQUAL_REVISION_CONFLICT'
+          );
         } else {
           setSyncErrorNotice(
             err instanceof InsforgeApiError
@@ -619,7 +983,14 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         }
       }
     },
-    [handleAuthExpiration, isLive, liveAttemptId, session?.accessToken]
+    [
+      handleAuthExpiration,
+      isLive,
+      isRequestContextCurrent,
+      liveAttemptId,
+      session?.accessToken,
+      verifyAuthoritativeStateAndReconcile,
+    ]
   );
 
   const handleFinalizeGrace = useCallback(
@@ -631,7 +1002,11 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       const gen = buildGenerationContext();
       const incidentId = activeIncidentIdRef.current;
       try {
-        const finalPayload = buildRpcAnswerPayload(latestAnswersRef.current, 'VIOLATION_MERGE', false).slice(0, 250);
+        const finalPayload = buildRpcAnswerPayload(latestAnswersRef.current, 'VIOLATION_MERGE', false, {
+          attemptId: liveAttemptId,
+          answerResetAt: answerResetAtRef.current,
+          resetCount: resetCountRef.current,
+        }).slice(0, 250);
         const res = await finalizeViolationGraceRpc(session.accessToken, {
           attemptId: liveAttemptId,
           reason,
@@ -764,27 +1139,98 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
 
       try {
         await updateAttemptPendingSubmit(liveAttemptId, cause);
-        const allAnswers = buildRpcAnswerPayload(latestAnswersRef.current, 'FINAL_SUBMIT', false);
+        const submitAttemptId = liveAttemptId;
+        const submitGenSeq = attemptGenerationSeqRef.current;
         const genNonce = continuityNonceRef.current;
         const genResetCount = resetCountRef.current;
         const genResetAt = answerResetAtRef.current;
         const genLeaseEpoch = writerLeaseEpochRef.current;
+        const submitGenGuard: ActiveGenerationGuard = {
+          attemptId: submitAttemptId,
+          answerResetAt: genResetAt,
+          resetCount: genResetCount,
+        };
+        const allAnswers = buildRpcAnswerPayload(
+          latestAnswersRef.current,
+          'FINAL_SUBMIT',
+          false,
+          submitGenGuard
+        );
 
         // If >250 answered questions exist, pre-flush excess chunks cleanly before final 250-item submit
         if (allAnswers.length > 250) {
           const overflowChunks = chunkAnswerBatch(allAnswers.slice(0, allAnswers.length - 250), 250);
           for (const chunk of overflowChunks) {
-            await saveAnswerBatchRpc(session.accessToken, {
-              attemptId: liveAttemptId,
+            if (
+              !isRequestContextCurrent(submitAttemptId, submitGenSeq, genResetCount, genResetAt, genLeaseEpoch)
+            ) {
+              return;
+            }
+            const chunkMeta = chunk.map((d) => ({ idSoal: d.id_soal, sentRevision: d.revision }));
+            const chunkOpId = makeClientOperationUuid();
+            const chunkRes = await saveAnswerBatchRpc(session.accessToken, {
+              attemptId: submitAttemptId,
+              mode: attemptModeRef.current,
               answers: chunk,
               heartbeat: true,
               expectedResetCount: genResetCount,
               expectedAnswerResetAt: genResetAt,
               continuityNonce: genNonce,
-              operationId: makeClientOperationUuid(),
+              operationId: chunkOpId,
               writerLeaseEpoch: genLeaseEpoch > 0 ? genLeaseEpoch : undefined,
             });
+            if (
+              !isRequestContextCurrent(submitAttemptId, submitGenSeq, genResetCount, genResetAt, genLeaseEpoch)
+            ) {
+              return;
+            }
+            if (chunkRes.validation.kind !== 'ALL_CONFIRMED') {
+              const targetState =
+                chunkRes.error_code === 'EQUAL_REVISION_CONFLICT' ? 'CONFLICT_RECONCILE' : 'SYNC_DELAYED';
+              const delayed = await markBatchSyncDelayed(
+                submitAttemptId,
+                chunkMeta,
+                targetState,
+                submitGenGuard
+              );
+              if (
+                isRequestContextCurrent(submitAttemptId, submitGenSeq, genResetCount, genResetAt, genLeaseEpoch)
+              ) {
+                setLiveAnswersById((prev) => {
+                  const merged = mergeMonotonicAnswerSnapshots(prev, delayed, submitGenGuard);
+                  latestAnswersRef.current = merged;
+                  return merged;
+                });
+              }
+              setSubmitRetryPending(true);
+              setSyncErrorNotice(
+                'Sebagian jawaban belum terkonfirmasi server sebelum pengumpulan. Jawaban lokal tetap aman; silakan tekan Kumpulkan lagi.'
+              );
+              return;
+            }
+            const ackMap = await acknowledgeBatchSaved(submitAttemptId, chunkMeta, {
+              expectedAnswerResetAt: genResetAt,
+              expectedResetCount: genResetCount,
+              expectedWriterLeaseEpoch: genLeaseEpoch > 0 ? genLeaseEpoch : 0,
+              expectedOperationId: chunkOpId,
+              validatedEnvelope: chunkRes.validation,
+            });
+            if (
+              !isRequestContextCurrent(submitAttemptId, submitGenSeq, genResetCount, genResetAt, genLeaseEpoch)
+            ) {
+              return;
+            }
+            setLiveAnswersById((prev) => {
+              const merged = mergeMonotonicAnswerSnapshots(prev, ackMap, submitGenGuard);
+              latestAnswersRef.current = merged;
+              return merged;
+            });
           }
+        }
+        if (
+          !isRequestContextCurrent(submitAttemptId, submitGenSeq, genResetCount, genResetAt, genLeaseEpoch)
+        ) {
+          return;
         }
         const finalAnswers = allAnswers.length > 250 ? allAnswers.slice(-250) : allAnswers;
         if (attemptMode === 'OFFICIAL' && dwellTrackerRef.current?.hasPendingDelta()) {
@@ -865,7 +1311,17 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           .catch(() => undefined);
       }
     },
-    [buildGenerationContext, handleAuthExpiration, isLive, liveAttemptId, session?.accessToken, session?.userId, setSubmitConfirmOpen]
+    [
+      attemptMode,
+      buildGenerationContext,
+      handleAuthExpiration,
+      isLive,
+      isRequestContextCurrent,
+      liveAttemptId,
+      session?.accessToken,
+      session?.userId,
+      setSubmitConfirmOpen,
+    ]
   );
 
   const loadLiveAttempt = useCallback(async () => {
@@ -924,6 +1380,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       }
       writerLeaseEpochRef.current =
         typeof state.active_writer_lease_epoch === 'number' ? state.active_writer_lease_epoch : 0;
+      attemptGenerationSeqRef.current += 1;
       setWatermarkCode(state.participant_watermark_code ?? null);
       if (!incidentControllerRef.current) {
         incidentControllerRef.current = new ExamIncidentController();
@@ -1014,20 +1471,44 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         return;
       }
 
-      // Not started or reset cleanly by Proctor/Admin -> clear stale local draft & guide student to Readiness
+      // Not started or reset cleanly by Proctor/Admin -> require durable single-tx quarantine before clearing stale draft
       if (state.status === 'NOT_STARTED') {
-        await purgeAttemptLocalArtifacts(liveAttemptId, {
-          preserveUnreconciled: false,
-          recordTombstoneReason: (state.reset_count ?? 0) > 0 ? 'RESET' : undefined,
-        });
-        void import('@/lib/examMedia')
-          .then((m) =>
-            m.purgeUnauthorizedMediaCache({
-              activeUserId: session.userId,
-              activeAttemptId: null,
-            })
-          )
-          .catch(() => undefined);
+        const isProctorReset = (state.reset_count ?? 0) > 0;
+        let quarantineOk = true;
+        let degradedMsg: string | null = null;
+        if (isProctorReset) {
+          const qRes = await atomicQuarantineAndClearAttempt(liveAttemptId, 'RESET_DETECTED', {
+            clearMetaAndQuestions: true,
+            activeGen: {
+              attemptId: liveAttemptId,
+              answerResetAt: state.answer_reset_at ?? null,
+              resetCount: state.reset_count ?? 0,
+            },
+          });
+          quarantineOk = qRes.ok;
+          degradedMsg = qRes.degradedState?.message ?? null;
+          if (qRes.ok) {
+            await purgeAttemptLocalArtifacts(liveAttemptId, {
+              preserveUnreconciled: false,
+              recordTombstoneReason: 'RESET',
+            });
+          }
+        } else {
+          await purgeAttemptLocalArtifacts(liveAttemptId, {
+            preserveUnreconciled: false,
+            recordTombstoneReason: undefined,
+          });
+        }
+        if (quarantineOk) {
+          void import('@/lib/examMedia')
+            .then((m) =>
+              m.purgeUnauthorizedMediaCache({
+                activeUserId: session.userId,
+                activeAttemptId: null,
+              })
+            )
+            .catch(() => undefined);
+        }
         activeIncidentIdRef.current = null;
         setPendingUnsyncedDraftsCount(0);
         outboxCursorRef.current = 0;
@@ -1046,11 +1527,13 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         setLiveLoading(false);
         setLiveLoadError({
           title:
-            (state.reset_count ?? 0) > 0
+            isProctorReset
               ? 'Ujian telah diulang dari awal (reset) oleh pengawas.'
               : 'Sesi ujian Anda belum dimulai.',
-          recovery:
-            'Seluruh jawaban sebelumnya telah dibersihkan dengan aman. Silakan kembali ke Halaman Persiapan Ujian untuk memulai kembali.',
+          recovery: quarantineOk
+            ? 'Seluruh jawaban sebelumnya telah dibersihkan dengan aman. Silakan kembali ke Halaman Persiapan Ujian untuk memulai kembali.'
+            : degradedMsg ??
+              'Sebagian draf lama belum berhasil dipindahkan ke karantina IndexedDB sehingga tetap dipertahankan lokal tanpa dikirim ulang. Coba pulihkan karantina sebelum melanjutkan.',
         });
         return;
       }
@@ -1181,11 +1664,24 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         )
         .catch(() => undefined);
 
-      latestAnswersRef.current = reconciled.recordsBySoal;
+      const activeLoadGen: ActiveGenerationGuard = {
+        attemptId: liveAttemptId,
+        answerResetAt: qData.answer_reset_at ?? null,
+        resetCount: qData.reset_count ?? 0,
+      };
+      setLiveAnswersById((prev) => {
+        const next = mergeMonotonicAnswerSnapshots(prev, reconciled.recordsBySoal, activeLoadGen, {
+          replaceForReset: reconciled.resetDetected,
+        });
+        latestAnswersRef.current = next;
+        return next;
+      });
       liveBlockStateRef.current = null;
-      setLiveAnswersById(reconciled.recordsBySoal);
       setLiveBlockState(null);
       setLiveLoading(false);
+      if (!reconciled.quarantineDurable && reconciled.quarantineDegradedState) {
+        setSyncErrorNotice(reconciled.quarantineDegradedState.message);
+      }
 
       if (reconciled.resetDetected) {
         broadcastExamTabMessage({
@@ -1276,8 +1772,18 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             serverAnswerResetAt: answerResetAtRef.current,
             serverResetCount: resetCountRef.current,
           });
-          latestAnswersRef.current = reconciled.recordsBySoal;
-          setLiveAnswersById(reconciled.recordsBySoal);
+          const fallbackGen: ActiveGenerationGuard = {
+            attemptId: liveAttemptId,
+            answerResetAt: answerResetAtRef.current,
+            resetCount: resetCountRef.current,
+          };
+          setLiveAnswersById((prev) => {
+            const next = mergeMonotonicAnswerSnapshots(prev, reconciled.recordsBySoal, fallbackGen, {
+              replaceForReset: reconciled.resetDetected,
+            });
+            latestAnswersRef.current = next;
+            return next;
+          });
           // Do not overwrite an already-active server lock when offline reload fails
           setLiveLoadError(null);
           setSyncErrorNotice(
@@ -1414,7 +1920,18 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             liveBlockStateRef.current = null;
             outboxCursorRef.current = 0;
             seenOutboxIdsRef.current.clear();
-            await clearAttemptData(liveAttemptId);
+            const qRes = await atomicQuarantineAndClearAttempt(liveAttemptId, 'RESET_DETECTED', {
+              clearMetaAndQuestions: true,
+              activeGen: {
+                attemptId: liveAttemptId,
+                answerResetAt: state.answer_reset_at ?? null,
+                resetCount: state.reset_count ?? 0,
+              },
+            });
+            attemptGenerationSeqRef.current += 1;
+            if (!qRes.ok && qRes.degradedState) {
+              setSyncErrorNotice(qRes.degradedState.message);
+            }
             await reloadAttemptRef.current?.();
             return;
           }
@@ -1481,15 +1998,19 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         }
       } else if (msg.type === 'ANSWERS_UPDATED') {
         setSiblingTabDetected(true);
-        void getAttemptAnswers(liveAttemptId).then((stored) => {
+        const msgAttemptId = liveAttemptId;
+        const msgGenSeq = attemptGenerationSeqRef.current;
+        void getAttemptAnswers(msgAttemptId).then((stored) => {
+          if (activeAttemptIdRef.current !== msgAttemptId || attemptGenerationSeqRef.current !== msgGenSeq) {
+            return;
+          }
+          const msgGenGuard: ActiveGenerationGuard = {
+            attemptId: msgAttemptId,
+            answerResetAt: answerResetAtRef.current,
+            resetCount: resetCountRef.current,
+          };
           setLiveAnswersById((prev) => {
-            const merged = { ...prev };
-            for (const [idSoal, rec] of Object.entries(stored)) {
-              const cur = merged[idSoal];
-              if (!cur || rec.revision > cur.revision || (rec.revision === cur.revision && rec.serverConfirmedRevision > cur.serverConfirmedRevision)) {
-                merged[idSoal] = rec;
-              }
-            }
+            const merged = mergeMonotonicAnswerSnapshots(prev, stored, msgGenGuard);
             latestAnswersRef.current = merged;
             return merged;
           });
@@ -1523,7 +2044,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     });
     tabLeaseManagerRef.current = mgr;
     void mgr.acquire().then((snap) => {
-      if (snap.state === 'OWNER' && attemptMode === 'OFFICIAL' && session?.accessToken && continuityNonceRef.current) {
+      if (tabLeaseManagerRef.current === mgr && snap.state === 'OWNER' && attemptMode === 'OFFICIAL' && session?.accessToken && continuityNonceRef.current) {
         void claimExamWriterLeaseRpc(session.accessToken, {
           attemptId: liveAttemptId,
           tabId: snap.tabId,
@@ -1533,8 +2054,11 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           forceTakeover: false,
         })
           .then((res) => {
-            if (res?.acquired && typeof res.writer_lease_epoch === 'number') {
-              writerLeaseEpochRef.current = res.writer_lease_epoch;
+            if (tabLeaseManagerRef.current === mgr && res?.claimed && typeof res.writer_lease_epoch === 'number') {
+              if (res.writer_lease_epoch !== writerLeaseEpochRef.current) {
+                writerLeaseEpochRef.current = res.writer_lease_epoch;
+                attemptGenerationSeqRef.current += 1;
+              }
             }
           })
           .catch(() => undefined);
@@ -1613,7 +2137,18 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
         liveBlockStateRef.current = null;
         outboxCursorRef.current = 0;
         seenOutboxIdsRef.current.clear();
-        await clearAttemptData(liveAttemptId);
+        const qRes = await atomicQuarantineAndClearAttempt(liveAttemptId, 'RESET_DETECTED', {
+          clearMetaAndQuestions: true,
+          activeGen: {
+            attemptId: liveAttemptId,
+            answerResetAt: state.answer_reset_at ?? null,
+            resetCount: state.reset_count ?? 0,
+          },
+        });
+        attemptGenerationSeqRef.current += 1;
+        if (!qRes.ok && qRes.degradedState) {
+          setSyncErrorNotice(qRes.degradedState.message);
+        }
         await loadLiveAttempt();
         return;
       }
@@ -1905,7 +2440,11 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       const jitterMs = 35_000 + Math.floor(Math.random() * 10_000);
       watchdogTimer = window.setTimeout(() => {
         if (cancelled) return;
-        const dirty = buildRpcAnswerPayload(latestAnswersRef.current, 'CLIENT_AUTOSAVE', true);
+        const dirty = buildRpcAnswerPayload(latestAnswersRef.current, 'CLIENT_AUTOSAVE', true, {
+          attemptId: liveAttemptId,
+          answerResetAt: answerResetAtRef.current,
+          resetCount: resetCountRef.current,
+        });
         if (dirty.length > 0 && navigator.onLine !== false) {
           void flushDirtyAnswers();
         }
@@ -1918,19 +2457,54 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       const jitterMs = 115_000 + Math.floor(Math.random() * 10_000);
       heartbeatTimer = window.setTimeout(() => {
         if (cancelled) return;
-        const lastRpcAt = Math.max(
+        const lastHeartbeatOrSaveMs = Math.max(
           lastAutosaveSuccessMsRef.current,
-          lastAuthoritativeReconcileMsRef.current
+          lastHeartbeatSuccessMsRef.current
         );
-        if (Date.now() - lastRpcAt >= 90_000 && navigator.onLine !== false && session.accessToken) {
-          lastAuthoritativeReconcileMsRef.current = Date.now();
+        if (Date.now() - lastHeartbeatOrSaveMs >= 90_000 && navigator.onLine !== false && session.accessToken) {
+          const hbAttemptId = liveAttemptId;
+          const hbGenSeq = attemptGenerationSeqRef.current;
+          const hbResetCount = resetCountRef.current;
+          const hbResetAt = answerResetAtRef.current;
+          const hbNonce = continuityNonceRef.current;
+          const hbLeaseEpoch = writerLeaseEpochRef.current;
+          const hbOpId = makeClientOperationUuid();
           void saveAnswerBatchRpc(session.accessToken, {
-            attemptId: liveAttemptId,
+            attemptId: hbAttemptId,
+            mode: attemptModeRef.current,
             answers: [],
             heartbeat: true,
+            expectedResetCount: hbResetCount,
+            expectedAnswerResetAt: hbResetAt,
+            continuityNonce: hbNonce,
+            operationId: hbOpId,
+            writerLeaseEpoch: hbLeaseEpoch > 0 ? hbLeaseEpoch : undefined,
           })
-            .then(() => {
-              lastAutosaveSuccessMsRef.current = Date.now();
+            .then((hbRes) => {
+              if (
+                cancelled ||
+                activeAttemptIdRef.current !== hbAttemptId ||
+                attemptGenerationSeqRef.current !== hbGenSeq
+              ) {
+                return;
+              }
+              if (hbRes.validation.kind === 'HEARTBEAT_ACCEPTED') {
+                const nowHb = Date.now();
+                lastHeartbeatSuccessMsRef.current = nowHb;
+                lastAuthoritativeReconcileMsRef.current = nowHb;
+                setLastHeartbeatSuccessMs(nowHb);
+              } else if (
+                hbRes.validation.kind === 'CONTEXT_MISMATCH' ||
+                hbRes.validation.kind === 'DOMAIN_REJECTED'
+              ) {
+                void verifyAuthoritativeStateAndReconcile(
+                  hbAttemptId,
+                  hbGenSeq,
+                  hbResetCount,
+                  hbResetAt,
+                  false
+                );
+              }
             })
             .catch(() => undefined);
         }
@@ -1969,6 +2543,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       if (heartbeatTimer !== null) window.clearTimeout(heartbeatTimer);
     };
   }, [
+    attemptMode,
     flushDirtyAnswers,
     isLive,
     liveAttemptId,
@@ -1976,6 +2551,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
     liveFinalResult,
     liveLoading,
     session?.accessToken,
+    verifyAuthoritativeStateAndReconcile,
   ]);
 
   // 10-second initial arming delay strictly for active OFFICIAL exams (never for PRACTICE or non-active states)
@@ -2413,8 +2989,10 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
   };
 
   const handleTakeOverTab = async () => {
-    if (!liveAttemptId || !tabLeaseManagerRef.current) return;
-    const snap = await tabLeaseManagerRef.current.requestTakeOver();
+    const manager = tabLeaseManagerRef.current;
+    if (!liveAttemptId || !manager) return;
+    const snap = await manager.requestTakeOver();
+    if (tabLeaseManagerRef.current !== manager) return;
     tabLeaseFrozenRef.current = snap.state === 'FROZEN_DUPLICATE';
     setTabLeaseFrozen(tabLeaseFrozenRef.current);
     setTabLeaseNotice(snap.noticeMessage);
@@ -2428,8 +3006,10 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
           expectedAnswerResetAt: answerResetAtRef.current,
           forceTakeover: true,
         });
-        if (res?.acquired && typeof res.writer_lease_epoch === 'number') {
+        if (tabLeaseManagerRef.current !== manager) return;
+        if (res?.claimed && typeof res.writer_lease_epoch === 'number') {
           writerLeaseEpochRef.current = res.writer_lease_epoch;
+          attemptGenerationSeqRef.current += 1;
         }
         await loadLiveAttempt();
       } catch (err) {
@@ -2560,6 +3140,24 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
       <div className="min-h-[100dvh] bg-[var(--bg-canvas)] p-4 text-[var(--fg-primary)] sm:p-6">
         <div className="mx-auto max-w-xl space-y-4">
           <HumanReadableErrorAlert whatHappened={liveLoadError.title} whatToDoNext={liveLoadError.recovery} />
+          {quarantineDegradedState?.degraded && (
+            <div
+              role="alert"
+              data-quarantine-degraded="true"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs font-medium text-[var(--fg-primary)]"
+            >
+              <span>{quarantineDegradedState.message}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={retryingQuarantine}
+                onClick={() => void handleRetryQuarantineRecovery()}
+              >
+                Coba Pulihkan Karantina
+              </Button>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => navigate('/siswa/persiapan')}>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -2713,7 +3311,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
               <CardDescription>
                 {isViolationBlock
                   ? `Masa toleransi 25 detik habis pada pelanggaran ke-${liveBlockState.violationCount}. Jawaban sebelumnya tetap tersimpan. Minta Pengawas Ruang menerbitkan Kode Buka Blokir.`
-                  : 'Sesi dibuka dari perangkat/browser lain atau cache telah dibersihkan. Masukkan Kode Masuk Lagi dari Pengawas untuk melanjutkan tanpa memotong jatah blokir 3×.'}
+                  : 'Jika melanjutkan di perangkat yang sama, gunakan Kode Masuk Lagi dari Pengawas. Jika berganti perangkat, hubungi Admin Sekolah untuk memindahkan akses ujian.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -3048,6 +3646,9 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
             data-outbox-cursor={outboxTelemetryView.lastCursorId}
             data-outbox-rtt-ms={outboxTelemetryView.lastMeasuredRttMs ?? ''}
             data-storage-health={storageHealth}
+            data-save-status={overallSaveStatus}
+            data-last-autosave-ms={lastAutosaveSuccessMs || ''}
+            data-last-heartbeat-ms={lastHeartbeatSuccessMs || ''}
           >
               <div
                 aria-live="polite"
@@ -3055,7 +3656,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                   'flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs shadow-xs sm:rounded-xl sm:px-3.5 sm:py-2',
                   overallSaveStatus === 'SERVER_CONFIRMED'
                     ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success)]'
-                    : overallSaveStatus === 'SYNC_DELAYED'
+                    : overallSaveStatus === 'SYNC_DELAYED' || overallSaveStatus === 'CONFLICT_RECONCILE'
                       ? 'border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
                 )}
@@ -3065,7 +3666,7 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   ) : overallSaveStatus === 'IDLE' ? (
                     <Circle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  ) : overallSaveStatus === 'SYNC_DELAYED' ? (
+                  ) : overallSaveStatus === 'SYNC_DELAYED' || overallSaveStatus === 'CONFLICT_RECONCILE' ? (
                     <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -3073,11 +3674,15 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                   <span>
                     {overallSaveStatus === 'IDLE' && 'Belum ada jawaban'}
                     {overallSaveStatus === 'SERVER_CONFIRMED' && '✓ Jawaban Tersimpan di Server'}
+                    {overallSaveStatus === 'PARTIAL_CONFIRMED' &&
+                      'Sebagian Tersimpan — menyinkronkan sisa jawaban...'}
                     {overallSaveStatus === 'SYNCING' && 'Menunggu konfirmasi server...'}
                     {overallSaveStatus === 'LOCAL_SAVED' &&
                       'Tersimpan di perangkat — menyinkronkan ke server...'}
                     {overallSaveStatus === 'SYNC_DELAYED' &&
                       'Menunggu Internet — Jawaban Aman Tersimpan di Perangkat'}
+                    {overallSaveStatus === 'CONFLICT_RECONCILE' &&
+                      'Perlu Rekonsiliasi Server — Draf Lokal Tetap Aman'}
                   </span>
                   {overallSaveStatus !== 'SERVER_CONFIRMED' && pendingServerCount > 0 ? (
                     <span className="rounded-full border border-current px-1.5 py-0.5 text-[10px] font-semibold tabular-nums" data-testid="pending-server-count">
@@ -3147,6 +3752,28 @@ export const RepresentativeExamPage: React.FC<RepresentativeExamPageProps> = ({
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden="true" />
                   <span>{t.student.memoryFallbackNotice}</span>
                 </p>
+              )}
+
+              {quarantineDegradedState?.degraded && (
+                <div
+                  role="alert"
+                  data-quarantine-degraded="true"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs font-medium text-[var(--fg-primary)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden="true" />
+                    <span>{quarantineDegradedState.message}</span>
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={retryingQuarantine}
+                    onClick={() => void handleRetryQuarantineRecovery()}
+                  >
+                    Coba Pulihkan Karantina
+                  </Button>
+                </div>
               )}
 
               {conflictNotice && (

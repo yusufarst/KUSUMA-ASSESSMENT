@@ -1,3 +1,7 @@
+import {
+  validateSaveAnswerBatchEnvelope,
+  type ValidatedSaveBatchOutcome,
+} from '@/lib/answerAckContract';
 import { compareSessionsChronologically } from '@/lib/canonicalSort';
 import type { ItemAckEntry, RpcAnswerBatchItem } from '@/lib/examStorage';
 import { callInsforgeRpc, queryInsforgeRecords } from '@/lib/insforge';
@@ -230,6 +234,48 @@ export interface StudentDashboardBundle {
   schoolMotto?: string;
   allowStudentSelfPrintExamCard?: boolean;
   serverNow?: string | null;
+}
+
+export async function fetchSelectedOfficialAssignment(
+  accessToken: string,
+  sesiId: string,
+  paketId: string
+): Promise<LiveOfficialAssignment | null> {
+  const scope = `&sesi_id=eq.${encodeURIComponent(sesiId)}&paket_id=eq.${encodeURIComponent(paketId)}`;
+  const [schedule, attempts] = await Promise.all([
+    callInsforgeRpc<{ period_id?: string | null; server_now?: string; assignments: RawScheduledOfficialItem[] }>(
+      'rpc_get_student_official_schedule', accessToken, {}
+    ),
+    queryInsforgeRecords<RawExamAttempt>(
+      'exam_attempts?select=id,status,started_at,deadline_at,sesi_id,paket_id,period_id&mode=eq.OFFICIAL&order=created_at.desc&limit=1' + scope,
+      accessToken
+    ),
+  ]);
+  if (!Array.isArray(schedule?.assignments)) {
+    const bundle = await fetchStudentDashboardBundle(accessToken, { officialOnly: true });
+    return bundle.officialAssignments.find((a) => a.sesiId === sesiId && a.paketId === paketId) ?? null;
+  }
+  if (schedule.server_now) updateServerClockAnchor(schedule.server_now);
+  const assignment = schedule.assignments.find((row) => row.sesi_id === sesiId && row.paket_id === paketId);
+  if (!assignment) return null;
+  const attempt = attempts.find((row) => row.sesi_id === sesiId && row.paket_id === paketId &&
+    (!schedule.period_id || !row.period_id || row.period_id === schedule.period_id));
+  const [violation] = attempt ? await queryInsforgeRecords<RawViolationState>(
+    `violation_states?select=attempt_id,violation_count,violation_tokens_used,reentry_tokens_used,pending_reason,is_blocked,is_stopped&attempt_id=eq.${encodeURIComponent(attempt.id)}&limit=1`,
+    accessToken
+  ) : [];
+  return {
+    pesertaId: assignment.peserta_id, sesiId: assignment.sesi_id, kodeSesi: assignment.kode_sesi, namaSesi: assignment.nama_sesi,
+    tanggal: assignment.tanggal, jamMulai: assignment.jam_mulai, jamSelesai: assignment.jam_selesai,
+    checkinOpensAt: assignment.checkin_opens_at, officialStartAt: assignment.official_start_at, officialEndAt: assignment.official_end_at,
+    paketId: assignment.paket_id, namaPaket: assignment.nama_paket, mapel: assignment.mapel,
+    ruangId: assignment.ruang_id, ruangNama: assignment.ruang_nama, physicalRoomId: assignment.physical_room_id,
+    ruangFisikNama: assignment.ruang_fisik_nama, durasiMenit: assignment.durasi_menit, showScoreAfterSubmit: assignment.show_score_after_submit,
+    attemptId: attempt?.id ?? null, attemptStatus: attempt?.status ?? 'NOT_STARTED', startedAt: attempt?.started_at ?? null,
+    deadlineAt: attempt?.deadline_at ?? null, isBlocked: Boolean(violation?.is_blocked), isStopped: Boolean(violation?.is_stopped),
+    pendingReason: violation?.pending_reason ?? null, violationCount: violation?.violation_count ?? 0,
+    violationTokensUsed: violation?.violation_tokens_used ?? 0, reentryTokensUsed: violation?.reentry_tokens_used ?? 0,
+  };
 }
 
 export async function fetchStudentDashboardBundle(
@@ -554,13 +600,20 @@ export interface SaveAnswerBatchRpcResponse {
   saved: boolean;
   reason?: string;
   error_code?: string;
+  op_id?: string;
   replayed_op?: boolean;
   status?: string;
   upserted_count?: number;
+  idempotent_replays?: number;
+  stale_rejected?: number;
   highest_revision?: number;
   reset_count?: number;
   writer_lease_epoch?: number;
+  active_writer_lease_epoch?: number;
   item_acks?: ItemAckEntry[];
+  accepted_items?: Array<{ id_soal: string; revision: number }>;
+  replayed_items?: Array<{ id_soal: string; revision: number }>;
+  stale_items?: Array<{ id_soal: string; revision: number; server_revision?: number }>;
   answer_reset_at?: string | null;
   deadline_at?: string | null;
   pending_grace_until?: string | null;
@@ -569,10 +622,25 @@ export interface SaveAnswerBatchRpcResponse {
   server_now: string;
 }
 
+export interface SaveAnswerBatchValidatedResponse extends SaveAnswerBatchRpcResponse {
+  validation: ValidatedSaveBatchOutcome;
+}
+
+function generateSaveOperationId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const hex = () => Math.floor(Math.random() * 16).toString(16);
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) =>
+    c === 'x' ? hex() : ((parseInt(hex(), 16) & 0x3) | 0x8).toString(16)
+  );
+}
+
 export async function saveAnswerBatchRpc(
   accessToken: string,
   args: {
     attemptId: string;
+    mode?: 'OFFICIAL' | 'PRACTICE';
     answers: RpcAnswerBatchItem[];
     heartbeat?: boolean;
     keepalive?: boolean;
@@ -582,8 +650,13 @@ export async function saveAnswerBatchRpc(
     operationId?: string | null;
     writerLeaseEpoch?: number;
   }
-): Promise<SaveAnswerBatchRpcResponse> {
-  return callInsforgeRpc<SaveAnswerBatchRpcResponse>(
+): Promise<SaveAnswerBatchValidatedResponse> {
+  const effectiveOpId = args.operationId?.trim() || generateSaveOperationId();
+  const expectedResetCount = args.expectedResetCount ?? 0;
+  const expectedAnswerResetAt = args.expectedAnswerResetAt ?? null;
+  const expectedWriterLeaseEpoch = args.writerLeaseEpoch ?? 0;
+
+  const raw = await callInsforgeRpc<SaveAnswerBatchRpcResponse>(
     'rpc_save_answer_batch',
     accessToken,
     {
@@ -593,20 +666,36 @@ export async function saveAnswerBatchRpc(
       ...(args.expectedResetCount !== undefined ? { p_expected_reset_count: args.expectedResetCount } : {}),
       ...(args.expectedAnswerResetAt !== undefined ? { p_expected_answer_reset_at: args.expectedAnswerResetAt } : {}),
       ...(args.continuityNonce ? { p_continuity_nonce: args.continuityNonce } : {}),
-      ...(args.operationId ? { p_operation_id: args.operationId } : {}),
-      ...(args.writerLeaseEpoch !== undefined && args.writerLeaseEpoch > 0 ? { p_writer_lease_epoch: args.writerLeaseEpoch } : {}),
+      p_operation_id: effectiveOpId,
+      ...(args.writerLeaseEpoch !== undefined && args.writerLeaseEpoch > 0
+        ? { p_writer_lease_epoch: args.writerLeaseEpoch }
+        : {}),
     },
     args.keepalive ? { keepalive: true } : undefined
   );
+
+  const validation = validateSaveAnswerBatchEnvelope(raw, {
+    attemptId: args.attemptId,
+    mode: args.mode ?? 'OFFICIAL',
+    sentItems: args.answers,
+    expectedOperationId: effectiveOpId,
+    expectedResetCount,
+    expectedAnswerResetAt,
+    expectedWriterLeaseEpoch,
+    heartbeat: args.heartbeat ?? true,
+  });
+
+  return {
+    ...(raw && typeof raw === 'object' ? raw : ({ saved: false, server_now: '' } as SaveAnswerBatchRpcResponse)),
+    validation,
+  };
 }
 
 export interface ClaimExamWriterLeaseRpcResponse {
-  acquired: boolean;
-  attempt_id: string;
-  writer_lease_epoch: number;
-  tab_id: string;
-  lease_expires_at?: string | null;
-  error_code?: string;
+  claimed: boolean;
+  writer_lease_epoch?: number;
+  writer_lease_expires_at?: string | null;
+  reason?: string;
   server_now: string;
 }
 

@@ -367,9 +367,10 @@ export const StudentDashboardPage: React.FC = () => {
               <Button
                 variant="outline"
                 size="default"
-                disabled={loadingLive}
                 aria-busy={loadingLive}
-                onClick={() => void loadLiveBundle()}
+                onClick={() => {
+                  if (!loadingLive) void loadLiveBundle();
+                }}
               >
                 <RefreshCw className={loadingLive ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} aria-hidden="true" />
                 <span>Muat Ulang Data</span>

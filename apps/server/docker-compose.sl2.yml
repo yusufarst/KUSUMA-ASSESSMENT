@@ -1,0 +1,45 @@
+name: mas-v4-sl2-pg16
+
+services:
+  mas-v4-sl2-postgres16:
+    image: postgres:16@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
+    pull_policy: if_not_present
+    container_name: mas-v4-sl2-postgres16
+    labels:
+      mas.v4.stage: "SL2"
+      mas.v4.isolation.class: "MAS_V4_SL2_ISOLATED_PG16"
+      mas.v4.host.bind: "127.0.0.1:55432"
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${MAS_PG_BOOTSTRAP_PASSWORD:?MAS_PG_BOOTSTRAP_PASSWORD must be set in .env.local}
+      POSTGRES_DB: ${MAS_PG_DATABASE:-mas_v4_sl2_dev}
+      TZ: Asia/Jakarta
+    command:
+      - postgres
+      - -c
+      - timezone=Asia/Jakarta
+      - -c
+      - log_timezone=Asia/Jakarta
+      - -c
+      - listen_addresses=*
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - mas_v4_sl2_pg16_data:/var/lib/postgresql/data
+    networks:
+      - mas_v4_sl2_internal_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d $${POSTGRES_DB:-mas_v4_sl2_dev}"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  mas_v4_sl2_pg16_data:
+    name: mas_v4_sl2_pg16_data
+
+networks:
+  mas_v4_sl2_internal_net:
+    name: mas_v4_sl2_internal_net
+    driver: bridge

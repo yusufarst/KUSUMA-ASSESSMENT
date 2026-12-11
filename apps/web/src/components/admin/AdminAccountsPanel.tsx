@@ -9,6 +9,7 @@ import {
   TableActionGroup,
 } from '@/components/admin/AdminSharedHelpers';
 import { GuidedEmptyState } from '@/components/patterns/GuidedEmptyState';
+import { AdminExamDevicesDialog } from '@/components/admin/AdminExamDevicesDialog';
 import { ResponsiveDataTable } from '@/components/patterns/ResponsiveDataTable';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -67,6 +68,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   const [sessionsCursorId, setSessionsCursorId] = useState<string | null>(null);
   const [sessionRoleFilter, setSessionRoleFilter] = useState<'ALL' | 'ADMIN' | 'GURU' | 'PENGAWAS' | 'SISWA'>('ALL');
   const [sessionSearch, setSessionSearch] = useState('');
+  const [deviceAccount, setDeviceAccount] = useState<{ userId: string; name: string } | null>(null);
   const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -452,7 +454,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                 Sesi Aktif Lintas Perangkat ({sessionsTotal || activeSessions.length})
               </h2>
               <p className="text-xs text-[var(--fg-muted)]">
-                Staf (Admin/Guru/Pengawas) mendukung multi-sesi; Siswa memakai Sesi Tunggal (SAS). Mencabut sesi tidak menghapus jawaban ujian tersimpan.
+                Cocokkan akun, perangkat dan waktu sesi sebelum mencabut akses. Untuk siswa, pilih hanya satu sesi yang sudah diverifikasi dan pastikan ujian serta pemindahan perangkat tidak aktif.
               </p>
             </div>
           </div>
@@ -534,9 +536,9 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                   render: (s) => (
                     <div className="space-y-0.5 text-xs">
                       <p className="font-medium text-[var(--fg-primary)]">
-                        {s.device_label || s.device_id || s.client_type || 'Peramban Web'}
+                        {(s.app_role === 'SISWA' ? s.client_type : s.device_label || s.device_id || s.client_type) || 'Peramban Web'}
                       </p>
-                      <p className="font-mono text-[11px] text-[var(--fg-muted)]">{s.ip_address || 'IP internal'}</p>
+                      {s.app_role !== 'SISWA' && <p className="font-mono text-[11px] text-[var(--fg-muted)]">{s.ip_address || 'IP internal'}</p>}
                     </div>
                   ),
                 },
@@ -551,11 +553,13 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                 },
                 {
                   key: 'actions',
-                  header: 'Cabut Sesi',
+                  header: 'Tindakan Sesi',
                   headerClassName: 'text-right',
                   cellClassName: 'text-right',
                   render: (s) => (
                     <TableActionGroup>
+                      {s.app_role === 'SISWA' && <Button type="button" size="xs" variant="outline" onClick={() =>
+                        setDeviceAccount({ userId: s.user_id, name: s.display_name || s.linked_entity_id || 'Siswa' })}>Sesi &amp; Perangkat</Button>}
                       <Button
                         type="button"
                         size="xs"
@@ -578,7 +582,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                         <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Cabut Sesi Ini</span>
                       </Button>
-                      <Button
+                      {s.app_role !== 'SISWA' && <Button
                         type="button"
                         size="xs"
                         variant="ghost"
@@ -599,7 +603,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                         )}
                       >
                         <span>Cabut Semua</span>
-                      </Button>
+                      </Button>}
                     </TableActionGroup>
                   ),
                 },
@@ -740,6 +744,9 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
           </div>
         </form>
       </NativeDialog>
+
+      {deviceAccount && <AdminExamDevicesDialog key={deviceAccount.userId} accessToken={accessToken}
+        targetUserId={deviceAccount.userId} targetName={deviceAccount.name} onClose={() => setDeviceAccount(null)} />}
 
       <NativeDialog
         open={Boolean(resetTarget)}

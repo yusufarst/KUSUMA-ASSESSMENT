@@ -177,7 +177,9 @@ describe('SL10 RC8 Wave 5 — WP-09 Post-Exam Analytics, Dwell Tracker & WP-10 C
     expect(BROWSER_UNVERIFIABLE_BOUNDARIES.length).toBeGreaterThanOrEqual(4);
 
     render(<DeviceReadinessPanel env={{ ...base, hasCryptoSubtle: false }} />);
-    expect((await screen.findAllByText(/Saran pemulihan:/i)).length).toBeGreaterThanOrEqual(2);
+    expect(await screen.findByText('Perangkat belum siap.')).toBeInTheDocument();
+    expect(screen.getByText('Perbarui peramban dan gunakan satu tab ujian.')).toBeInTheDocument();
+    expect(screen.getByText(/Gunakan jendela peramban biasa/i)).toBeInTheDocument();
   });
 
   it('loads AdminPostExamReviewPanel strictly on demand, honors small-cell suppression, and opens forensic dialog', async () => {

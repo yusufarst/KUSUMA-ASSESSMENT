@@ -1,4 +1,4 @@
-import { callInsforgeRpc } from '@/lib/insforge';
+import { callInsforgeRpc, InsforgeApiError } from '@/lib/insforge';
 import type { AuthoritativeReadinessReport } from '@/lib/periodScope';
 
 const inFlightAuthoritativeReadinessRequests = new Map<
@@ -6,16 +6,37 @@ const inFlightAuthoritativeReadinessRequests = new Map<
   Promise<AuthoritativeReadinessReport | null>
 >();
 
+export type DashboardReadinessReport = Pick<AuthoritativeReadinessReport, 'available' | 'period' | 'methodology' | 'overall' | 'issues'> & {
+  first_day: Omit<AuthoritativeReadinessReport['first_day'], 'sessions'>;
+};
+
+const inFlightDashboardReadiness = new Map<string, Promise<DashboardReadinessReport | null>>();
+
 /** Clears all coalesced in-flight readiness RPC promises on logout or account switch. */
 export function clearInFlightAdminReadinessRequests(): void {
   inFlightAuthoritativeReadinessRequests.clear();
+  inFlightDashboardReadiness.clear();
+}
+
+export function callDashboardReadinessRpc(accessToken: string): Promise<DashboardReadinessReport | null> {
+  const pending = inFlightDashboardReadiness.get(accessToken);
+  if (pending) return pending;
+  const request = callInsforgeRpc<DashboardReadinessReport>('rpc_admin_exam_readiness_summary', accessToken, {})
+    .catch((error) => error instanceof InsforgeApiError && error.code === 'FORBIDDEN_RPC'
+      ? callAuthoritativeReadinessRpc(accessToken) : null)
+    .finally(() => {
+      if (inFlightDashboardReadiness.get(accessToken) === request) inFlightDashboardReadiness.delete(accessToken);
+    });
+  inFlightDashboardReadiness.set(accessToken, request);
+  return request;
 }
 
 /** Deduplicates concurrent rpc_admin_exam_readiness calls scoped strictly by identity + token. */
 export async function callAuthoritativeReadinessRpc(
-  accessToken: string
+  accessToken: string,
+  periodId?: string
 ): Promise<AuthoritativeReadinessReport | null> {
-  const requestKey = `${getTokenSubjectKey(accessToken)}::${accessToken}`;
+  const requestKey = JSON.stringify([getTokenSubjectKey(accessToken), accessToken, periodId]);
   const existing = inFlightAuthoritativeReadinessRequests.get(requestKey);
   if (existing) {
     return existing;
@@ -23,9 +44,12 @@ export async function callAuthoritativeReadinessRpc(
   const pending = callInsforgeRpc<AuthoritativeReadinessReport>(
     'rpc_admin_exam_readiness',
     accessToken,
-    {}
+    periodId === undefined ? {} : { p_period_id: periodId }
   )
-    .catch(() => null)
+    .catch((error) => {
+      if (periodId !== undefined) throw error;
+      return null;
+    })
     .finally(() => {
       if (inFlightAuthoritativeReadinessRequests.get(requestKey) === pending) {
         inFlightAuthoritativeReadinessRequests.delete(requestKey);

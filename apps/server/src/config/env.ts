@@ -26,7 +26,7 @@ export function loadLocalEnvFileIfPresent(serverRoot: string): void {
   }
 }
 
-const DEFAULT_PRODUCTION_ORIGIN = 'https://assessment.example.invalid';
+const DEFAULT_PRODUCTION_ORIGIN = 'https://asesmen.sman1mlati.sch.id';
 const FORBIDDEN_RUNTIME_USERS = new Set(['postgres', 'mas_migrator', 'mas_maintenance', 'supabase_admin', 'project_admin']);
 const LOOPBACK_IPS = new Set(['127.0.0.1', '::1']);
 export const ISOLATED_SL2_DB_PORT = 55432;

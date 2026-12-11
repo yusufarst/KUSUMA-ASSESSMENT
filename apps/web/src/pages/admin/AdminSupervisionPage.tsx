@@ -1,9 +1,11 @@
 import React, { useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AdminAuditLogsPanel } from '@/components/admin/AdminAuditLogsPanel';
 import { AdminLiveMonitoringPanel } from '@/components/admin/AdminLiveMonitoringPanel';
 import { AdminPrintDocumentsPanel } from '@/components/admin/AdminPrintDocumentsPanel';
 import { RoleShell } from '@/components/layout/RoleShell';
 import { PageHeaderWithContext } from '@/components/patterns/PageHeaderWithContext';
+import { DeviceMonitoringHelp } from '@/components/patterns/DeviceMonitoringHelp';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useI18n } from '@/i18n/I18nContext';
 
@@ -19,8 +21,8 @@ const SUPERVISION_META: Record<
 > = {
   monitoring: {
     breadcrumb: 'Pelaksanaan › Monitoring Live',
-    title: 'Monitoring & Pelaksanaan Ujian',
-    desc: 'Pantau peserta ujian lintas ruang secara langsung, terbitkan kode masuk ulang, serta reset atau hentikan sesi.',
+    title: 'Pemantauan Ujian',
+    desc: 'Pantau peserta lintas ruang dan tangani sesi yang memerlukan bantuan.',
   },
   documents: {
     breadcrumb: 'Pelaksanaan › Cetak Dokumen',
@@ -39,6 +41,9 @@ export const AdminSupervisionPage: React.FC<AdminSupervisionPageProps> = ({
 }) => {
   const { session } = useAuth();
   const { t } = useI18n();
+  const [params] = useSearchParams();
+  const periodId = params.get('ujian') ?? undefined;
+  const validPeriod = periodId === undefined || /^[A-Z0-9._-]{3,64}$/.test(periodId);
   const meta = SUPERVISION_META[section];
 
   useEffect(() => {
@@ -59,8 +64,15 @@ export const AdminSupervisionPage: React.FC<AdminSupervisionPageProps> = ({
           whatCanIDoHere={meta.desc}
         />
 
-        {section === 'monitoring' && <AdminLiveMonitoringPanel accessToken={session.accessToken} />}
-        {section === 'documents' && <AdminPrintDocumentsPanel accessToken={session.accessToken} />}
+        {section !== 'audit' && periodId && validPeriod && (
+          <Link className="text-sm underline" to={'/admin/ujian/' + encodeURIComponent(periodId)}>Ujian {periodId}</Link>
+        )}
+        {section !== 'audit' && !validPeriod && <p role="alert">Kode ujian tidak valid. Pilih kembali dari Daftar Ujian.</p>}
+        {section === 'monitoring' && validPeriod && <>
+          <AdminLiveMonitoringPanel key={periodId ?? ''} accessToken={session.accessToken} periodId={periodId} />
+          <DeviceMonitoringHelp />
+        </>}
+        {section === 'documents' && validPeriod && <AdminPrintDocumentsPanel key={periodId ?? ''} accessToken={session.accessToken} periodId={periodId} />}
         {section === 'audit' && <AdminAuditLogsPanel accessToken={session.accessToken} />}
       </div>
     </RoleShell>

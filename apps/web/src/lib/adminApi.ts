@@ -1,4 +1,4 @@
-import { callAuthoritativeReadinessRpc, clearInFlightAdminReadinessRequests } from '@/lib/adminReadinessRequests';
+import { callAuthoritativeReadinessRpc, callDashboardReadinessRpc, clearInFlightAdminReadinessRequests, type DashboardReadinessReport } from '@/lib/adminReadinessRequests';
 import {
   compareClassesCanonically,
   compareGroupRoomsNumerically,
@@ -45,6 +45,7 @@ export type CredentialState =
 
 export interface AdminStudentRecord {
   id: string;
+  auth_user_id?: string | null;
   id_siswa: string;
   nis: string | null;
   nama: string;
@@ -505,7 +506,50 @@ function makeScopedId(prefix: string, suffixSeed: string): string {
 
 export { callAuthoritativeReadinessRpc, clearInFlightAdminReadinessRequests, getTokenSubjectKey } from '@/lib/adminReadinessRequests';
 
-export async function fetchAdminReadinessSummary(accessToken: string): Promise<AdminReadinessSummary> {
+export type AdminDashboardReadinessSummary = Pick<AdminReadinessSummary,
+  'activeRoomsCount' | 'totalRoomCapacity' | 'activeQuestionsCount' | 'activeStaffCount' | 'currentPeriodId'> & {
+  authoritative: DashboardReadinessReport;
+};
+
+function startAdminDashboardReads(accessToken: string) {
+  return {
+    questions: queryInsforgeRecordsWithCount<{ id: string }>(
+      'questions?select=id&status=eq.AKTIF&archived_at=is.null&limit=1', accessToken
+    ),
+    staff: queryInsforgeRecordsWithCount<{ id_pengawas: string }>(
+      'proctors?select=id_pengawas&status=eq.AKTIF&limit=1', accessToken
+    ),
+  };
+}
+
+export async function fetchAdminDashboardReadiness(accessToken: string): Promise<AdminDashboardReadinessSummary | AdminReadinessSummary> {
+  const reads = startAdminDashboardReads(accessToken);
+  const [authoritative, questions, staff, rooms] = await Promise.all([
+    callDashboardReadinessRpc(accessToken), reads.questions, reads.staff,
+    queryInsforgeRecordsWithCount<{ ruang_id: string }>(
+      'rooms?select=ruang_id&status=eq.AKTIF&archived_at=is.null&limit=1', accessToken
+    ),
+  ]);
+  if (!authoritative?.available || !authoritative.period?.period_id ||
+      typeof authoritative.overall.total_physical_capacity !== 'number') {
+    return fetchAdminReadinessSummary(accessToken, reads, authoritative?.available
+      ? callAuthoritativeReadinessRpc(accessToken) : Promise.resolve(null));
+  }
+  return {
+    authoritative,
+    activeQuestionsCount: questions.totalCount,
+    activeStaffCount: staff.totalCount,
+    activeRoomsCount: rooms.totalCount,
+    currentPeriodId: authoritative.period.period_id,
+    totalRoomCapacity: authoritative.overall.total_physical_capacity,
+  };
+}
+
+export async function fetchAdminReadinessSummary(
+  accessToken: string,
+  reads = startAdminDashboardReads(accessToken),
+  authoritativeRead = callAuthoritativeReadinessRpc(accessToken)
+): Promise<AdminReadinessSummary> {
   const [
     currentPeriod,
     authoritative,
@@ -525,15 +569,12 @@ export async function fetchAdminReadinessSummary(accessToken: string): Promise<A
     pendingRolesRes,
   ] = await Promise.all([
     fetchCurrentExamPeriod(accessToken),
-    callAuthoritativeReadinessRpc(accessToken),
+    authoritativeRead,
     queryInsforgeRecordsWithCount<{ paket_id: string }>(
       'question_packages?select=paket_id&status=eq.AKTIF&archived_at=is.null&limit=1',
       accessToken
     ),
-    queryInsforgeRecordsWithCount<{ id: string }>(
-      'questions?select=id&status=eq.AKTIF&archived_at=is.null&limit=1',
-      accessToken
-    ),
+    reads.questions,
     queryInsforgeRecordsWithCount<{ physical_room_id: string; kapasitas_fisik: number }>(
       'physical_rooms?select=physical_room_id,kapasitas_fisik&status=eq.AKTIF&archived_at=is.null&limit=100',
       accessToken
@@ -574,10 +615,7 @@ export async function fetchAdminReadinessSummary(accessToken: string): Promise<A
       'proctors?select=id_pengawas&status=eq.AKTIF&is_teacher=eq.true&limit=1',
       accessToken
     ),
-    queryInsforgeRecordsWithCount<{ id_pengawas: string }>(
-      'proctors?select=id_pengawas&status=eq.AKTIF&limit=1',
-      accessToken
-    ),
+    reads.staff,
     queryInsforgeRecordsWithCount<{ user_id: string }>(
       'user_roles?select=user_id&role=eq.ADMIN&active=eq.true&limit=1',
       accessToken
@@ -802,6 +840,7 @@ export async function listAdminStudents(
   return {
     rows: rows.map((r) => ({
       id: r.id,
+      auth_user_id: r.auth_user_id,
       id_siswa: r.id_siswa,
       nis: r.nis,
       nama: r.nama,
@@ -1912,6 +1951,36 @@ export async function listAdminActiveSessions(
   }
 }
 
+export async function transferAdminExamExecution(
+  accessToken: string,
+  request: {
+    attempt_id: string;
+    target_session_id: string;
+    expected_owner_session_id: string | null;
+    expected_generation: number;
+    reason: string;
+    confirm_action: true;
+    reauth_password?: string;
+  },
+  idempotencyKey: string,
+): Promise<{ attempt_id: string; owner_session_id: string; generation: number }> {
+  const res = await fetch(`${INSFORGE_PUBLIC_CONFIG.baseUrl}/api/auth/sessions/exam-transfer`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Accept: 'application/json',
+      Authorization: `Bearer ${accessToken}`, 'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify(request),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throwApiErrorFromResponse(res, data, null);
+  if (data.attempt_id !== request.attempt_id || data.owner_session_id !== request.target_session_id ||
+      data.generation !== request.expected_generation + 1) {
+    throw new Error('Status pemindahan belum terverifikasi. Periksa kembali pemilik di panel ini.');
+  }
+  return data;
+}
+
 export async function revokeAdminUserSession(
   accessToken: string,
   args: {
@@ -1971,7 +2040,7 @@ export async function listStaffReconciliationQueue(
   accessToken: string,
   status: 'ALL' | 'PENDING' | 'RESOLVED_LINKED' | 'RESOLVED_NEW' | 'IGNORED' = 'PENDING'
 ): Promise<StaffReconciliationQueueItem[]> {
-  const filters = ['select=*', 'order=created_at.desc', 'limit=100'];
+  const filters = ['select=id,source_batch,source_id_pengawas,source_nama,source_username,matched_proctor_id,conflict_reason,status,notes,created_at,updated_at', 'order=created_at.desc,id.asc', 'limit=100'];
   if (status !== 'ALL') {
     filters.push(`status=eq.${encodeURIComponent(status)}`);
   }
@@ -2245,7 +2314,7 @@ export async function bulkDeleteOfficialProctorAssignments(
 
 export async function createOfficialProctorAssignment(
   accessToken: string,
-  input: { sesi_id: string; id_pengawas: string; ruang_id: string }
+  input: { sesi_id: string; id_pengawas: string; ruang_id: string; period_id?: string }
 ): Promise<void> {
   const existing = await queryInsforgeRecords<{ id_penugasan: string; ruang_id: string; status: string }>(
     `proctor_session_assignments?select=id_penugasan,ruang_id,status&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&id_pengawas=eq.${encodeURIComponent(input.id_pengawas)}&archived_at=is.null`,
@@ -2281,6 +2350,7 @@ export async function createOfficialProctorAssignment(
       id_pengawas: input.id_pengawas,
       ruang_id: input.ruang_id,
       status: 'AKTIF',
+      ...(input.period_id === undefined ? {} : { period_id: input.period_id }),
     },
   ]);
 }
@@ -2369,22 +2439,25 @@ export async function deletePracticeProctorAssignment(
 
 export async function listAdminPhysicalRooms(
   accessToken: string,
-  params: { status?: 'ALL' | 'AKTIF' | 'NONAKTIF' } = {}
+  params: { status?: 'ALL' | 'AKTIF' | 'NONAKTIF'; periodId?: string } = {}
 ): Promise<AdminPhysicalRoomRecord[]> {
   const filters = [
     'select=physical_room_id,period_id,room_number,kode_ruang_fisik,nama_ruang_fisik,kapasitas_fisik,kapasitas_status,group_a_ruang_id,group_b_ruang_id,status,notes',
     'archived_at=is.null',
     'order=room_number.asc,physical_room_id.asc',
   ];
+  if (params.periodId !== undefined) filters.push(`period_id=eq.${encodeURIComponent(params.periodId)}`);
   if (params.status && params.status !== 'ALL') {
     filters.push(`status=eq.${encodeURIComponent(params.status)}`);
   }
   try {
     const [currentPeriod, rows] = await Promise.all([
-      fetchCurrentExamPeriod(accessToken),
+      params.periodId === undefined ? fetchCurrentExamPeriod(accessToken) : Promise.resolve(null),
       queryInsforgeRecords<AdminPhysicalRoomRecord>(`physical_rooms?${filters.join('&')}`, accessToken),
     ]);
-    return filterRowsByCurrentPeriod(rows, currentPeriod?.period_id ?? null, 'ACTIVE_ONLY')
+    return (params.periodId === undefined
+      ? filterRowsByCurrentPeriod(rows, currentPeriod?.period_id ?? null, 'ACTIVE_ONLY')
+      : rows.filter((r) => r.period_id === params.periodId))
       .filter(
         (r) =>
           Boolean(r) &&
@@ -2393,7 +2466,8 @@ export async function listAdminPhysicalRooms(
           typeof r.kapasitas_fisik === 'number'
       )
       .sort(comparePhysicalRoomsNumerically);
-  } catch {
+  } catch (error) {
+    if (params.periodId !== undefined) throw error;
     return [];
   }
 }
@@ -2586,8 +2660,9 @@ export async function assignAdminPhysicalRoomProctor(
 
 export async function listAdminRooms(
   accessToken: string,
-  params: { search?: string; status?: 'ALL' | 'AKTIF' | 'NONAKTIF' } = {}
+  params: { search?: string; status?: 'ALL' | 'AKTIF' | 'NONAKTIF'; periodId?: string } = {}
 ): Promise<AdminRoomRecord[]> {
+  const scope = params.periodId === undefined ? '' : `&period_id=eq.${encodeURIComponent(params.periodId)}`;
   const filters = [
     'select=id,ruang_id,nama_ruang,kapasitas,status,kode_ruang,period_id,physical_room_id,nama_ruang_fisik,group_slot,kode_kelompok,nama_kelompok,primary_rombel,primary_grade',
     'archived_at=is.null',
@@ -2606,7 +2681,7 @@ export async function listAdminRooms(
 
   const [currentPeriod, roomRowsRaw, participantRowsRaw, assignmentRowsRaw, attemptRowsRaw] =
     await Promise.all([
-      fetchCurrentExamPeriod(accessToken),
+      params.periodId === undefined ? fetchCurrentExamPeriod(accessToken) : Promise.resolve(null),
       queryInsforgeRecords<{
         id: string;
         ruang_id: string;
@@ -2623,7 +2698,7 @@ export async function listAdminRooms(
         nama_kelompok?: string | null;
         primary_rombel?: string | null;
         primary_grade?: string | null;
-      }>(`rooms?${filters.join('&')}`, accessToken),
+      }>(`rooms?${filters.join('&')}${scope}`, accessToken),
       fetchAllInsforgeRecords<{
         sesi_id?: string;
         id_siswa?: string;
@@ -2631,15 +2706,15 @@ export async function listAdminRooms(
         status: string;
         period_id?: string | null;
       }>(
-        'exam_participants?select=sesi_id,id_siswa,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null',
+        'exam_participants?select=sesi_id,id_siswa,ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null' + scope,
         accessToken
       ),
       queryInsforgeRecords<{ ruang_id: string; status: string; period_id?: string | null }>(
-        'proctor_session_assignments?select=ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null',
+        'proctor_session_assignments?select=ruang_id,status,period_id&status=eq.AKTIF&archived_at=is.null' + scope,
         accessToken
       ),
       queryInsforgeRecords<{ ruang_id: string | null; status: string; period_id?: string | null }>(
-        'exam_attempts?select=ruang_id,status,period_id&status=eq.IN_PROGRESS',
+        'exam_attempts?select=ruang_id,status,period_id&status=eq.IN_PROGRESS' + scope,
         accessToken
       ),
     ]);
@@ -2707,7 +2782,7 @@ export async function listAdminRooms(
 export async function saveAdminRoom(
   accessToken: string,
   mode: 'create' | 'edit',
-  input: { ruang_id: string; nama_ruang: string; kapasitas: number; status: 'AKTIF' | 'NONAKTIF' }
+  input: { ruang_id: string; nama_ruang: string; kapasitas: number; status: 'AKTIF' | 'NONAKTIF'; period_id?: string }
 ): Promise<void> {
   const ruangId = input.ruang_id.trim();
   const namaRuang = input.nama_ruang.trim();
@@ -2755,6 +2830,7 @@ export async function saveAdminRoom(
         nama_ruang: namaRuang,
         kapasitas: Math.floor(kapasitas),
         status: input.status,
+        ...(input.period_id === undefined ? {} : { period_id: input.period_id }),
       },
     ]);
     return;
@@ -2802,9 +2878,11 @@ export async function deleteAdminRoom(accessToken: string, ruangId: string): Pro
 }
 
 export async function fetchAdminRoomSessionReadiness(
-  accessToken: string
+  accessToken: string,
+  periodId?: string
 ): Promise<AuthoritativeReadinessReport | null> {
-  const report = await callAuthoritativeReadinessRpc(accessToken);
+  const report = await callAuthoritativeReadinessRpc(accessToken, periodId);
+  if (periodId !== undefined && report?.period?.period_id !== periodId) throw new Error('Alokasi ruang berasal dari ujian yang berbeda.');
   return report && report.available ? report : null;
 }
 
@@ -2816,6 +2894,7 @@ export async function saveAdminRoomSessionAllocation(
     allocated_seats?: number | null;
     mode: 'AUTO' | 'MANUAL';
     notes?: string | null;
+    period_id?: string;
   }
 ): Promise<AuthoritativeRoomSessionSlot> {
   return callInsforgeRpc<AuthoritativeRoomSessionSlot>(
@@ -2827,6 +2906,7 @@ export async function saveAdminRoomSessionAllocation(
       p_allocated_seats: input.mode === 'MANUAL' ? Number(input.allocated_seats ?? 0) : null,
       p_mode: input.mode,
       p_notes: input.notes ?? null,
+      ...(input.period_id === undefined ? {} : { p_period_id: input.period_id }),
     }
   );
 }
@@ -2839,6 +2919,7 @@ export async function saveAdminPhysicalRoomSessionAllocation(
     allocated_seats?: number | null;
     mode: 'AUTO' | 'MANUAL';
     notes?: string | null;
+    period_id?: string;
   }
 ): Promise<AuthoritativePhysicalRoomSessionSlot> {
   return callInsforgeRpc<AuthoritativePhysicalRoomSessionSlot>(
@@ -2850,6 +2931,7 @@ export async function saveAdminPhysicalRoomSessionAllocation(
       p_allocated_seats: input.mode === 'MANUAL' ? Number(input.allocated_seats ?? 0) : null,
       p_mode: input.mode,
       p_notes: input.notes ?? null,
+      ...(input.period_id === undefined ? {} : { p_period_id: input.period_id }),
     }
   );
 }
@@ -2857,6 +2939,17 @@ export async function saveAdminPhysicalRoomSessionAllocation(
 // ============================================================================
 // 5. Examination Sessions Administration
 // ============================================================================
+
+export async function listAdminScheduleSummaries(accessToken: string, periodId?: string): Promise<AdminExamSessionRecord[]> {
+  try {
+    const sessions = await callInsforgeRpc<AdminExamSessionRecord[]>('rpc_admin_list_exam_session_summaries', accessToken,
+      periodId === undefined ? {} : { p_period_id: periodId });
+    return sessions.map((row) => ({ ...row, jam_mulai: row.jam_mulai.slice(0, 5), jam_selesai: row.jam_selesai.slice(0, 5) }));
+  } catch (error) {
+    if (periodId === undefined && error instanceof InsforgeApiError && error.code === 'FORBIDDEN_RPC') return listAdminSessions(accessToken);
+    throw error;
+  }
+}
 
 export async function listAdminSessions(
   accessToken: string,
@@ -2961,6 +3054,7 @@ export async function saveAdminSession(
     token: string;
     show_score_after_submit: boolean;
     status: 'DRAFT' | 'AKTIF' | 'NONAKTIF' | 'SELESAI';
+    period_id?: string;
   }
 ): Promise<void> {
   const sesiId = input.sesi_id.trim();
@@ -3000,6 +3094,7 @@ export async function saveAdminSession(
   }
 
   if (mode === 'edit') {
+    const explicitPeriod = input.period_id === undefined ? '' : `&period_id=eq.${encodeURIComponent(input.period_id)}`;
     const [currentArr, attemptRows] = await Promise.all([
       queryInsforgeRecords<{
         status: string;
@@ -3007,7 +3102,7 @@ export async function saveAdminSession(
         tanggal: string;
         jam_mulai: string;
         jam_selesai: string;
-      }>(`exam_sessions?select=status,durasi_menit,tanggal,jam_mulai,jam_selesai&sesi_id=eq.${encodeURIComponent(sesiId)}&limit=1`, accessToken),
+      }>(`exam_sessions?select=status,durasi_menit,tanggal,jam_mulai,jam_selesai&sesi_id=eq.${encodeURIComponent(sesiId)}${explicitPeriod}&limit=1`, accessToken),
       queryInsforgeRecords<{ status: string }>(
         `exam_attempts?select=status&sesi_id=eq.${encodeURIComponent(sesiId)}`,
         accessToken
@@ -3015,6 +3110,9 @@ export async function saveAdminSession(
     ]);
 
     const current = currentArr[0];
+    if (input.period_id !== undefined && !current) {
+      throw new Error('Sesi yang dipilih tidak ditemukan pada ujian ini.');
+    }
     const hasActiveAttempts = attemptRows.some((a) => a.status === 'IN_PROGRESS');
     const hasAnyAttempts = attemptRows.length > 0;
 
@@ -3059,13 +3157,14 @@ export async function saveAdminSession(
         token,
         show_score_after_submit: input.show_score_after_submit,
         status: input.status,
+        ...(input.period_id === undefined ? {} : { period_id: input.period_id }),
       },
     ]);
     return;
   }
 
   await mutateInsforgeRecords(
-    `exam_sessions?sesi_id=eq.${encodeURIComponent(sesiId)}`,
+    `exam_sessions?sesi_id=eq.${encodeURIComponent(sesiId)}${input.period_id === undefined ? '' : `&period_id=eq.${encodeURIComponent(input.period_id)}`}`,
     'PATCH',
     accessToken,
     {
@@ -3095,6 +3194,7 @@ export async function listAdminParticipants(
     search?: string;
     page?: number;
     pageSize?: number;
+    periodId?: string;
   } = {}
 ): Promise<PaginatedResult<AdminParticipantRecord>> {
   const page = Math.max(1, params.page ?? 1);
@@ -3118,6 +3218,7 @@ export async function listAdminParticipants(
       p_search: params.search || '',
       p_page: page,
       p_page_size: pageSize,
+      ...(params.periodId === undefined ? {} : { p_period_id: params.periodId }),
     });
     if (rpcRes && Array.isArray(rpcRes.rows)) {
       const total = Number(rpcRes.total_count ?? rpcRes.rows.length);
@@ -3130,12 +3231,13 @@ export async function listAdminParticipants(
       };
     }
   } catch (err) {
-    if (err instanceof InsforgeApiError && (err.isAuthExpired || err.status === 403)) {
+    if (params.periodId !== undefined || (err instanceof InsforgeApiError && (err.isAuthExpired || err.status === 403))) {
       throw err;
     }
     // Fallback to direct PostgREST queries only when RPC is unavailable (e.g. legacy mock tests)
   }
 
+  if (params.periodId !== undefined) throw new Error('Daftar peserta untuk ujian yang dipilih belum tersedia.');
   const currentPeriod = await fetchCurrentExamPeriod(accessToken);
   const postgrestInList = (items: string[]) =>
     items.map((item) => `"${item.replace(/"/g, '')}"`).join(',');
@@ -3296,9 +3398,10 @@ export async function listFilteredParticipantTargets(
     physical_room_id?: string;
     kelas?: string;
     search?: string;
+    periodId?: string;
   } = {}
 ): Promise<Array<{ peserta_id: string; id_siswa: string; sesi_id: string; ruang_id: string }>> {
-  const currentPeriod = await fetchCurrentExamPeriod(accessToken);
+  const periodId = params.periodId ?? (await fetchCurrentExamPeriod(accessToken))?.period_id;
   const postgrestInList = (items: string[]) =>
     items.map((item) => `"${item.replace(/"/g, '')}"`).join(',');
 
@@ -3307,8 +3410,8 @@ export async function listFilteredParticipantTargets(
     'archived_at=is.null',
     'order=sesi_id.asc,ruang_id.asc,peserta_id.asc',
   ];
-  if (currentPeriod?.period_id) {
-    filters.push(`period_id=eq.${encodeURIComponent(currentPeriod.period_id)}`);
+  if (periodId) {
+    filters.push(`period_id=eq.${encodeURIComponent(periodId)}`);
   }
   if (params.sesi_id && params.sesi_id !== 'ALL') {
     filters.push(`sesi_id=eq.${encodeURIComponent(params.sesi_id)}`);
@@ -3351,18 +3454,19 @@ export async function listFilteredParticipantTargets(
 }
 
 export async function listAdminExpectedExamRequirements(
-  accessToken: string
+  accessToken: string, periodId?: string
 ): Promise<AdminExpectedExamRequirementRecord[]> {
   try {
-    const currentPeriod = await fetchCurrentExamPeriod(accessToken);
-    const periodFilter = currentPeriod?.period_id
-      ? `&period_id=eq.${encodeURIComponent(currentPeriod.period_id)}`
+    const scope = periodId ?? (await fetchCurrentExamPeriod(accessToken))?.period_id;
+    const periodFilter = scope
+      ? `&period_id=eq.${encodeURIComponent(scope)}`
       : '';
     return await fetchAllInsforgeRecords<AdminExpectedExamRequirementRecord>(
       `expected_exam_requirements?select=id,period_id,sesi_id,rombel,grade,subject_label,expected_paket_ids,expected_student_count,status&status=eq.AKTIF${periodFilter}`,
       accessToken
     );
-  } catch {
+  } catch (error) {
+    if (periodId !== undefined) throw error;
     return [];
   }
 }
@@ -3390,13 +3494,14 @@ export async function updateAdminExamParticipantViaRpc(
 
 export async function bulkUpdateParticipantsPackage(
   accessToken: string,
-  input: { pesertaIds: string[]; targetPaketId: string }
+  input: { pesertaIds: string[]; targetPaketId: string; periodId?: string }
 ): Promise<{ updatedCount: number; skippedAttemptCount: number }> {
   const uniqueIds = Array.from(new Set(input.pesertaIds.map((p) => p.trim()).filter(Boolean)));
   if (uniqueIds.length === 0) return { updatedCount: 0, skippedAttemptCount: 0 };
+  const scope = input.periodId === undefined ? '' : `&period_id=eq.${encodeURIComponent(input.periodId)}`;
 
   const pkgRows = await queryInsforgeRecords<{ paket_id: string; mapel: string; status: string }>(
-    `question_packages?select=paket_id,mapel,status&paket_id=eq.${encodeURIComponent(input.targetPaketId)}&archived_at=is.null&limit=1`,
+    `question_packages?select=paket_id,mapel,status&paket_id=eq.${encodeURIComponent(input.targetPaketId)}&archived_at=is.null&limit=1` + scope,
     accessToken
   );
   const pkg = pkgRows[0];
@@ -3422,7 +3527,7 @@ export async function bulkUpdateParticipantsPackage(
       id_siswa: string;
       paket_id: string;
     }>(
-      `exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id&peserta_id=in.(${encodeURIComponent(inExpr)})`,
+      `exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id&peserta_id=in.(${encodeURIComponent(inExpr)})` + scope,
       accessToken
     );
     const sesiList = Array.from(new Set(rows.map((r) => r.sesi_id)));
@@ -3448,7 +3553,7 @@ export async function bulkUpdateParticipantsPackage(
     const chunk = eligibleIds.slice(i, i + 50);
     const inExpr = chunk.map((id) => `"${id.replace(/"/g, '')}"`).join(',');
     await mutateInsforgeRecords(
-      `exam_participants?peserta_id=in.(${encodeURIComponent(inExpr)})`,
+      `exam_participants?peserta_id=in.(${encodeURIComponent(inExpr)})` + scope,
       'PATCH',
       accessToken,
       { paket_id: pkg.paket_id, mapel: pkg.mapel }
@@ -3460,10 +3565,11 @@ export async function bulkUpdateParticipantsPackage(
 
 export async function bulkRemoveParticipantsSafely(
   accessToken: string,
-  input: { pesertaIds: string[] }
+  input: { pesertaIds: string[]; periodId?: string }
 ): Promise<{ deletedCount: number; skippedHistoricalCount: number }> {
   const uniqueIds = Array.from(new Set(input.pesertaIds.map((p) => p.trim()).filter(Boolean)));
   if (uniqueIds.length === 0) return { deletedCount: 0, skippedHistoricalCount: 0 };
+  const scope = input.periodId === undefined ? '' : `&period_id=eq.${encodeURIComponent(input.periodId)}`;
 
   const eligibleIds: string[] = [];
   let skippedHistoricalCount = 0;
@@ -3477,7 +3583,7 @@ export async function bulkRemoveParticipantsSafely(
       id_siswa: string;
       paket_id: string;
     }>(
-      `exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id&peserta_id=in.(${encodeURIComponent(inExpr)})`,
+      `exam_participants?select=peserta_id,sesi_id,id_siswa,paket_id&peserta_id=in.(${encodeURIComponent(inExpr)})` + scope,
       accessToken
     );
     const sesiList = Array.from(new Set(rows.map((r) => r.sesi_id)));
@@ -3503,7 +3609,7 @@ export async function bulkRemoveParticipantsSafely(
     const chunk = eligibleIds.slice(i, i + 50);
     const inExpr = chunk.map((id) => `"${id.replace(/"/g, '')}"`).join(',');
     await mutateInsforgeRecords(
-      `exam_participants?peserta_id=in.(${encodeURIComponent(inExpr)})`,
+      `exam_participants?peserta_id=in.(${encodeURIComponent(inExpr)})` + scope,
       'DELETE',
       accessToken
     );
@@ -3514,7 +3620,7 @@ export async function bulkRemoveParticipantsSafely(
 
 export async function placeSingleExamParticipant(
   accessToken: string,
-  input: { sesi_id: string; id_siswa: string; paket_id: string; ruang_id: string }
+  input: { sesi_id: string; id_siswa: string; paket_id: string; ruang_id: string; period_id?: string }
 ): Promise<void> {
   const [pkgRows, roomRows, sessionRows, roomOccupants, dupRows] = await Promise.all([
     queryInsforgeRecords<{ paket_id: string; mapel: string; status: string }>(
@@ -3599,6 +3705,7 @@ export async function placeSingleExamParticipant(
       ruang_id: input.ruang_id,
       status: 'AKTIF',
       pilihan_status: 'AKTIF',
+      ...(input.period_id === undefined ? {} : { period_id: input.period_id }),
     },
   ]);
 }
@@ -3615,29 +3722,39 @@ export interface BulkPlacementPreview {
   mapel: string;
 }
 
+type BulkClassPlacementInput = { sesi_id: string; kelas: string; paket_id: string; ruang_id: string; period_id?: string };
+
 export async function previewBulkClassPlacement(
   accessToken: string,
-  input: { sesi_id: string; kelas: string; paket_id: string; ruang_id: string }
+  input: BulkClassPlacementInput
 ): Promise<BulkPlacementPreview> {
+  const scope = input.period_id === undefined ? '' : `&period_id=eq.${encodeURIComponent(input.period_id)}`;
+  if (scope) {
+    const sessions = await queryInsforgeRecords<{ sesi_id: string }>(
+      `exam_sessions?select=sesi_id&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&archived_at=is.null&limit=1` + scope,
+      accessToken
+    );
+    if (sessions.length !== 1) throw new Error('Sesi penempatan di luar ujian yang dipilih.');
+  }
   const [classStudents, pkgRows, roomRows, existingInSession, roomOccupants] = await Promise.all([
-    queryInsforgeRecords<{ id_siswa: string; nama: string }>(
-      `students?select=id_siswa,nama&kelas=eq.${encodeURIComponent(input.kelas)}&status=eq.AKTIF&order=nama.asc`,
+    fetchAllInsforgeRecords<{ id_siswa: string; nama: string }>(
+      `students?select=id_siswa,nama&kelas=eq.${encodeURIComponent(input.kelas)}&status=eq.AKTIF&order=nama.asc,id_siswa.asc`,
       accessToken
     ),
     queryInsforgeRecords<{ paket_id: string; mapel: string; status: string }>(
-      `question_packages?select=paket_id,mapel,status&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null&limit=1`,
+      `question_packages?select=paket_id,mapel,status&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null&limit=1` + scope,
       accessToken
     ),
     queryInsforgeRecords<{ ruang_id: string; kapasitas: number; status: string }>(
-      `rooms?select=ruang_id,kapasitas,status&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&archived_at=is.null&limit=1`,
+      `rooms?select=ruang_id,kapasitas,status&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&archived_at=is.null&limit=1` + scope,
       accessToken
     ),
-    queryInsforgeRecords<{ id_siswa: string }>(
-      `exam_participants?select=id_siswa&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null`,
+    fetchAllInsforgeRecords<{ id_siswa: string }>(
+      `exam_participants?select=id_siswa&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&paket_id=eq.${encodeURIComponent(input.paket_id)}&archived_at=is.null&order=peserta_id.asc` + scope,
       accessToken
     ),
-    queryInsforgeRecords<{ peserta_id: string }>(
-      `exam_participants?select=peserta_id&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&status=eq.AKTIF&archived_at=is.null`,
+    fetchAllInsforgeRecords<{ peserta_id: string }>(
+      `exam_participants?select=peserta_id&sesi_id=eq.${encodeURIComponent(input.sesi_id)}&ruang_id=eq.${encodeURIComponent(input.ruang_id)}&status=eq.AKTIF&archived_at=is.null&order=peserta_id.asc` + scope,
       accessToken
     ),
   ]);
@@ -3683,7 +3800,7 @@ export async function previewBulkClassPlacement(
 
 export async function commitBulkClassPlacement(
   accessToken: string,
-  input: { sesi_id: string; kelas: string; paket_id: string; ruang_id: string }
+  input: BulkClassPlacementInput
 ): Promise<{ insertedCount: number; alreadyPlacedCount: number }> {
   const preview = await previewBulkClassPlacement(accessToken, input);
   if (preview.eligibleToAddCount === 0) {
@@ -3722,6 +3839,7 @@ export async function commitBulkClassPlacement(
     ruang_id: input.ruang_id,
     status: 'AKTIF',
     pilihan_status: 'AKTIF',
+    ...(input.period_id === undefined ? {} : { period_id: input.period_id }),
   }));
 
   await mutateInsforgeRecords('exam_participants', 'POST', accessToken, rowsToInsert);
@@ -3815,6 +3933,7 @@ export async function moveStudentStablePlacement(
     targetRuangId: string;
     onlyFutureSessions?: boolean;
     allowOvercapacity?: boolean;
+    periodId?: string;
   }
 ): Promise<{
   moved_students: number;
@@ -3828,6 +3947,7 @@ export async function moveStudentStablePlacement(
     p_target_ruang_id: input.targetRuangId,
     p_only_future_sessions: input.onlyFutureSessions ?? true,
     p_allow_overcapacity: input.allowOvercapacity ?? false,
+    ...(input.periodId === undefined ? {} : { p_period_id: input.periodId }),
   });
 }
 
@@ -3944,6 +4064,7 @@ export async function listAdminPackages(
     mapel?: string;
     status?: 'ALL' | 'AKTIF' | 'DRAFT' | 'NONAKTIF';
     teacherMode?: boolean;
+    periodId?: string;
   } = {}
 ): Promise<AdminQuestionPackageRecord[]> {
   const filters = [
@@ -3951,6 +4072,7 @@ export async function listAdminPackages(
     'archived_at=is.null',
     'order=paket_id.asc',
   ];
+  if (params.periodId !== undefined) filters.push(`period_id=eq.${encodeURIComponent(params.periodId)}`);
   if (params.status && params.status !== 'ALL') {
     filters.push(`status=eq.${encodeURIComponent(params.status)}`);
   }
@@ -3964,7 +4086,7 @@ export async function listAdminPackages(
   }
 
   const [currentPeriod, packagesRaw] = await Promise.all([
-    fetchCurrentExamPeriod(accessToken),
+    params.periodId === undefined ? fetchCurrentExamPeriod(accessToken) : Promise.resolve(null),
     fetchAllInsforgeRecords<{
       id: string;
       paket_id: string;
@@ -3986,7 +4108,9 @@ export async function listAdminPackages(
   ]);
 
   const activePeriodId = currentPeriod?.period_id ?? null;
-  const packages = filterRowsByCurrentPeriod(packagesRaw, activePeriodId, 'ACTIVE_ONLY');
+  const packages = params.periodId === undefined
+    ? filterRowsByCurrentPeriod(packagesRaw, activePeriodId, 'ACTIVE_ONLY')
+    : packagesRaw.filter((row) => row.period_id === params.periodId);
 
   const activeQ = new Map<string, number>();
   const totalQ = new Map<string, number>();
@@ -4158,6 +4282,7 @@ export async function saveAdminPackageMetadata(
     semester?: 'GANJIL' | 'GENAP' | 'LAINNYA' | null;
     exam_type?: string | null;
     package_variant?: string | null;
+    period_id?: string;
   },
   options: { teacherMode?: boolean; ownerStaffId?: string } = {}
 ): Promise<void> {
@@ -4247,6 +4372,7 @@ export async function saveAdminPackageMetadata(
         mode_default: input.mode_default,
         show_score_after_submit: input.show_score_after_submit,
         status: input.status,
+        ...(input.period_id !== undefined ? { period_id: input.period_id } : {}),
         ...optionalMetaPayload,
         ...(options.ownerStaffId ? { owner_staff_id: options.ownerStaffId } : {}),
       },
@@ -4255,7 +4381,8 @@ export async function saveAdminPackageMetadata(
   }
 
   await mutateInsforgeRecords(
-    `question_packages?paket_id=eq.${encodeURIComponent(paketId)}`,
+    `question_packages?paket_id=eq.${encodeURIComponent(paketId)}` +
+      (input.period_id === undefined ? '' : `&period_id=eq.${encodeURIComponent(input.period_id)}`),
     'PATCH',
     accessToken,
     {

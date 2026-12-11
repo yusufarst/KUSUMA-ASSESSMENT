@@ -57,61 +57,26 @@ import {
   type ParticipantAuditTrailPayload,
 } from '@/lib/adminOperationsApi';
 import { comparePhysicalRoomsNumerically } from '@/lib/canonicalSort';
+import { resolveMonitoringVisualStatus } from '@/lib/monitoringStatusModel';
 import { selectDefaultOfficialSession } from '@/lib/officialSessionSelection';
+import {
+  clearAllScopedUiStates,
+  readScopedUiState,
+  writeScopedUiState,
+} from '@/lib/scrollPreservation';
+import { InsforgeApiError } from '@/lib/insforge';
+import { useOptionalAuth } from '@/features/auth/AuthContext';
 import { cn } from '@/lib/utils';
 import { formatViolationPolicyDisplay } from '@/lib/violationPolicy';
-import type { ProctorParticipantStatus } from '@/types/domain';
 
 interface AdminLiveMonitoringPanelProps {
   accessToken: string;
+  periodId?: string;
 }
 
 type AdminSupervisionFilter = 'ALL' | 'HELP' | 'IN_PROGRESS' | 'NOT_STARTED' | 'DONE';
 
-function renderParticipantBadge(status: ProctorParticipantStatus) {
-  switch (status) {
-    case 'BLOCKED_VIOLATION':
-      return (
-        <Badge variant="danger" dot>
-          Terblokir Pelanggaran
-        </Badge>
-      );
-    case 'GRACE_25S':
-      return (
-        <Badge variant="warning" dot>
-          Peringatan 25 Detik
-        </Badge>
-      );
-    case 'NEED_REENTRY_CODE':
-      return (
-        <Badge variant="warning" dot>
-          Perlu Kode Masuk Lagi
-        </Badge>
-      );
-    case 'IN_PROGRESS':
-      return (
-        <Badge variant="info" dot>
-          Sedang Ujian
-        </Badge>
-      );
-    case 'SUBMITTED':
-      return (
-        <Badge variant="success" dot>
-          Selesai
-        </Badge>
-      );
-    case 'STOPPED':
-      return (
-        <Badge variant="danger" dot>
-          Dihentikan
-        </Badge>
-      );
-    default:
-      return <Badge variant="neutral">Belum Mulai</Badge>;
-  }
-}
-
-export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> = ({ accessToken }) => {
+export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> = ({ accessToken, periodId }) => {
   const [sessions, setSessions] = useState<CrossRoomSessionMeta[]>([]);
   const [rooms, setRooms] = useState<CrossRoomMeta[]>([]);
   const [rows, setRows] = useState<LiveAdminMonitoringParticipantRow[]>([]);
@@ -127,7 +92,7 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
   const [fetchedAtWib, setFetchedAtWib] = useState<string>('');
 
   const [filters, updateFilters, resetSessionFilters] = useSessionFilterState(
-    'admin-live-monitoring',
+    periodId ? `admin-live-monitoring-${periodId}` : 'admin-live-monitoring',
     {
       sesiFilter: 'ALL',
       physicalRoomFilter: 'ALL',
@@ -166,6 +131,30 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
 
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [clientDataStale, setClientDataStale] = useState<boolean>(false);
+  const [serverNowMs, setServerNowMs] = useState<number>(() => Date.now());
+  const [pageIndex, setPageIndex] = useState<number>(0);
+  const PAGE_SIZE = 50;
+  const [totalMatching, setTotalMatching] = useState<number>(0);
+  const [fromUnifiedRpc, setFromUnifiedRpc] = useState<boolean>(false);
+  const [debouncedSearch, setDebouncedSearch] = useState<string>(searchText);
+  const auth = useOptionalAuth();
+  const scopedCtx = useMemo(
+    () => ({
+      userId: auth?.session?.userId ?? null,
+      role: auth?.session?.role ?? 'ADMIN',
+      routeKey: 'admin-live-monitoring',
+      sessionId: sesiFilter,
+      roomId: ruangFilter,
+    }),
+    [auth?.session?.role, auth?.session?.userId, ruangFilter, sesiFilter]
+  );
+  const [seatCols, setSeatCols] = useState<number>(() => readScopedUiState(scopedCtx)?.seatCols ?? 6);
+  const [animationsEnabled, setAnimationsEnabled] = useState<boolean>(
+    () => readScopedUiState(scopedCtx)?.animationsEnabled ?? true
+  );
+  const hasRestoredScrollRef = useRef<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<{ title: string; hint: string } | null>(null);
@@ -213,19 +202,45 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
   const resetCompletedCheckId = useId();
   const resetReasonId = useId();
 
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setDebouncedSearch(searchText);
+      setPageIndex(0);
+    }, 180);
+    return () => window.clearTimeout(id);
+  }, [searchText]);
+
+  useEffect(() => {
+    setPageIndex(0);
+  }, [sesiFilter, physicalRoomFilter, ruangFilter, statusFilter]);
+
   const loadData = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
+      if (!silent) {
+        if (rows.length === 0) setLoading(true);
+        setIsRefreshing(true);
+      }
       try {
         const res = await fetchAdminCrossRoomMonitoring(accessToken, {
+          periodId,
           sesiId: sesiFilter,
+          physicalRoomId: physicalRoomFilter,
           ruangId: ruangFilter,
+          statusFilter,
+          search: debouncedSearch,
+          limit: PAGE_SIZE,
+          offset: pageIndex * PAGE_SIZE,
         });
         setSessions(res.sessions);
         setRooms(res.rooms);
         setRows(res.participants);
         setSummary(res.summary);
         setFetchedAtWib(res.fetchedAtWib);
+        setTotalMatching(res.totalMatching);
+        setFromUnifiedRpc(res.fromUnifiedRpc);
+        if (typeof res.serverNowMs === 'number') setServerNowMs(res.serverNowMs);
+        setClientDataStale(false);
+        setFeedbackError(null);
         if (
           sesiFilter !== 'ALL' &&
           res.sessions.length > 0 &&
@@ -240,13 +255,47 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
           }
         }
       } catch (err) {
+        if (err instanceof InsforgeApiError && (err.status === 401 || err.status === 403 || err.isAuthExpired)) {
+          clearAllScopedUiStates();
+          setRows([]);
+        } else {
+          setClientDataStale(true);
+        }
         setFeedbackError(extractAdminErrorInfo(err));
       } finally {
-        if (!silent) setLoading(false);
+        setLoading(false);
+        setIsRefreshing(false);
       }
     },
-    [accessToken, sesiFilter, ruangFilter, setSesiFilter]
+    [accessToken, debouncedSearch, pageIndex, periodId, physicalRoomFilter, rows.length, ruangFilter, sesiFilter, setSesiFilter, statusFilter]
   );
+
+  // Scoped scroll restoration on initial reload when actor + scope still match
+  useEffect(() => {
+    if (hasRestoredScrollRef.current || loading || rows.length === 0) return;
+    hasRestoredScrollRef.current = true;
+    const saved = readScopedUiState(scopedCtx);
+    if (saved && typeof saved.scrollY === 'number' && saved.scrollY > 0) {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: saved.scrollY, behavior: 'auto' });
+      });
+    }
+  }, [loading, rows.length, scopedCtx]);
+
+  useEffect(() => {
+    let t: number | null = null;
+    const onScroll = () => {
+      if (t !== null) window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        writeScopedUiState(scopedCtx, { scrollY: window.scrollY });
+      }, 250);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      if (t !== null) window.clearTimeout(t);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [scopedCtx]);
 
   useEffect(() => {
     void loadData(false);
@@ -293,6 +342,10 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
   }, [rooms]);
 
   const filteredRows = useMemo(() => {
+    if (fromUnifiedRpc) {
+      // Server RPC already filtered & paginated authoritatively
+      return rows;
+    }
     const q = searchText.trim().toLowerCase();
     return rows.filter((row) => {
       if (physicalRoomFilter !== 'ALL' && row.physical_room_id !== physicalRoomFilter) return false;
@@ -317,36 +370,53 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
         (row.nama_ruang_fisik ?? '').toLowerCase().includes(q)
       );
     });
-  }, [physicalRoomFilter, rows, searchText, statusFilter]);
+  }, [fromUnifiedRpc, physicalRoomFilter, rows, searchText, statusFilter]);
+
+  const effectiveTotalMatching = fromUnifiedRpc ? totalMatching : filteredRows.length;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotalMatching / PAGE_SIZE));
+  const visibleRows = useMemo(() => {
+    if (fromUnifiedRpc) return filteredRows;
+    const start = pageIndex * PAGE_SIZE;
+    return filteredRows.slice(start, start + PAGE_SIZE);
+  }, [filteredRows, fromUnifiedRpc, pageIndex]);
 
   const actionableFilteredRows = useMemo(
-    () => filteredRows.filter((r) => Boolean(r.attempt_id)),
-    [filteredRows]
+    () => visibleRows.filter((r) => Boolean(r.attempt_id)),
+    [visibleRows]
   );
 
   const selectedRows = useMemo(
-    () => rows.filter((r) => selectedKeys.has(r.rowKey) && Boolean(r.attempt_id)),
-    [rows, selectedKeys]
+    () => visibleRows.filter((r) => selectedKeys.has(r.rowKey) && Boolean(r.attempt_id)),
+    [visibleRows, selectedKeys]
   );
 
   const seatCells = useMemo<SeatCell[]>(() => {
-    const toneForStatus = (status: ProctorParticipantStatus): SeatCell['tone'] => {
-      if (status === 'BLOCKED_VIOLATION' || status === 'NEED_REENTRY_CODE') return 'warning';
-      if (status === 'STOPPED') return 'danger';
-      if (status === 'IN_PROGRESS') return 'brand';
-      if (status === 'SUBMITTED') return 'success';
-      if (status === 'GRACE_25S') return 'info';
-      return 'neutral';
-    };
-    return filteredRows.map((r) => ({
-      key: r.rowKey,
-      nama: r.nama,
-      kelas: r.kelas,
-      groupLabel: `${r.nama_ruang_fisik || r.nama_ruang} (${r.ruang_id})`,
-      statusLabel: `${r.status}${r.violation_count > 0 ? ` · ${r.violation_count}/4` : ''}`,
-      tone: toneForStatus(r.status),
-    }));
-  }, [filteredRows]);
+    return visibleRows.map((r, idx) => {
+      const resolved = resolveMonitoringVisualStatus({
+        status: r.status,
+        attemptStatus: r.attempt_raw_status,
+        isBlocked: r.is_blocked,
+        isStopped: r.is_stopped,
+        pendingReason: r.pending_reason,
+        pendingGraceUntil: r.pending_grace_until,
+        violationCount: r.violation_count,
+        lastHeartbeatAt: r.last_heartbeat_at,
+        serverNowMs,
+        clientDataStale,
+      });
+      return {
+        key: r.rowKey,
+        seatNumber: pageIndex * PAGE_SIZE + idx + 1,
+        nama: r.nama,
+        kelas: r.kelas,
+        groupLabel: `${r.nama_ruang_fisik || r.nama_ruang} (${r.ruang_id})`,
+        statusLabel: resolved.shortLabel,
+        tone: resolved.tone,
+        resolved,
+        violationCount: r.violation_count,
+      };
+    });
+  }, [clientDataStale, pageIndex, serverNowMs, visibleRows]);
 
   const completionPct =
     summary.total > 0
@@ -755,7 +825,7 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
               />
               <span>Auto-segarkan 15d</span>
             </label>
-            <LiveRefreshButton loading={loading} onClick={() => void loadData(false)} />
+            <LiveRefreshButton loading={isRefreshing} onClick={() => void loadData(false)} />
           </div>
         </div>
 
@@ -870,7 +940,7 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" variant="outline" onClick={selectAllActionable}>
               <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Pilih Aktif ({actionableFilteredRows.length})</span>
+              <span>Pilih Halaman Ini ({actionableFilteredRows.length})</span>
             </Button>
             <Button type="button" size="sm" variant="outline" onClick={clearSelection} disabled={selectedKeys.size === 0}>
               <Square className="h-3.5 w-3.5" aria-hidden="true" />
@@ -879,8 +949,10 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-[var(--fg-muted)]">
-              Terpilih: <strong className="tabular-nums text-[var(--fg-primary)]">{selectedRows.length}</strong>
+            <span className="text-xs text-[var(--fg-muted)]" data-testid="admin-selection-scope-indicator">
+              Terpilih (halaman ini): <strong className="tabular-nums text-[var(--fg-primary)]">{selectedRows.length}</strong>
+              {' · '}
+              Cocok total: <strong className="tabular-nums text-[var(--fg-primary)]">{effectiveTotalMatching}</strong>
             </span>
             <Button
               type="button"
@@ -927,7 +999,7 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
           </div>
         </div>
 
-        {filteredRows.length === 0 && !loading ? (
+        {visibleRows.length === 0 && !loading ? (
           <div className="p-5">
             <GuidedEmptyState
               title="Belum ada peserta ujian sesuai filter"
@@ -935,14 +1007,27 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
               actionLabel="Tampilkan Semua Peserta"
               onAction={() => {
                 resetSessionFilters();
+                setPageIndex(0);
               }}
             />
           </div>
         ) : viewMode === 'grid' ? (
           <SeatingLayoutGrid
             seats={seatCells}
+            cols={seatCols}
+            onColsChange={(nextCols) => {
+              setSeatCols(nextCols);
+              writeScopedUiState(scopedCtx, { seatCols: nextCols });
+            }}
+            animationsEnabled={animationsEnabled}
+            onAnimationsChange={(nextAnim) => {
+              setAnimationsEnabled(nextAnim);
+              writeScopedUiState(scopedCtx, { animationsEnabled: nextAnim });
+            }}
+            clientDataStale={clientDataStale}
+            lastUpdatedLabel={fetchedAtWib || null}
             onSelect={(rowKey) => {
-              const found = filteredRows.find((r) => r.rowKey === rowKey);
+              const found = visibleRows.find((r) => r.rowKey === rowKey);
               if (!found) return;
               if (found.attempt_id) {
                 setRecoveryTarget(found);
@@ -971,9 +1056,21 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
                 </tr>
               </thead>
               <tbody>
-                {filteredRows.map((row, rowIdx) => {
+                {visibleRows.map((row, rowIdx) => {
                   const hasAttempt = Boolean(row.attempt_id);
                   const checked = selectedKeys.has(row.rowKey);
+                  const resolved = resolveMonitoringVisualStatus({
+                    status: row.status,
+                    attemptStatus: row.attempt_raw_status,
+                    isBlocked: row.is_blocked,
+                    isStopped: row.is_stopped,
+                    pendingReason: row.pending_reason,
+                    pendingGraceUntil: row.pending_grace_until,
+                    violationCount: row.violation_count,
+                    lastHeartbeatAt: row.last_heartbeat_at,
+                    serverNowMs,
+                    clientDataStale,
+                  });
                   return (
                     <tr key={row.rowKey}>
                       <td data-label="Pilih" className="text-center">
@@ -986,7 +1083,7 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
                         />
                       </td>
                       <td data-label="No." className="text-center font-mono tabular-nums text-[var(--fg-muted)]">
-                        {rowIdx + 1}
+                        {pageIndex * PAGE_SIZE + rowIdx + 1}
                       </td>
                       <th scope="row">
                         <div className="space-y-0.5">
@@ -1007,7 +1104,7 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
                       </td>
                       <td data-label="Status & Pelanggaran">
                         <div className="space-y-1">
-                          {renderParticipantBadge(row.status)}
+                          <Badge variant={resolved.tone}>{resolved.label}</Badge>
                           <p className="text-[11px] tabular-nums-strict text-[var(--fg-secondary)]">
                             Pelanggaran:{' '}
                             <strong>{formatViolationPolicyDisplay(row.violation_count).thresholdBadge}</strong>{' '}
@@ -1104,6 +1201,40 @@ export const AdminLiveMonitoringPanel: React.FC<AdminLiveMonitoringPanelProps> =
                 })}
               </tbody>
             </table>
+            {totalPages > 1 && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--fg-secondary)]"
+                data-testid="admin-monitoring-pagination"
+              >
+                <span>
+                  Menampilkan {pageIndex * PAGE_SIZE + 1}–{Math.min((pageIndex + 1) * PAGE_SIZE, effectiveTotalMatching)} dari{' '}
+                  <strong className="tabular-nums text-[var(--fg-primary)]">{effectiveTotalMatching}</strong> peserta cocok
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={pageIndex <= 0}
+                    onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                  >
+                    Sebelumnya
+                  </Button>
+                  <span className="tabular-nums font-medium text-[var(--fg-primary)]">
+                    Halaman {pageIndex + 1} / {totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={pageIndex + 1 >= totalPages}
+                    onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
+                  >
+                    Berikutnya
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Card>

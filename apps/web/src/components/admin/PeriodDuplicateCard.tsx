@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/card';
 import { Input, Label, Select } from '@/components/ui/input';
 import { runWithStaffConfirmation } from '@/lib/acx/acxClient';
 import { extractAdminErrorInfo } from '@/lib/adminApi';
-import { fetchCurrentExamPeriod } from '@/lib/periodScope';
+import { fetchCurrentExamPeriod, type ActiveExamPeriodMeta } from '@/lib/periodScope';
 import { createExamPeriodDuplicateRpc, previewExamPeriodDuplicateRpc, type PeriodDuplicateResult } from '@/lib/sl6/periodApi';
 
 /**
@@ -13,7 +13,7 @@ import { createExamPeriodDuplicateRpc, previewExamPeriodDuplicateRpc, type Perio
  * period configuration and DRAFT sessions with fresh entrance tokens. Participants, proctor assignments, attempts,
  * answers, results, packages and incidents are never copied, and the new period is never made current.
  */
-export function PeriodDuplicateCard({ accessToken }: { accessToken: string }) {
+export function PeriodDuplicateCard({ accessToken, source }: { accessToken: string; source?: ActiveExamPeriodMeta }) {
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState('');
   const [newId, setNewId] = useState('');
@@ -22,6 +22,7 @@ export function PeriodDuplicateCard({ accessToken }: { accessToken: string }) {
   const [semester, setSemester] = useState<'GANJIL' | 'GENAP' | 'LAINNYA'>('GENAP');
   const [examType, setExamType] = useState('');
   const [offset, setOffset] = useState('0');
+  const [copySessions, setCopySessions] = useState(true);
   const [preview, setPreview] = useState<PeriodDuplicateResult | null>(null);
   const [done, setDone] = useState<PeriodDuplicateResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,7 @@ export function PeriodDuplicateCard({ accessToken }: { accessToken: string }) {
 
   useEffect(() => {
     let alive = true;
-    void fetchCurrentExamPeriod(accessToken).then((p) => {
+    void (source ? Promise.resolve(source) : fetchCurrentExamPeriod(accessToken)).then((p) => {
       if (!alive || !p) return;
       setSourceId(p.period_id);
       setSourceName(p.nama_periode ?? p.period_id);
@@ -39,7 +40,7 @@ export function PeriodDuplicateCard({ accessToken }: { accessToken: string }) {
     return () => {
       alive = false;
     };
-  }, [accessToken]);
+  }, [accessToken, source]);
 
   const args = () => ({
     sourcePeriodId: sourceId ?? '',
@@ -49,6 +50,7 @@ export function PeriodDuplicateCard({ accessToken }: { accessToken: string }) {
     semester,
     examType: examType.trim(),
     dayOffset: Number.parseInt(offset, 10) || 0,
+    copySessions,
   });
   const valid = Boolean(sourceId) && /^[A-Za-z0-9_-]{3,40}$/.test(newId.trim()) && nama.trim() && year.trim() && examType.trim();
 
@@ -133,10 +135,14 @@ export function PeriodDuplicateCard({ accessToken }: { accessToken: string }) {
           <Input id="sl6-period-offset" type="number" inputMode="numeric" value={offset} onChange={(e) => { setOffset(e.target.value); setPreview(null); }} />
         </div>
       </div>
+      <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={copySessions} onChange={(event) => { setCopySessions(event.target.checked); setPreview(null); }} />
+        Salin jadwal sebagai sesi draf
+      </label>
       {preview ? (
         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-xs" role="status">
           <p className="font-semibold text-[var(--fg-primary)]">Pratinjau (belum ada perubahan)</p>
-          <p>Disalin: konfigurasi periode, {preview.will_copy.sessions} sesi (DRAFT, kode masuk baru, tanggal digeser {preview.will_copy.session_day_offset} hari).</p>
+          <p>Konfigurasi periode akan disalin. Jumlah sesi draf yang akan dibuat {preview.will_copy.sessions}.</p>
           <p>
             Tidak disalin: {preview.not_copied.participants} peserta, {preview.not_copied.proctor_assignments} penugasan pengawas,{' '}
             {preview.not_copied.attempts} pengerjaan, {preview.not_copied.results} hasil, {preview.not_copied.question_packages} paket soal.

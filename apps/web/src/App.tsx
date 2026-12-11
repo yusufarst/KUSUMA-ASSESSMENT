@@ -12,16 +12,17 @@ import { AccessDeniedPage } from '@/pages/AccessDeniedPage';
 import { ForcePasswordChangePage } from '@/pages/ForcePasswordChangePage';
 import { LoginPage } from '@/pages/LoginPage';
 
-import { PreExamReadinessPage } from '@/pages/student/PreExamReadinessPage';
-import { RepresentativeExamPage } from '@/pages/student/RepresentativeExamPage';
-import { StudentDashboardPage } from '@/pages/student/StudentDashboardPage';
 import type { UserRole } from '@/types/domain';
 
-// SL6 performance: staff workspaces are route-level chunks so the student login/exam path downloads only what it
-// needs (the exam pages stay in the entry chunk for instant, offline-tolerant start).
+// The dashboard loads the exam code too, so subsequent student navigation needs no new route chunk.
+const loadStudentWorkspace = () => import('@/pages/student/studentWorkspace');
+const PreExamReadinessPage = React.lazy(() => loadStudentWorkspace().then((m) => ({ default: m.PreExamReadinessPage })));
+const RepresentativeExamPage = React.lazy(() => loadStudentWorkspace().then((m) => ({ default: m.RepresentativeExamPage })));
+const StudentDashboardPage = React.lazy(() => loadStudentWorkspace().then((m) => ({ default: m.StudentDashboardPage })));
 const AdminMaterialsPage = React.lazy(() => import('@/pages/admin/AdminMaterialsPage').then((m) => ({ default: m.AdminMaterialsPage })));
 const AdminAnnouncementsPanel = React.lazy(() => import('@/components/admin/AdminAnnouncementsPanel').then((m) => ({ default: m.AdminAnnouncementsPanel })));
 const AdminPrepPage = React.lazy(() => import('@/pages/admin/AdminPrepPage').then((m) => ({ default: m.AdminPrepPage })));
+const AdminExamManagementPage = React.lazy(() => import('@/pages/admin/AdminExamManagementPage').then((m) => ({ default: m.AdminExamManagementPage })));
 const AdminResultsSettingsPage = React.lazy(() => import('@/pages/admin/AdminResultsSettingsPage').then((m) => ({ default: m.AdminResultsSettingsPage })));
 const AdminSchoolSettingsPanel = React.lazy(() => import('@/components/admin/AdminSchoolSettingsPanel').then((m) => ({ default: m.AdminSchoolSettingsPanel })));
 const AdminServerHealthPanel = React.lazy(() => import('@/components/admin/AdminServerHealthPanel'));
@@ -29,6 +30,7 @@ const AdminSupervisionPage = React.lazy(() => import('@/pages/admin/AdminSupervi
 const AdminUsersAccessPage = React.lazy(() => import('@/pages/admin/AdminUsersAccessPage').then((m) => ({ default: m.AdminUsersAccessPage })));
 const ProctorDashboardPage = React.lazy(() => import('@/pages/proctor/ProctorDashboardPage').then((m) => ({ default: m.ProctorDashboardPage })));
 const TeacherWorkspacePage = React.lazy(() => import('@/pages/teacher/TeacherWorkspacePage').then((m) => ({ default: m.TeacherWorkspacePage })));
+const TeacherExamsPage = React.lazy(() => import('@/pages/teacher/TeacherExamsPage').then((m) => ({ default: m.TeacherExamsPage })));
 
 class RouteContentBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -261,6 +263,7 @@ export const AppRoutes: React.FC = () => (
         </RoleRoute>
       }
     />
+    <Route path="/guru/ujian" element={<RoleRoute allowedRoles={['GURU']}><TeacherExamsPage /></RoleRoute>} />
     <Route
       path="/guru/paket-soal"
       element={
@@ -288,6 +291,9 @@ export const AppRoutes: React.FC = () => (
 
     {/* Canonical Admin single-purpose routes */}
     <Route path="/admin" element={<Navigate to="/admin/beranda" replace />} />
+    <Route path="/admin/ujian" element={<RoleRoute allowedRoles={['ADMIN']}><AdminExamManagementPage /></RoleRoute>} />
+    <Route path="/admin/ujian/buat" element={<RoleRoute allowedRoles={['ADMIN']}><AdminExamManagementPage view="create" /></RoleRoute>} />
+    <Route path="/admin/ujian/:periodId" element={<RoleRoute allowedRoles={['ADMIN']}><AdminExamManagementPage view="detail" /></RoleRoute>} />
     <Route
       path="/admin/beranda"
       element={

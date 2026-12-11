@@ -79,6 +79,10 @@ describe('MAS V4 — Unified Teacher/Proctor Roles, Users Hub & Clean Readiness'
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes('rpc_teacher_exam_workspace')) return mockJsonResponse({
+        rows: [{ period_id: 'UJI-A', nama_periode: 'Ujian Sintetis Guru', academic_year: '2026/2027', semester: 'GANJIL', status: 'DRAFT', package_count: 1 }],
+        has_more: false,
+      });
       if (url.includes('rpc_get_my_auth_context')) {
         return mockJsonResponse({
           user_id: guruSession.userId,
@@ -116,6 +120,8 @@ describe('MAS V4 — Unified Teacher/Proctor Roles, Users Hub & Clean Readiness'
       expect(screen.getByRole('heading', { name: /Bank Soal Guru/i })).toBeInTheDocument();
     });
     expect(screen.getByText(/Mapel: MATEMATIKA/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Ujian Saya' }));
+    expect(await screen.findByRole('link', { name: 'Ujian Sintetis Guru' })).toHaveAttribute('href', '/guru/ujian?ujian=UJI-A');
 
     // Switch role from header button without creating another account
     const switchBtn = screen.getByRole('button', { name: /Mode Pengawas/i });
@@ -194,6 +200,39 @@ describe('MAS V4 — Unified Teacher/Proctor Roles, Users Hub & Clean Readiness'
     await waitFor(() => {
       expect(screen.getByText(/Direktori Guru & Staf/i)).toBeInTheDocument();
     });
+  });
+
+  it('lists a scoped exam with its own readiness request and keeps the draft separate from the current period', async () => {
+    seedSession({ userId: 'uid-admin-1', role: 'ADMIN', linkedEntityId: 'ADM-1', displayName: 'Admin Uji' });
+    const calls: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
+      if (url.includes('/records/exam_periods?') && url.includes('period_id=eq.DRAF-UJI')) return mockJsonResponse([{
+        period_id: 'DRAF-UJI', nama_periode: 'Ujian Semester 2 Uji', academic_year: '2026/2027', semester: 'GENAP',
+        exam_type: 'SAS', start_date: '2027-05-01', end_date: '2027-05-08', is_current: false, status: 'DRAFT', updated_at: '2026-12-11T00:00:00Z',
+      }], '0-0/1');
+      if (url.includes('rpc_admin_exam_readiness')) return mockJsonResponse({ available: false });
+      return mockJsonResponse([]);
+    }));
+    renderApp('/admin/ujian/DRAF-UJI');
+    expect(await screen.findByRole('heading', { name: 'Ujian Semester 2 Uji' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lanjutkan Draf' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Periksa Kesiapan' }));
+    expect(await screen.findByText('Kesiapan belum terverifikasi')).toBeInTheDocument();
+    expect(calls.find((call) => call.url.includes('rpc_admin_exam_readiness'))?.body).toEqual({ p_period_id: 'DRAF-UJI' });
+    expect(calls.find((call) => call.url.includes('rpc_admin_exam_publication_issues'))?.body).toEqual({ p_period_id: 'DRAF-UJI' });
+    expect(screen.getByRole('button', { name: 'Jadikan Ujian Berjalan' })).toBeDisabled();
+    expect(calls.some((call) => call.url.includes('rpc_admin_update_exam_period'))).toBe(false);
+    expect(screen.getByRole('link', { name: 'Jadwal ujian ini' })).toHaveAttribute('href', '/admin/sesi?ujian=DRAF-UJI');
+    expect(screen.getByRole('link', { name: 'Ekspor hasil ujian ini' })).toHaveAttribute('href', '/admin/ekspor?ujian=DRAF-UJI');
+    fireEvent.click(screen.getByRole('button', { name: 'Buka Persiapan Ujian' }));
+    expect(await screen.findByRole('heading', { name: 'Penempatan Peserta' })).toBeInTheDocument();
+    for (const table of ['exam_sessions', 'question_packages', 'rooms', 'expected_exam_requirements']) {
+      const reads = calls.filter((call) => call.url.includes(`/records/${table}?`));
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads.every((call) => new URL(call.url).searchParams.get('period_id') === 'eq.DRAF-UJI')).toBe(true);
+    }
   });
 
   it('accurately displays clean empty-exam readiness percentages and missing configuration warnings', async () => {
@@ -392,6 +431,11 @@ describe('MAS V4 — Unified Teacher/Proctor Roles, Users Hub & Clean Readiness'
     expect(resultsCall).toContain('archived_at=is.null');
     expect(sessionLookupCall).toBeDefined();
     expect(sessionLookupCall).not.toContain('archived_at=is.null');
+
+    requestedUrls.length = 0;
+    await fetchAdminResultsDashboardData('jwt-admin', { periodId: 'DRAF-UJI' });
+    expect(requestedUrls.length).toBeGreaterThanOrEqual(5);
+    for (const url of requestedUrls) expect(url).toContain('period_id=eq.DRAF-UJI');
   });
 
   it('immediately clears stale cached GURU session on focus when server revokes capabilities', async () => {
