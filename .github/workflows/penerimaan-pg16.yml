@@ -106,10 +106,23 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
       - name: Uji ledger, pemulihan, publikasi, ekspor serta beban SQL dan HTTP skala sekolah
         run: node scripts/ci/uji-sesi-multiperangkat-pg16.mjs --api --release-gate --school-load --school-http
+      - name: Bangun web sintetis dan siapkan Chromium lokal
+        if: ${{ !cancelled() }}
+        working-directory: apps/web
+        env:
+          VITE_INSFORGE_URL: http://127.0.0.1:3111
+        run: |
+          npm run build
+          node node_modules/playwright-core/cli.js install chromium
+      - name: Browser empat peran dan media atomik Linux
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/uji-sesi-multiperangkat-pg16.mjs --api --browser-scenarios
       - name: Regresi web lengkap
+        if: ${{ !cancelled() }}
         working-directory: apps/web
         run: npm test
       - name: Regresi server lengkap dengan klaster historis terisolasi
+        if: ${{ !cancelled() }}
         working-directory: apps/server
         shell: bash
         run: |

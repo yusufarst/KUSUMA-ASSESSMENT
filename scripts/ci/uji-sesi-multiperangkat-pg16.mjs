@@ -795,6 +795,11 @@ async function verifySchoolHttp(bootstrap, admin) {
       LEFT JOIN public.exam_answers ans ON ans.attempt_id=a.id LEFT JOIN public.exam_results r ON r.attempt_id=a.id
       WHERE a.sesi_id=$1`, [scope]);
     assert.deepEqual(integrity, { attempts: students, submitted: students, answers: students, results: students });
+    const closedFixture = await bootstrap.query("UPDATE public.exam_sessions SET status='SELESAI' WHERE sesi_id=$1 AND status='AKTIF'", [scope]);
+    assert.equal(closedFixture.rowCount, 1);
+    const continuity = await first(bootstrap, "SELECT public.exam_maintenance_read_activity(NULL, interval '2 minutes') AS state");
+    assert.equal(continuity.state.continuity_state, 'INACTIVE');
+    status('HTTP_LOAD_FIXTURE_CLOSED_BEFORE_RELEASE_PUBLICATION');
     console.log('PG16_NATIVE|HTTP_PROFILE|PASS|' + JSON.stringify({ school, sample, students, rooms, concurrency, activeMs,
       durationMs: Math.round(performance.now() - startedAt), peakConnections, peakWaiting, cache: Object.fromEntries(cache), integrity }));
   } finally {
@@ -813,6 +818,19 @@ async function verifyNativeHttp(bootstrap, fixture, admin) {
   const [{ validateEnv }, { buildApp }, { signAccessToken }] = apiModules;
   const mediaRoot = path.join(runDir, 'media');
   fs.mkdirSync(mediaRoot, { mode: 0o700 });
+  const browserMedia = process.argv.includes('--browser-scenarios');
+  if (browserMedia) {
+    const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=', 'base64');
+    assert.match(fixture.mediaKey, /^packages\/UJI-PAK-A\/UJI-Q-A\/[0-9a-f-]+-sintetis\.png$/);
+    const objectFile = path.join(mediaRoot, 'objects', 'exam-media', ...fixture.mediaKey.split('/'));
+    fs.mkdirSync(path.dirname(objectFile), { recursive: true, mode: 0o700 });
+    assert.equal(fs.realpathSync.native(path.dirname(objectFile)), path.dirname(objectFile));
+    fs.writeFileSync(objectFile, image, { mode: 0o600, flag: 'wx' });
+    await bootstrap.query('UPDATE public.exam_media_assets SET size_bytes=$1,sha256_hex=$2 WHERE object_key=$3',
+      [image.length, digest(image), fixture.mediaKey]);
+    await bootstrap.query("UPDATE public.questions SET pertanyaan_html=$1, media_keys=jsonb_build_array($2::text) WHERE paket_id='UJI-PAK-A' AND id_soal='UJI-Q-A'",
+      [`<p>Soal sintetis</p><img data-mas-media-key="${fixture.mediaKey}" alt="Media soal sintetis" />`, fixture.mediaKey]);
+  }
   const environment = { ...applicationTestEnv({ port, password: runtimePassword, mediaRoot }),
     MAS_DB_NAME: dbName, MAS_DB_POOL_MAX: '2', MAS_JWT_SECRET: randomBytes(32).toString('base64url') };
   const config = validateEnv(environment);
@@ -822,7 +840,7 @@ async function verifyNativeHttp(bootstrap, fixture, admin) {
     if (releaseGate) {
       backend = await launchBackendProcess(environment, simulatedRegression);
     } else {
-      const app = buildApp({ config, logger: false, mediaStore: null, realtime: { notifications: false } });
+      const app = buildApp({ config, logger: false, ...(!browserMedia ? { mediaStore: null } : {}), realtime: { notifications: false } });
       backend = { origin: await app.listen({ host: '127.0.0.1', port: 0 }), stop: () => app.close() };
     }
     return backend.origin;
@@ -842,6 +860,10 @@ async function verifyNativeHttp(bootstrap, fixture, admin) {
       origin = await listen();
       assert.equal((await fetch(origin + '/readyz')).status, 200);
       status('SAME_LEDGER_PROCESS_RECOVERY_BEFORE_ACCEPTING_HTTP_EXAM_WRITES');
+    }
+    if (browserMedia) {
+      await verifyRealBrowserRoles(bootstrap, fixture, origin);
+      return;
     }
     const http = async (bearer, route, payload, additionalHeaders = {}) => {
       const res = await fetch(origin + route, { method: payload === undefined ? 'GET' : 'POST', headers: {
@@ -990,6 +1012,54 @@ async function verifyNativeHttp(bootstrap, fixture, admin) {
     status('FASTIFY_LISTEN_NATIVE_HTTP_AUTH_RBAC_CSRF_TRANSFER_AND_AUDIT');
     if (releaseGate) await verifyPublicationAndExports({ bootstrap, fixture, origin, adminToken, proctorToken, actorToken, rpc, http });
   } finally { await backend?.stop(); }
+}
+
+async function verifyRealBrowserRoles(bootstrap, fixture, origin) {
+  const staffScenarios = true;
+  const targeted = false;
+  const buildDir = localPath('apps/web/dist');
+  const harness = await import('./uji-browser-l54.mjs');
+  const { hashPasswordArgon2id } = await import('../../apps/server/dist/auth/password.js');
+  const credentials = randomBytes(24).toString('base64url');
+  const hashed = await hashPasswordArgon2id(credentials);
+  const teacher = randomUUID();
+  await bootstrap.query("INSERT INTO auth.users(id,email) VALUES ($1,$2)", [teacher, teacher + '@example.invalid']);
+  await bootstrap.query("INSERT INTO public.user_roles(user_id,role,linked_entity_id,active) VALUES ($1,'GURU','UJI-GURU',true)", [teacher]);
+  await bootstrap.query(`INSERT INTO public.proctors(auth_user_id,id_pengawas,nama,username,credential_state,is_teacher,is_proctor,assigned_mapel)
+    VALUES ($1,'UJI-GURU','Guru browser sintetis','uji-guru','ACTIVE',true,false,ARRAY['MTK'])`, [teacher]);
+  await bootstrap.query("UPDATE auth.users SET password_hash=$1,password_algo='argon2id' WHERE id=ANY($2::uuid[])",
+    [hashed, [teacher, fixture.student, fixture.otherStudent, fixture.admin, fixture.proctor]]);
+  let studentExamCode;
+  if (targeted || staffScenarios) {
+    studentExamCode = randomBytes(3).toString('hex').toUpperCase();
+    await bootstrap.query(`INSERT INTO public.exam_sessions(sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,token,status,period_id)
+      SELECT 'UJI-CHROME-A','Sesi Chrome sintetis',t::date,t::time,(t + interval '90 minutes')::time,90,$1,'AKTIF','UJI-PEMILIK-A'
+      FROM (SELECT (clock_timestamp() - interval '1 minute') AT TIME ZONE 'Asia/Jakarta' AS t) s`, [studentExamCode]);
+    await bootstrap.query(`INSERT INTO public.exam_participants(peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,period_id)
+      SELECT 'EP-CHROME-'||id_siswa,'UJI-CHROME-A',id_siswa,'UJI-PAK-A','MTK','UJI-R-A','UJI-PEMILIK-A'
+      FROM public.students WHERE id_siswa IN ('UJI-S1','UJI-S2')`);
+  }
+  if (staffScenarios) {
+    await bootstrap.query(`INSERT INTO public.proctor_session_assignments(id_penugasan,sesi_id,id_pengawas,ruang_id,status,period_id)
+      VALUES ('UJI-CHROME-PROC','UJI-CHROME-A','UJI-PROC','UJI-R-A','AKTIF','UJI-PEMILIK-A');
+      INSERT INTO public.question_packages(paket_id,nama_paket,mapel,mode_default,owner_staff_id,period_id)
+      VALUES ('UJI-PAK-EDIT','Paket Browser Guru','MTK','OFFICIAL','UJI-GURU','UJI-PEMILIK-A');
+      INSERT INTO public.questions(paket_id,id_soal,urutan,jenis_soal,pertanyaan_html,opsi_a,opsi_b,kunci_jawaban,poin,status)
+      VALUES ('UJI-PAK-EDIT','UJI-Q-EDIT',1,'PG','<p>Butir untuk suntingan sintetis</p>','Opsi A','Opsi B','A',10,'AKTIF'),
+        ('UJI-PAK-A','UJI-Q-NAV',2,'PG','<p>Butir navigasi sintetis</p>','Ya','Tidak','A',10,'AKTIF');
+      INSERT INTO public.rooms(ruang_id,nama_ruang,period_id) VALUES ('UJI-CHR-RB','Ruang Chrome B','UJI-PEMILIK-B');
+      INSERT INTO public.exam_sessions(sesi_id,nama_sesi,tanggal,jam_mulai,jam_selesai,durasi_menit,token,status,period_id)
+      VALUES ('UJI-CHR-B','Jadwal Chrome B',CURRENT_DATE,'06:00','06:45',45,'CHROMEBFIXTURE','DRAFT','UJI-PEMILIK-B');
+      INSERT INTO public.exam_participants(peserta_id,sesi_id,id_siswa,paket_id,mapel,ruang_id,period_id)
+      VALUES ('UJI-CHR-EP-B','UJI-CHR-B','UJI-S2','UJI-PAK-B','KIM','UJI-CHR-RB','UJI-PEMILIK-B');`);
+  }
+  const users = targeted ? { SISWA: { desktop: 'uji-s1', mobile: 'uji-s2' } }
+    : { ADMIN: 'UJI-ADM', GURU: 'uji-guru', PENGAWAS: 'uji-proc', SISWA: { desktop: 'uji-s1', mobile: 'uji-s2' } };
+  await harness.measureRealLocalRoles({ backendOrigin: origin, buildDir, outputFile: path.join(runDir, 'chrome-l54.json'),
+    appRoutesFile: path.join(root, 'apps/web/src/App.tsx'), credentials, users, studentExamCode, staffScenarios });
+  const teacherMedia = await first(bootstrap, "SELECT count(*)::int AS n FROM public.exam_media_assets WHERE paket_id='UJI-PAK-EDIT' AND id_soal='UJI-Q-EDIT'");
+  assert.ok(teacherMedia.n > 0, 'Aset guru harus terdaftar sesudah publikasi');
+  status('BROWSER_L54_ROLES_AND_DURABLE_TEACHER_MEDIA');
 }
 
 async function verifyPublicationAndExports({ bootstrap, fixture, origin, adminToken, proctorToken, actorToken, rpc, http }) {
