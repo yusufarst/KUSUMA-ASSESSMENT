@@ -1057,8 +1057,16 @@ async function verifyRealBrowserRoles(bootstrap, fixture, origin) {
     : { ADMIN: 'UJI-ADM', GURU: 'uji-guru', PENGAWAS: 'uji-proc', SISWA: { desktop: 'uji-s1', mobile: 'uji-s2' } };
   await harness.measureRealLocalRoles({ backendOrigin: origin, buildDir, outputFile: path.join(runDir, 'chrome-l54.json'),
     appRoutesFile: path.join(root, 'apps/web/src/App.tsx'), credentials, users, studentExamCode, staffScenarios });
-  const teacherMedia = await first(bootstrap, "SELECT count(*)::int AS n FROM public.exam_media_assets WHERE paket_id='UJI-PAK-EDIT' AND id_soal='UJI-Q-EDIT'");
-  assert.ok(teacherMedia.n > 0, 'Aset guru harus terdaftar sesudah publikasi');
+  const teacherMedia = (await bootstrap.query("SELECT object_key,size_bytes,sha256_hex FROM public.exam_media_assets WHERE paket_id='UJI-PAK-EDIT' AND id_soal='UJI-Q-EDIT'")).rows;
+  assert.ok(teacherMedia.length > 0, 'Aset guru harus terdaftar sesudah publikasi');
+  for (const asset of teacherMedia) {
+    assert.match(asset.object_key, /^packages\/UJI-PAK-EDIT\/UJI-Q-EDIT\/[A-Za-z0-9_.-]+$/);
+    const object = path.join(runDir, 'media', 'objects', 'exam-media', ...asset.object_key.split('/'));
+    assert.equal(fs.realpathSync.native(object), object);
+    const bytes = fs.readFileSync(object);
+    assert.equal(bytes.length, Number(asset.size_bytes));
+    assert.equal(digest(bytes), asset.sha256_hex);
+  }
   status('BROWSER_L54_ROLES_AND_DURABLE_TEACHER_MEDIA');
 }
 

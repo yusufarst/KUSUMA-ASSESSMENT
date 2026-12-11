@@ -188,6 +188,7 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
   let xaccelEnv: ReturnType<typeof validateEnv> | undefined;
   let periodId = '';
   const shared: Record<string, string> = {};
+  let verifyReconciled: ((app: App, adminToken: string) => Promise<void>) | undefined;
 
   const appFor = (variant: 'stream' | 'xaccel' = 'stream', extra: Partial<Parameters<typeof buildApp>[0]> = {}): App =>
     buildApp({
@@ -240,6 +241,17 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
     }
   }
   const nonce = (k: string) => `nonce-sl5-${k}-fixture-${RUN_HEX.toLowerCase()}-0123456789abcdef`;
+
+  async function writer(app: App, key: 'STU2' | 'STU3', bearer: string, attempt: string) {
+    const device = ['sl5', key.toLowerCase(), RUN_HEX.toLowerCase()].join('-');
+    const continuity = nonce(key.toLowerCase());
+    const claimed = await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_claim_exam_writer_lease',
+      headers: { authorization: 'Bearer ' + bearer }, payload: { p_attempt_id: attempt, p_tab_id: 'sl5-test',
+        p_device_id: device, p_continuity_nonce: continuity, p_expected_reset_count: 0 } });
+    expect(claimed.statusCode).toBe(200);
+    expect(claimed.json().claimed).toBe(true);
+    return { p_expected_reset_count: 0, p_continuity_nonce: continuity, p_writer_lease_epoch: claimed.json().writer_lease_epoch };
+  }
 
   beforeAll(async () => {
     const bootstrapPassword = process.env.MAS_PG_BOOTSTRAP_PASSWORD;
@@ -640,8 +652,8 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       });
 
       // Attempt blocked -> denied on the very next request
-      expect((await app.inject({ method: 'POST', url: '/api/exam/integrity/events', headers: { authorization: `Bearer ${stu1}` }, payload: { attempt_id: att1, event_uuid: crypto.randomUUID(), event_category: 'VIOLATION_SIGNAL', signal_code: 'TAB_SWITCH_DETECTED', client_type: 'WEB_BROWSER', signals: { visibility_hidden_ms: 4200 } } })).statusCode).toBe(200);
-      expect((await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_finalize_violation_grace', headers: { authorization: `Bearer ${stu1}` }, payload: { p_attempt_id: att1, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [] } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: '/api/exam/integrity/events', headers: { authorization: `Bearer ${stu1}` }, payload: { attempt_id: att1, expected_reset_count: 0, event_uuid: crypto.randomUUID(), event_category: 'VIOLATION_SIGNAL', signal_code: 'TAB_SWITCH_DETECTED', client_type: 'WEB_BROWSER', signals: { visibility_hidden_ms: 4200 } } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_finalize_violation_grace', headers: { authorization: `Bearer ${stu1}` }, payload: { p_attempt_id: att1, p_reason: 'TAB_SWITCH_DETECTED', p_final_answers: [], p_expected_reset_count: 0, p_continuity_nonce: nonce('stu1') } })).statusCode).toBe(200);
       expect((await get(app, stu1, keyMtk)).statusCode).toBe(403);
       // Session revoked (logout) -> 401 on the next request
       expect((await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: `Bearer ${stu1}` } })).statusCode).toBe(200);
@@ -652,9 +664,15 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       expect(s2.statusCode).toBe(200);
       const att2 = String((s2.json().attempt as { id?: string } | undefined)?.id ?? s2.json().attempt_id);
       expect((await get(app, stu2, keyMtk)).statusCode).toBe(200);
-      const save = await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_save_answer_batch', headers: { authorization: `Bearer ${stu2}` }, payload: { p_attempt_id: att2, p_answers: [{ id_soal: 'SOAL-1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' }] } });
+      const owner2 = await writer(app, 'STU2', stu2, att2);
+      const save = await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_save_answer_batch', headers: { authorization: 'Bearer ' + stu2 }, payload: { p_attempt_id: att2, ...owner2, p_operation_id: crypto.randomUUID(), p_answers: [{ id_soal: 'SOAL-1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 1, source: 'CLIENT_AUTOSAVE' }] } });
       expect(save.statusCode).toBe(200);
-      expect((await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_submit_exam_attempt', headers: { authorization: `Bearer ${stu2}` }, payload: { p_attempt_id: att2, p_final_answers: [], p_status: 'SELESAI' } })).statusCode).toBe(200);
+      expect(save.json().saved).toBe(true);
+      const submitted = await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_submit_exam_attempt',
+        headers: { authorization: 'Bearer ' + stu2 }, payload: { p_attempt_id: att2, p_final_answers: [], p_status: 'SELESAI',
+          ...owner2, p_operation_id: crypto.randomUUID() } });
+      expect(submitted.statusCode).toBe(200);
+      expect(submitted.json().submitted).toBe(true);
       expect((await get(app, stu2, keyMtk)).statusCode).toBe(403);
       shared.ATT2 = att2;
     } finally {
@@ -728,16 +746,23 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       expect(ambB?.state).toBe('UPLOAD_COMMIT_AMBIGUOUS');
       expect(fs.readFileSync(store!.livePath(ambB!.objectKey))).toEqual(bytesB);
 
-      // Admin reconciliation (ACX): committed one resolved in place, uncommitted one QUARANTINED (bytes preserved)
-      const rec = await app.inject({ method: 'POST', url: '/api/media/reconcile', headers: acxHeaders(adm, `${P}-reconcile-1`), payload: {} });
-      expect(rec.statusCode).toBe(200);
-      expect(rec.json()).toMatchObject({ resolvedCommitted: 1, resolvedNotCommittedQuarantined: 1 });
+      const held = await app.inject({ method: 'POST', url: '/api/media/reconcile',
+        headers: acxHeaders(adm, P + '-reconcile-active'), payload: {} });
+      expect(held.statusCode).toBe(409);
       expect(fs.readFileSync(store!.livePath(rowA.rows[0]!.object_key))).toEqual(bytesA);
-      expect(fs.existsSync(store!.livePath(ambB!.objectKey))).toBe(false);
-      expect(fs.readFileSync(path.join(fs.realpathSync.native(mediaRoot), 'quarantine', ambB!.intentId, path.basename(ambB!.objectKey)))).toEqual(bytesB);
-      expect((await store!.listJournal()).entries).toEqual([]);
-      const getA = await app.inject({ method: 'GET', url: `/functions/exam-media-guard?key=${encodeURIComponent(rowA.rows[0]!.object_key)}`, headers: { authorization: `Bearer ${adm}` } });
-      expect(getA.statusCode).toBe(200);
+      expect(fs.readFileSync(store!.livePath(ambB!.objectKey))).toEqual(bytesB);
+      verifyReconciled = async (postExamApp, adminToken) => {
+        // Admin reconciliation (ACX): committed one resolved in place, uncommitted one QUARANTINED (bytes preserved)
+        const rec = await postExamApp.inject({ method: 'POST', url: '/api/media/reconcile', headers: acxHeaders(adminToken, P + '-reconcile-idle'), payload: {} });
+        expect(rec.statusCode).toBe(200);
+        expect(rec.json()).toMatchObject({ resolvedCommitted: 1, resolvedNotCommittedQuarantined: 1 });
+        expect(fs.readFileSync(store!.livePath(rowA.rows[0]!.object_key))).toEqual(bytesA);
+        expect(fs.existsSync(store!.livePath(ambB!.objectKey))).toBe(false);
+        expect(fs.readFileSync(path.join(fs.realpathSync.native(mediaRoot), 'quarantine', ambB!.intentId, path.basename(ambB!.objectKey)))).toEqual(bytesB);
+        expect((await store!.listJournal()).entries).toEqual([]);
+        const getA = await postExamApp.inject({ method: 'GET', url: `/functions/exam-media-guard?key=${encodeURIComponent(rowA.rows[0]!.object_key)}`, headers: { authorization: 'Bearer ' + adminToken } });
+        expect(getA.statusCode).toBe(200);
+      };
     } finally {
       await app.close();
       await fapp.close();
@@ -756,7 +781,11 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       expect(s3.statusCode).toBe(200);
       const att3 = String((s3.json().attempt as { id?: string } | undefined)?.id ?? s3.json().attempt_id);
       shared.ATT3 = att3;
-      expect((await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_save_answer_batch', headers: { authorization: `Bearer ${stu3}` }, payload: { p_attempt_id: att3, p_answers: [{ id_soal: 'SOAL-1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 3, source: 'CLIENT_AUTOSAVE' }] } })).statusCode).toBe(200);
+      const owner3 = await writer(app, 'STU3', stu3, att3);
+      const saved3 = await app.inject({ method: 'POST', url: '/api/database/rpc/rpc_save_answer_batch', headers: { authorization: 'Bearer ' + stu3 },
+        payload: { p_attempt_id: att3, ...owner3, p_operation_id: crypto.randomUUID(), p_answers: [{ id_soal: 'SOAL-1', answer_json: { type: 'PG', value: 'B' }, legacy_answer: 'B', is_doubt: false, revision: 3, source: 'CLIENT_AUTOSAVE' }] } });
+      expect(saved3.statusCode).toBe(200);
+      expect(saved3.json().saved).toBe(true);
       const before = await migrator!.query<{ deadline: string; status: string }>(`SELECT deadline_at::text AS deadline, status FROM public.exam_attempts WHERE id = $1::uuid;`, [att3]);
       // Every IN_PROGRESS attempt of the package (incl. the violation-blocked STU1 attempt) is a notice target.
       const inProg = (
@@ -1355,18 +1384,20 @@ describe('SL5 PostgreSQL 16 native suite — private media, CF-05, realtime & LC
       expect(ecBlocked.statusCode).toBe(409);
       expect(ecBlocked.json().code).toBe('EXAM_CONTINUITY_BLOCKED');
       expect(fs.readFileSync(store!.livePath(shared.KEY_MTK2!))).toEqual(png('mtk2'));
-      expect((await store!.listJournal()).entries).toEqual([]);
+      expect((await store!.listJournal()).entries).toHaveLength(2);
 
       // Post-exam: close the synthetic sessions/attempts (committed privileged fixture end state, as in SL4-PG-03)
-      const closed = await migrator!.query(`UPDATE public.exam_sessions SET status = 'SELESAI' WHERE sesi_id = $1;`, [SESI]);
-      expect(closed.rowCount).toBe(1);
       await migrator!.query(
         `UPDATE public.exam_attempts SET status = 'STOPPED', submitted_at = now() WHERE status = 'IN_PROGRESS' AND sesi_id = $1 AND id_siswa = ANY($2::text[]);`,
         [SESI, [ID('STU1'), ID('STU2'), ID('STU3')]]
       );
+      const closed = await migrator!.query(`UPDATE public.exam_sessions SET status = 'SELESAI' WHERE sesi_id = $1;`, [SESI]);
+      expect(closed.rowCount).toBe(1);
       const ec = await app.inject({ method: 'GET', url: '/api/exam/continuity/status', headers: { authorization: `Bearer ${adm}` } });
       expect(ec.statusCode).toBe(200);
       expect(ec.json().continuityState).toBe('INACTIVE');
+      expect(verifyReconciled).toBeDefined();
+      await verifyReconciled!(app, adm);
       expect((await del(gMtk, shared.KEY_FIS!, 'del-fis')).json().code).toBe('MEDIA_SUBJECT_FORBIDDEN');
       expect((await del(gMtk, shared.KEY_MTK1!, 'del-mtk1')).json().code).toMatch(/^MEDIA_REFERENCED_BY_(QUESTION|REVISION_HISTORY)$/);
       const okDel = await del(gMtk, shared.KEY_MTK2!, 'del-mtk2');

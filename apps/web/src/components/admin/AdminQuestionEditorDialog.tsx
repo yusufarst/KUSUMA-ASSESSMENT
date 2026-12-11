@@ -277,7 +277,7 @@ export const AdminQuestionEditorDialog: React.FC<AdminQuestionEditorDialogProps>
   // Keep contentEditable synchronized safely when entering visual mode or resetting
   useEffect(() => {
     if (!open || editorTab !== 'visual' || !rteRef.current) return;
-    const clean = sanitizeQuestionHtml(pertanyaanHtml).html;
+    const clean = sanitizeQuestionHtml(pertanyaanHtml, { allowPendingImportMedia: true }).html;
     if (rteRef.current.innerHTML !== clean) {
       rteRef.current.innerHTML = clean || '<p></p>';
     }
@@ -311,9 +311,8 @@ export const AdminQuestionEditorDialog: React.FC<AdminQuestionEditorDialogProps>
   const syncFromCanvas = () => {
     if (!rteRef.current) return;
     const raw = rteRef.current.innerHTML;
-    const res = sanitizeQuestionHtml(raw, {
-      allowPendingImportMedia: pendingMediaAssets.length > 0,
-    });
+    // insertHTML can emit input before React commits the new binary asset. Submission still resolves only registered draft image assets.
+    const res = sanitizeQuestionHtml(raw, { allowPendingImportMedia: true });
     setPertanyaanHtml(res.html);
     if (res.detectedMedia.length > 0) {
       setQuarantinedAlerts(res.detectedMedia);

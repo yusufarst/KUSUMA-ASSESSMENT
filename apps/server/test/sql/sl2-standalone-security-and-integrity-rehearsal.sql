@@ -118,7 +118,7 @@ BEGIN
           AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
           AND (
               pg_get_userbyid(p.proowner) <> 'mas_migrator'
-              OR COALESCE(array_to_string(p.proconfig, ','), '') NOT LIKE '%search_path=pg_catalog, public, pg_temp%'
+              OR NOT (COALESCE(p.proconfig, ARRAY[]::text[]) && ARRAY['search_path=pg_catalog, public, pg_temp','search_path=pg_catalog, public, auth, pg_temp'])
           )
     ) THEN
         RAISE EXCEPTION 'FAIL: SECURITY DEFINER function missing mas_migrator owner or pinned search_path';

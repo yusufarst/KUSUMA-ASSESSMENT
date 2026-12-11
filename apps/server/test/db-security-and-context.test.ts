@@ -194,7 +194,7 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
     if (migratorClient) {
       await migratorClient.query('BEGIN').catch(() => undefined);
       try {
-        await migratorClient.query("UPDATE public.exam_sessions SET status='SELESAI' WHERE sesi_id = $1 AND status='AKTIF'", [SESI_ID]);
+        await migratorClient.query("UPDATE public.exam_sessions SET status='SELESAI' WHERE sesi_id = $1 AND status='AKTIF'", [SES_ID]);
         await migratorClient.query(`DELETE FROM public.exam_participants WHERE sesi_id = $1`, [SES_ID]);
         await migratorClient.query(`DELETE FROM public.exam_sessions WHERE sesi_id = $1`, [SES_ID]);
         await migratorClient.query(`DELETE FROM public.questions WHERE paket_id = $1`, [PKG_ID]);
@@ -340,7 +340,7 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
         count(*) FILTER (WHERE p.prosecdef = TRUE AND pg_get_userbyid(p.proowner) <> 'mas_migrator')::int AS bad_owner_cnt,
         count(*) FILTER (
           WHERE p.prosecdef = TRUE
-            AND COALESCE(array_to_string(p.proconfig, ','), '') NOT LIKE '%search_path=pg_catalog, public, pg_temp%'
+            AND NOT (COALESCE(p.proconfig, ARRAY[]::text[]) && ARRAY['search_path=pg_catalog, public, pg_temp','search_path=pg_catalog, public, auth, pg_temp'])
         )::int AS missing_sp_cnt,
         count(*) FILTER (
           WHERE p.prosecdef = TRUE
@@ -421,7 +421,7 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
         count(*) FILTER (WHERE p.prosecdef = TRUE AND pg_get_userbyid(p.proowner) <> 'mas_migrator')::int AS bad_owner_cnt,
         count(*) FILTER (
           WHERE p.prosecdef = TRUE
-            AND COALESCE(array_to_string(p.proconfig, ','), '') NOT LIKE '%search_path=pg_catalog, public, pg_temp%'
+            AND NOT (COALESCE(p.proconfig, ARRAY[]::text[]) && ARRAY['search_path=pg_catalog, public, pg_temp','search_path=pg_catalog, public, auth, pg_temp'])
         )::int AS missing_sp_cnt,
         count(*) FILTER (WHERE p.proname LIKE 'rpc\\_internal\\_%')::int AS internal_rpc_cnt,
         count(*) FILTER (WHERE (p.pronargs = 0 AND p.proname IN ('jwt', 'role', 'uid')))::int AS legacy_helper_cnt,
@@ -433,7 +433,8 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
         count(*) FILTER (WHERE has_function_privilege('mas_app_runtime', p.oid, 'EXECUTE')
           IS DISTINCT FROM ((p.pronargs = 0 AND p.proname IN ('jwt', 'role', 'uid')) OR p.proname IN (
             'rpc_internal_login_prepare', 'rpc_internal_session_lifecycle',
-            'rpc_internal_refresh_rotate', 'rpc_internal_verify_session_and_credentials'
+            'rpc_internal_refresh_rotate', 'rpc_internal_verify_session_and_credentials',
+            'rpc_internal_batch_validate_sessions', 'rpc_internal_device_binding', 'rpc_internal_list_active_sessions_filtered'
           )))::int AS bad_runtime_cnt
       FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -447,7 +448,7 @@ describe('SL2 Isolated PostgreSQL 16 Roles, Global Default Privileges, RLS & Poo
       maint_exec_cnt: 0,
       bad_owner_cnt: 0,
       missing_sp_cnt: 0,
-      internal_rpc_cnt: 4,
+      internal_rpc_cnt: 9,
       legacy_helper_cnt: 3,
       legacy_bad_cnt: 0,
       bad_runtime_cnt: 0,

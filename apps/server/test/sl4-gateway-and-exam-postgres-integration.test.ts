@@ -2051,6 +2051,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stu2Jwt}` },
         payload: {
           attempt_id: attempt2Id,
+          expected_reset_count: 0,
           event_uuid: crypto.randomUUID(),
           event_category: 'DEVICE_INTEGRITY',
           signal_code: 'DI_CHECK',
@@ -2068,6 +2069,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stu2Jwt}` },
         payload: {
           attempt_id: attempt2Id,
+          expected_reset_count: 0,
           event_uuid: evUuid,
           event_category: 'NON_CHEATING_SIGNAL',
           signal_code: 'NETWORK_OFFLINE',
@@ -2090,6 +2092,7 @@ describe('SL4 PostgreSQL 16.16 Native Staging Gateway & Exam Engine Suite (run-s
         headers: { authorization: `Bearer ${stu2Jwt}` },
         payload: {
           attempt_id: attempt2Id,
+          expected_reset_count: 0,
           event_uuid: evUuid,
           event_category: 'NON_CHEATING_SIGNAL',
           signal_code: 'NETWORK_OFFLINE',

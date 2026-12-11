@@ -853,10 +853,11 @@ export const REST_TABLE_REGISTRY: Readonly<Record<string, TableContractSpec>> = 
       stimulus_group_id: 'text',
       stimulus_order: 'int',
     },
+    // Sequencing metadata is returned by the authorized question RPC, whose projection is independent of REST column grants.
     // kunci_jawaban & pembahasan MUST NEVER appear in any REST SELECT or RETURNING list across ALL roles!
     readColumnsByRole: {
-      ADMIN: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at', 'archived_at', 'archived_previous_status', 'option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'],
-      GURU: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at', 'option_shuffle_mode', 'stimulus_group_id', 'stimulus_order'],
+      ADMIN: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at', 'archived_at', 'archived_previous_status'],
+      GURU: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'pertanyaan_html', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'media_keys', 'poin', 'status', 'created_at', 'updated_at'],
       PENGAWAS: [],
       SISWA: [],
     },
@@ -870,7 +871,7 @@ export const REST_TABLE_REGISTRY: Readonly<Record<string, TableContractSpec>> = 
       PENGAWAS: [],
       SISWA: [],
     },
-    filterableColumns: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'status', 'archived_at', 'option_shuffle_mode', 'stimulus_group_id'],
+    filterableColumns: ['id', 'package_id', 'paket_id', 'id_soal', 'urutan', 'jenis_soal', 'status', 'archived_at'],
     sortableColumns: ['urutan', 'id_soal', 'paket_id', 'created_at', 'id'],
     defaultOrderBy: ['urutan.asc', 'id_soal.asc', 'id.asc'],
     upsertConflictColumns: ['paket_id', 'id_soal'],

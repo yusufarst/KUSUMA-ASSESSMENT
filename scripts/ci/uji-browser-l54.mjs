@@ -315,9 +315,14 @@ export async function measureRealLocalRoles({ backendOrigin, buildDir, outputFil
                 await dialog.getByText('1 Gambar Siap Unggah', { exact: true }).waitFor({ timeout: 4000 });
                 interactions.mediaStaged = true;
                 phase = 'unggah-media-guru';
+                const uploaded = page.waitForResponse((response) => new URL(response.url()).pathname === '/functions/exam-media-guard' &&
+                  response.request().method() === 'POST', { timeout: 9000 });
+                uploaded.catch(() => {});
                 await dialog.getByRole('button', { name: 'Simpan Perubahan' }).click({ timeout: 4500 });
                 if (await confirmation.isVisible().catch(() => false)) await confirmation.click();
                 await dialog.waitFor({ state: 'hidden', timeout: 8000 });
+                const uploadResponse = await uploaded;
+                if (!uploadResponse.ok()) throw new Error('Unggah media ditolak dengan HTTP ' + uploadResponse.status());
                 interactions.teacherMediaSaved = true;
                 phase = 'hasil-guru';
                 const returned = page.waitForResponse((response) => response.url().endsWith('/rpc_teacher_package_results') &&

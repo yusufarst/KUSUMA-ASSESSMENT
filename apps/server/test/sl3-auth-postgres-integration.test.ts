@@ -221,6 +221,12 @@ describe('SL3 PostgreSQL 16.16 Native Staging Integration Suite (mas_v4_sl2_test
         ]
       );
 
+      // A separate recovery Admin allows the revocation checks to exercise the actual last-admin protection.
+      const recoveryAdminId = crypto.randomUUID();
+      await migratorClient.query("INSERT INTO auth.users (id,email,account_env) VALUES ($1,$2,'OFFICIAL')",
+        [recoveryAdminId, recoveryAdminId + '@example.invalid']);
+      await migratorClient.query("INSERT INTO public.user_roles(user_id,role,linked_entity_id,active) VALUES ($1,'ADMIN',$2,true)",
+        [recoveryAdminId, RUN_PREFIX + '-RECOVERY-ADMIN']);
       await migratorClient.query('COMMIT');
     } catch (err) {
       await migratorClient.query('ROLLBACK').catch(() => undefined);
@@ -359,17 +365,21 @@ describe('SL3 PostgreSQL 16.16 Native Staging Integration Suite (mas_v4_sl2_test
     }
   });
 
-  it('F05/F06/F07: proves PG16 SAS race, atomic transfer hold (no bypass), concurrent ticket consumption, transactional idempotency, CF-02/CF-03 & resolver', async () => {
+  it('F05/F06/F07: proves concurrent ordinary sessions, denial of obsolete transfer issuance, transactional idempotency, CF-02/CF-03 & resolver', async () => {
     const app = buildApp({ config: testEnv, pool: runtimePool, logger: false });
     try {
-      // 1. Concurrent login race: SAS on SISWA via uq_auth_sessions_single_active_student; multi-session allowed for staff
+      // Ledger 51 allows ordinary concurrent sessions for students and staff.
       const stuRace = await Promise.all([
         app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-STU1`, password: 'StuSyn2026!', role_hint: 'SISWA', device_id: 'pg-s1-race-1' } }),
         app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-STU1`, password: 'StuSyn2026!', role_hint: 'SISWA', device_id: 'pg-s1-race-2' } }),
       ]);
-      expect(stuRace.map((x) => x.statusCode).sort()).toEqual([200, 409]);
-      const stuRaceWin = stuRace.find((x) => x.statusCode === 200)!.json();
-      await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: `Bearer ${stuRaceWin.accessToken}` } });
+      expect(stuRace.map((x) => x.statusCode)).toEqual([200, 200]);
+      const [firstSession, secondSession] = stuRace.map((reply) => reply.json());
+      expect(firstSession.session.sessionId).not.toBe(secondSession.session.sessionId);
+      const logout = (token: string) => app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: 'Bearer ' + token } });
+      expect((await logout(firstSession.accessToken)).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { authorization: 'Bearer ' + secondSession.accessToken } })).statusCode).toBe(200);
+      expect((await logout(secondSession.accessToken)).statusCode).toBe(200);
 
       const procRace = await Promise.all([
         app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-PROC`, password: 'StaffSyn2026!', role_hint: 'PENGAWAS', device_id: 'pg-proc-1' } }),
@@ -412,8 +422,6 @@ describe('SL3 PostgreSQL 16.16 Native Staging Integration Suite (mas_v4_sl2_test
       });
       expect(s1Chg.statusCode).toBe(200);
       const s1Jwt = s1Chg.json().accessToken as string;
-      const s1RefreshOld = s1Chg.json().refreshToken as string;
-      const s1SessionOld = s1Chg.json().session.sessionId as string;
 
       const entryRes = await app.inject({
         method: 'POST',
@@ -443,121 +451,22 @@ describe('SL3 PostgreSQL 16.16 Native Staging Integration Suite (mas_v4_sl2_test
       expect(scopedUsers).toContain(STU1_UID);
       expect(scopedUsers).not.toContain(STU2_UID);
 
-      // F07: Concurrent duplicate AUTHORIZE_TRANSFER with SAME Idempotency-Key -> serializes inside PG16, ZERO plaintext secret stored!
-      const idemKey = `${RUN_PREFIX}-idem-xfer`;
-      const [trA, trB] = await Promise.all([
-        app.inject({
-          method: 'POST',
-          url: '/api/auth/sessions/transfer',
-          headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': idemKey },
-          payload: { target_user_id: STU1_UID, reason: 'Pindah perangkat fisik sama', confirm_action: true, reauth_password: 'StaffSyn2026!' },
-        }),
-        app.inject({
-          method: 'POST',
-          url: '/api/auth/sessions/transfer',
-          headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': idemKey },
-          payload: { target_user_id: STU1_UID, reason: 'Pindah perangkat fisik sama', confirm_action: true, reauth_password: 'StaffSyn2026!' },
-        }),
-      ]);
-      const safeTransferCodes = [trA, trB].map((r) => {
-        const code: unknown = r.json().error;
-        return typeof code === 'string' && /^[A-Z_]{1,80}$/.test(code) ? code : 'NO_ERROR_CODE';
-      });
-      expect([trA.statusCode, trB.statusCode], `Transfer codes: ${safeTransferCodes.join(', ')}`).toEqual([200, 200]);
-      const trBodies = [trA.json(), trB.json()];
-      const freshTr = trBodies.find((b) => !b.idempotentReplay)!;
-      const replayTr = trBodies.find((b) => b.idempotentReplay === true)!;
-      expect(typeof freshTr.transferTicket).toBe('string');
-      expect(replayTr.ticketNotReplayed).toBe(true);
-      expect(replayTr.transferTicket).toBeUndefined();
-      expect(replayTr.transferId).toBe(freshTr.transferId);
-
-      // Verify PG16 action_idempotency_keys has NO plaintext transferTicket
-      const dbIdem = await migratorClient.query<{ response_body: Record<string, unknown>; status: string }>(
-        `SELECT status, response_body FROM auth.action_idempotency_keys WHERE actor_user_id = $1 ORDER BY created_at DESC LIMIT 1;`,
-        [PROC_UID]
-      );
-      expect(dbIdem.rows[0]?.status).toBe('COMPLETED');
-      expect(JSON.stringify(dbIdem.rows[0]?.response_body)).not.toContain(String(freshTr.transferTicket));
-
-      // Reusing same Idempotency-Key with DIFFERENT payload must be rejected 409
-      const idemConflict = await app.inject({
-        method: 'POST',
-        url: '/api/auth/sessions/transfer',
-        headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': idemKey },
-        payload: { target_user_id: STU1_UID, reason: 'Alasan berbeda', confirm_action: true, reauth_password: 'StaffSyn2026!' },
-      });
-      expect(idemConflict.statusCode).toBe(409);
-      expect(idemConflict.json().error).toBe('IDEMPOTENCY_KEY_REUSE_CONFLICT');
-
-      // F06: Ordinary login WITHOUT transfer_ticket MUST NOT bypass pending transfer!
-      const noTicketLogin = await app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: { identifier: `${RUN_PREFIX}-STU1`, password: 'StuNew2026!', role_hint: 'SISWA', device_id: 'attacker-dev' },
-      });
-      expect(noTicketLogin.statusCode).toBe(409);
-      expect(noTicketLogin.json().error).toBe('SUPERVISED_TRANSFER_REQUIRED');
-
-      // Wrong ticket rejected
-      const badTicketLogin = await app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: { identifier: `${RUN_PREFIX}-STU1`, password: 'StuNew2026!', role_hint: 'SISWA', device_id: 'attacker-dev', transfer_ticket: 'wrong-ticket-000' },
-      });
-      expect(badTicketLogin.statusCode).toBe(409);
-      expect(badTicketLogin.json().error).toBe('INVALID_OR_EXPIRED_TRANSFER_TICKET');
-
-      // Old session fenced in PG16 & refresh rejected
-      await expect(
-        withVerifiedSessionDbContext(
-          runtimePool,
-          { userId: STU1_UID, sessionId: s1SessionOld, authVersion: 2, sessionVersion: 1, accountEnv: 'OFFICIAL' },
-          async (tx) => tx.query('SELECT 1;')
-        )
-      ).rejects.toThrow();
-      const oldRef = await app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refresh_token: s1RefreshOld, device_id: 'pg-s1-a' } });
-      expect(oldRef.statusCode).toBe(401);
-
-      // Concurrent consumption race with valid ticket -> strictly 1 wins, 1 rejected
-      const [c1, c2] = await Promise.all([
-        app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-STU1`, password: 'StuNew2026!', role_hint: 'SISWA', device_id: 'pg-s1-new1', transfer_ticket: freshTr.transferTicket } }),
-        app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-STU1`, password: 'StuNew2026!', role_hint: 'SISWA', device_id: 'pg-s1-new2', transfer_ticket: freshTr.transferTicket } }),
-      ]);
-      expect([c1.statusCode, c2.statusCode].sort()).toEqual([200, 409]);
-
-      // F11: same physical-room proctor can also cancel a supervised hold.
-      const holdAgain = await app.inject({
+      const rejectedKey = RUN_PREFIX + '-pg-rejected-transfer';
+      const rejected = await Promise.all([STU1_UID, STU2_UID].map((target) => app.inject({
         method: 'POST', url: '/api/auth/sessions/transfer',
-        headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': `${RUN_PREFIX}-hold-again` },
-        payload: { target_user_id: STU1_UID, reason: 'Uji pembatalan satu ruang', confirm_action: true, reauth_password: 'StaffSyn2026!' },
-      });
-      expect(holdAgain.statusCode).toBe(200);
-      const cancelPaired = await app.inject({
-        method: 'POST', url: '/api/auth/sessions/transfer/cancel',
-        headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': `${RUN_PREFIX}-cancel-paired` },
-        payload: { target_user_id: STU1_UID, reason: 'Uji pembatalan satu ruang', confirm_action: true, reauth_password: 'StaffSyn2026!' },
-      });
-      expect(cancelPaired.statusCode).toBe(200);
-      expect(cancelPaired.json()).toMatchObject({ cancelled: true, status: 'CANCELLED' });
-
-      // Proctor CANNOT transfer out-of-room STU2 in PR_2 AND rejected op MUST NOT leave RESERVED idempotency row in PG16
-      const rejIdemKey = `${RUN_PREFIX}-pg-rej-key`;
-      const badTr = await app.inject({
-        method: 'POST',
-        url: '/api/auth/sessions/transfer',
-        headers: { authorization: `Bearer ${procJwt}`, 'idempotency-key': rejIdemKey },
-        payload: { target_user_id: STU2_UID, reason: 'Luar ruang', confirm_action: true, reauth_password: 'StaffSyn2026!' },
-      });
-      expect(badTr.statusCode).toBe(403);
-      expect(badTr.json().error).toBe('PROCTOR_OUT_OF_SCOPE');
-
-      const rejHash = sha256Hex(`${PROC_UID}:${rejIdemKey}`);
-      const orphanChk = await migratorClient.query<{ cnt: number }>(
-        `SELECT count(*)::int AS cnt FROM auth.action_idempotency_keys WHERE idempotency_key_hash = $1;`,
-        [rejHash]
+        headers: { authorization: 'Bearer ' + procJwt, 'idempotency-key': rejectedKey },
+        payload: { target_user_id: target, reason: 'Uji cakupan transfer sintetis', confirm_action: true },
+      })));
+      expect(rejected.map((result) => result.statusCode)).toEqual([403, 403]);
+      const orphan = await migratorClient.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM auth.action_idempotency_keys WHERE idempotency_key_hash=$1',
+        [sha256Hex(PROC_UID + ':' + rejectedKey)],
       );
-      expect(orphanChk.rows[0]?.cnt).toBe(0);
+      expect(orphan.rows[0]?.n).toBe(0);
+      const ordinary = await app.inject({ method: 'POST', url: '/api/auth/login',
+        payload: { identifier: RUN_PREFIX + '-STU1', password: 'StuNew2026!', role_hint: 'SISWA', device_id: 'pg-s1-ordinary-extra' } });
+      expect(ordinary.statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { authorization: 'Bearer ' + s1Jwt } })).statusCode).toBe(200);
 
       // CF-02 live PG16 rotation + bounded recovery + replay revocation on STU2
       const rt1 = s2.json().refreshToken as string;
@@ -601,31 +510,17 @@ describe('SL3 PostgreSQL 16.16 Native Staging Integration Suite (mas_v4_sl2_test
       );
       expect(replayState.rows[0]?.cnt).toBe(0);
 
-      // F06 PG16 Cancel transfer verification on STU2 via Admin
-      const s2Re = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-STU2`, password: 'StuSyn2026!', role_hint: 'SISWA', device_id: 'pg-s2-re' } });
-      expect(s2Re.statusCode).toBe(200);
-      const admPreCancel = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-ADM`, password: 'AdmSyn2026!', role_hint: 'ADMIN', device_id: 'pg-adm-cancel' } });
-      expect(admPreCancel.statusCode).toBe(200);
-      const admJwtPre = admPreCancel.json().accessToken as string;
-      const trS2 = await app.inject({
-        method: 'POST',
-        url: '/api/auth/sessions/transfer',
-        headers: { authorization: `Bearer ${admJwtPre}` },
-        payload: { target_user_id: STU2_UID, reason: 'PG16 cancel verification', confirm_action: true, reauth_password: 'AdmSyn2026!' },
-      });
-      expect(trS2.statusCode).toBe(200);
-      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-STU2`, password: 'StuSyn2026!', role_hint: 'SISWA', device_id: 'pg-s2-blocked' } })).statusCode).toBe(409);
-      const cancelS2 = await app.inject({
-        method: 'POST',
-        url: '/api/auth/sessions/transfer/cancel',
-        headers: { authorization: `Bearer ${admJwtPre}` },
-        payload: { target_user_id: STU2_UID, reason: 'Release hold in PG16', confirm_action: true, reauth_password: 'AdmSyn2026!' },
-      });
-      expect(cancelS2.statusCode).toBe(200);
-      expect(cancelS2.json()).toMatchObject({ cancelled: true, status: 'CANCELLED' });
-      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { authorization: `Bearer ${s2Re.json().accessToken}` } })).statusCode).toBe(401);
-      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier: `${RUN_PREFIX}-STU2`, password: 'StuSyn2026!', role_hint: 'SISWA', device_id: 'pg-s2-after-cancel' } })).statusCode).toBe(200);
-      await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: `Bearer ${admJwtPre}` } });
+      const adminLogin = await app.inject({ method: 'POST', url: '/api/auth/login',
+        payload: { identifier: RUN_PREFIX + '-ADM', password: 'AdmSyn2026!', role_hint: 'ADMIN', device_id: 'pg-adm-no-legacy' } });
+      expect(adminLogin.statusCode).toBe(200);
+      for (const endpoint of ['/api/auth/sessions/transfer', '/api/auth/sessions/transfer/cancel']) {
+        const denied = await app.inject({ method: 'POST', url: endpoint,
+          headers: { authorization: 'Bearer ' + adminLogin.json().accessToken },
+          payload: { target_user_id: STU2_UID, reason: 'Uji penonaktifan tiket lama', confirm_action: true,
+            reauth_password: 'AdmSyn2026!' } });
+        expect(denied.statusCode).toBe(403);
+        expect(denied.json().error).toBe('LEGACY_TRANSFER_DISABLED');
+      }
 
       // CF-03 Trigger check: Admin logs in -> trigger deactivation emits ADMIN_DEACTIVATED
       const admLog = await app.inject({
